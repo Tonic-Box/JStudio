@@ -1,12 +1,12 @@
 package com.tonic.ui.editor.graph.render;
 
-import com.tonic.analysis.pdg.node.PDGInstructionNode;
-import com.tonic.analysis.pdg.node.PDGNode;
-import com.tonic.analysis.pdg.node.PDGNodeType;
-import com.tonic.analysis.pdg.node.PDGRegionNode;
-import com.tonic.analysis.ssa.ir.IRInstruction;
-import com.tonic.analysis.ssa.ir.InvokeInstruction;
-import com.tonic.analysis.ssa.ir.PhiInstruction;
+import com.tonic.yabr.analysis.pdg.node.PDGInstructionNode;
+import com.tonic.yabr.analysis.pdg.node.PDGNode;
+import com.tonic.yabr.analysis.pdg.node.PDGNodeType;
+import com.tonic.yabr.analysis.pdg.node.PDGRegionNode;
+import com.tonic.yabr.analysis.ssa.ir.IRInstruction;
+import com.tonic.yabr.analysis.ssa.ir.InvokeInstruction;
+import com.tonic.yabr.analysis.ssa.ir.PhiInstruction;
 import com.tonic.ui.theme.JStudioTheme;
 
 import java.awt.*;

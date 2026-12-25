@@ -2,13 +2,13 @@ package com.tonic.ui.query;
 
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ProjectLoadedEvent;
-import com.tonic.parser.ClassPool;
+import com.tonic.yabr.parser.ClassPool;
 import com.tonic.ui.MainFrame;
 import com.tonic.model.ProjectModel;
-import com.tonic.analysis.query.exec.QueryBatchRunner;
-import com.tonic.analysis.query.exec.QueryService;
-import com.tonic.analysis.query.planner.QueryMatch;
-import com.tonic.analysis.query.planner.QueryTarget;
+import com.tonic.yabr.analysis.query.exec.QueryBatchRunner;
+import com.tonic.yabr.analysis.query.exec.QueryService;
+import com.tonic.yabr.analysis.query.planner.QueryMatch;
+import com.tonic.yabr.analysis.query.planner.QueryTarget;
 import com.tonic.service.ProjectService;
 import com.tonic.ui.core.component.WrapLayout;
 import com.tonic.ui.theme.JStudioTheme;

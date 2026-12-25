@@ -1,9 +1,9 @@
 package com.tonic.service;
 
-import com.tonic.builder.ClassBuilder;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.MethodEntry;
-import com.tonic.type.AccessFlags;
+import com.tonic.yabr.builder.ClassBuilder;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.type.AccessFlags;
 import lombok.Getter;
 
 import java.util.Iterator;

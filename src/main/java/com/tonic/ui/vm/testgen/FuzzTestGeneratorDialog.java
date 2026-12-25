@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.testgen;
 
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.theme.JStudioTheme;
 import com.tonic.ui.vm.model.MethodCall;
 import com.tonic.ui.vm.testgen.MethodFuzzer.FuzzConfig;

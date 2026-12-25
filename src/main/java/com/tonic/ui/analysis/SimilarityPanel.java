@@ -1,16 +1,16 @@
 package com.tonic.ui.analysis;
 
-import com.tonic.analysis.similarity.MethodSimilarityAnalyzer;
-import com.tonic.analysis.similarity.MethodSignature;
-import com.tonic.analysis.similarity.SimilarityMetric;
-import com.tonic.analysis.similarity.SimilarityResult;
+import com.tonic.yabr.analysis.similarity.MethodSimilarityAnalyzer;
+import com.tonic.yabr.analysis.similarity.MethodSignature;
+import com.tonic.yabr.analysis.similarity.SimilarityMetric;
+import com.tonic.yabr.analysis.similarity.SimilarityResult;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ClassSelectedEvent;
 import com.tonic.event.events.MethodSelectedEvent;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.editor.bytecode.BytecodeFormatter;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;

@@ -1,6 +1,6 @@
 package com.tonic.ui.editor.graph.render;
 
-import com.tonic.analysis.cpg.node.*;
+import com.tonic.yabr.analysis.cpg.node.*;
 import com.tonic.ui.theme.JStudioTheme;
 
 import java.awt.*;

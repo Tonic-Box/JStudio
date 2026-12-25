@@ -3,9 +3,9 @@ package com.tonic.ui.deobfuscation;
 import com.tonic.deobfuscation.CallSites;
 import com.tonic.deobfuscation.DeobfuscationService;
 
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.deobfuscation.detection.DecryptorDetector;
 import com.tonic.deobfuscation.detection.EncryptedStringDetector;
 import com.tonic.deobfuscation.model.DecryptorCandidate;

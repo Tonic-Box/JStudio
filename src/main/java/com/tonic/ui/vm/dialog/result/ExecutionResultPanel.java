@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.dialog.result;
 
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.ui.theme.JStudioTheme;

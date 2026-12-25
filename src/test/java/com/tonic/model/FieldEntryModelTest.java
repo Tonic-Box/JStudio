@@ -1,6 +1,6 @@
 package com.tonic.model;
 
-import com.tonic.parser.FieldEntry;
+import com.tonic.yabr.parser.FieldEntry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;

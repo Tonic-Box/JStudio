@@ -1,36 +1,36 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.analysis.source.ast.decl.ClassDecl;
-import com.tonic.analysis.source.ast.decl.CompilationUnit;
-import com.tonic.analysis.source.ast.decl.ConstructorDecl;
-import com.tonic.analysis.source.ast.decl.FieldDecl;
-import com.tonic.analysis.source.ast.decl.MethodDecl;
-import com.tonic.analysis.source.ast.decl.Modifier;
-import com.tonic.analysis.source.ast.decl.TypeDecl;
-import com.tonic.analysis.source.ast.expr.BinaryExpr;
-import com.tonic.analysis.source.ast.expr.BinaryOperator;
-import com.tonic.analysis.source.ast.expr.VarRefExpr;
-import com.tonic.analysis.source.ast.stmt.BlockStmt;
-import com.tonic.analysis.source.ast.stmt.ExprStmt;
-import com.tonic.analysis.source.ast.stmt.Statement;
-import com.tonic.analysis.source.ast.type.SourceType;
-import com.tonic.analysis.source.ast.type.VoidSourceType;
-import com.tonic.analysis.source.lower.ASTLowerer;
-import com.tonic.analysis.source.lower.TypeResolver;
-import com.tonic.analysis.source.lower.LoweringException;
-import com.tonic.analysis.source.lower.SyntheticArrayConstructor;
-import com.tonic.analysis.source.lower.SyntheticLambdaMethod;
-import com.tonic.analysis.source.parser.JavaParser;
-import com.tonic.analysis.source.parser.ParseErrorListener;
-import com.tonic.analysis.source.parser.ParseException;
-import com.tonic.analysis.ssa.SSA;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
-import com.tonic.parser.FieldEntry;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.source.ast.decl.ClassDecl;
+import com.tonic.yabr.analysis.source.ast.decl.CompilationUnit;
+import com.tonic.yabr.analysis.source.ast.decl.ConstructorDecl;
+import com.tonic.yabr.analysis.source.ast.decl.FieldDecl;
+import com.tonic.yabr.analysis.source.ast.decl.MethodDecl;
+import com.tonic.yabr.analysis.source.ast.decl.Modifier;
+import com.tonic.yabr.analysis.source.ast.decl.TypeDecl;
+import com.tonic.yabr.analysis.source.ast.expr.BinaryExpr;
+import com.tonic.yabr.analysis.source.ast.expr.BinaryOperator;
+import com.tonic.yabr.analysis.source.ast.expr.VarRefExpr;
+import com.tonic.yabr.analysis.source.ast.stmt.BlockStmt;
+import com.tonic.yabr.analysis.source.ast.stmt.ExprStmt;
+import com.tonic.yabr.analysis.source.ast.stmt.Statement;
+import com.tonic.yabr.analysis.source.ast.type.SourceType;
+import com.tonic.yabr.analysis.source.ast.type.VoidSourceType;
+import com.tonic.yabr.analysis.source.lower.ASTLowerer;
+import com.tonic.yabr.analysis.source.lower.TypeResolver;
+import com.tonic.yabr.analysis.source.lower.LoweringException;
+import com.tonic.yabr.analysis.source.lower.SyntheticArrayConstructor;
+import com.tonic.yabr.analysis.source.lower.SyntheticLambdaMethod;
+import com.tonic.yabr.analysis.source.parser.JavaParser;
+import com.tonic.yabr.analysis.source.parser.ParseErrorListener;
+import com.tonic.yabr.analysis.source.parser.ParseException;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.parser.FieldEntry;
+import com.tonic.yabr.parser.MethodEntry;
 
-import com.tonic.analysis.source.ast.SourceLocation;
+import com.tonic.yabr.analysis.source.ast.SourceLocation;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -522,9 +522,9 @@ public class SourceCompiler
         List<CompilationError> errors = new ArrayList<>();
         try
         {
-            com.tonic.analysis.verifier.VerificationResult result =
-                    com.tonic.analysis.verifier.Verifier.builder().classPool(classPool).build().verify(compiled);
-            for (com.tonic.analysis.verifier.VerificationError err : result.getErrors())
+            com.tonic.yabr.analysis.verifier.VerificationResult result =
+                    com.tonic.yabr.analysis.verifier.Verifier.builder().classPool(classPool).build().verify(compiled);
+            for (com.tonic.yabr.analysis.verifier.VerificationError err : result.getErrors())
             {
                 if (!err.isError())
                 {
@@ -540,7 +540,7 @@ public class SourceCompiler
                 errors.add(CompilationError.error(line, 1, 0, 1, "Verification failed" + where + ": " + err.getMessage()));
             }
         }
-        catch (Exception e)
+        catch (Exception ignored)
         {
         }
         return errors;
@@ -584,9 +584,9 @@ public class SourceCompiler
         {
             if (field.getName().equals(name))
             {
-                for (com.tonic.parser.attribute.Attribute attr : field.getAttributes())
+                for (com.tonic.yabr.parser.attribute.Attribute attr : field.getAttributes())
                 {
-                    if (attr instanceof com.tonic.parser.attribute.ConstantValueAttribute)
+                    if (attr instanceof com.tonic.yabr.parser.attribute.ConstantValueAttribute)
                     {
                         return true;
                     }

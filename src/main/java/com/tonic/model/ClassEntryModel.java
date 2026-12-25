@@ -1,11 +1,11 @@
 package com.tonic.model;
 
-import com.tonic.analysis.source.decompile.DecompileResult;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.FieldEntry;
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.constpool.ClassRefItem;
-import com.tonic.parser.constpool.Utf8Item;
+import com.tonic.yabr.analysis.source.decompile.DecompileResult;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.FieldEntry;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.constpool.ClassRefItem;
+import com.tonic.yabr.parser.constpool.Utf8Item;
 import com.tonic.util.AccessFlags;
 import lombok.Getter;
 import lombok.Setter;

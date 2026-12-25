@@ -1,9 +1,9 @@
 package com.tonic.ui.analysis;
 
-import com.tonic.analysis.pattern.PatternSearch;
-import com.tonic.analysis.pattern.Patterns;
-import com.tonic.analysis.pattern.SearchResult;
-import com.tonic.parser.ClassFile;
+import com.tonic.yabr.analysis.pattern.PatternSearch;
+import com.tonic.yabr.analysis.pattern.Patterns;
+import com.tonic.yabr.analysis.pattern.SearchResult;
+import com.tonic.yabr.parser.ClassFile;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ClassSelectedEvent;
 import com.tonic.model.ClassEntryModel;

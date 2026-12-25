@@ -1,9 +1,9 @@
 package com.tonic.plugin.context;
 
-import com.tonic.analysis.execution.core.BytecodeResult;
-import com.tonic.analysis.execution.heap.ArrayInstance;
-import com.tonic.analysis.execution.heap.ObjectInstance;
-import com.tonic.analysis.execution.heap.SimpleHeapManager;
+import com.tonic.yabr.analysis.execution.core.BytecodeResult;
+import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
+import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
+import com.tonic.yabr.analysis.execution.heap.SimpleHeapManager;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.FieldEntryModel;
 import com.tonic.model.ProjectModel;

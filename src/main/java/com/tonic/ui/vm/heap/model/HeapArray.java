@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.heap.model;
 
-import com.tonic.analysis.execution.heap.ArrayInstance;
+import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
 import com.tonic.util.DescriptorParser;
 import lombok.Getter;
 

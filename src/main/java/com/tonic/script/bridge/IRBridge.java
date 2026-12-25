@@ -1,9 +1,9 @@
 package com.tonic.script.bridge;
 
-import com.tonic.analysis.ssa.cfg.IRBlock;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.analysis.ssa.ir.*;
-import com.tonic.analysis.ssa.value.*;
+import com.tonic.yabr.analysis.ssa.cfg.IRBlock;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.analysis.ssa.ir.*;
+import com.tonic.yabr.analysis.ssa.value.*;
 import com.tonic.script.engine.*;
 
 import java.util.*;

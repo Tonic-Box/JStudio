@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.debugger;
 
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.MethodEntry;
 
 import java.util.Collections;
 import java.util.Set;

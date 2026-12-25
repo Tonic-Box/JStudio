@@ -1,10 +1,10 @@
 package com.tonic.ui.editor.attributes;
 
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.FieldEntry;
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.attribute.*;
-import com.tonic.parser.constpool.Utf8Item;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.FieldEntry;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.attribute.*;
+import com.tonic.yabr.parser.constpool.Utf8Item;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.ui.editor.view.AbstractEditorView;
 import com.tonic.ui.theme.JStudioTheme;
@@ -292,7 +292,7 @@ public class AttributesView extends AbstractEditorView
                 return ((Utf8Item) item).getValue();
             }
         }
-        catch (Exception e)
+        catch (Exception ignored)
         {
         }
         return "#" + index;

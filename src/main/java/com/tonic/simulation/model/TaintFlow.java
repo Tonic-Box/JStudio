@@ -1,6 +1,6 @@
 package com.tonic.simulation.model;
 
-import com.tonic.analysis.ssa.ir.IRInstruction;
+import com.tonic.yabr.analysis.ssa.ir.IRInstruction;
 import lombok.Getter;
 import java.util.Collections;
 import java.util.List;

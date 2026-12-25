@@ -7,8 +7,8 @@ import com.tonic.model.FieldEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.plugin.api.RefactorApi;
-import com.tonic.renamer.Renamer;
-import com.tonic.renamer.exception.RenameException;
+import com.tonic.yabr.renamer.Renamer;
+import com.tonic.yabr.renamer.exception.RenameException;
 
 import java.util.ArrayList;
 import java.util.List;

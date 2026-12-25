@@ -1,6 +1,6 @@
 package com.tonic.simulation.model;
 
-import com.tonic.analysis.ssa.ir.BranchInstruction;
+import com.tonic.yabr.analysis.ssa.ir.BranchInstruction;
 import lombok.Getter;
 
 /** A medium-severity finding for a branch whose condition always evaluated the same way during simulation. */

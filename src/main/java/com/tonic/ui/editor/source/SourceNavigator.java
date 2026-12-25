@@ -1,6 +1,6 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.analysis.source.decompile.DecompileResult;
+import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ClassSelectedEvent;
 import com.tonic.event.events.FindUsagesEvent;
@@ -8,9 +8,9 @@ import com.tonic.model.ClassEntryModel;
 import com.tonic.model.FieldEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.FieldEntry;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.FieldEntry;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.MainFrame;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 
@@ -438,7 +438,7 @@ final class SourceNavigator
                 return new DeclarationInfo(DeclarationType.FIELD, fieldName);
             }
         }
-        catch (BadLocationException e)
+        catch (BadLocationException ignored)
         {
         }
         return null;

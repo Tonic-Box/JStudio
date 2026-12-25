@@ -1,9 +1,9 @@
 package com.tonic.plugin.context;
 
-import com.tonic.analysis.execution.core.BytecodeResult;
-import com.tonic.analysis.execution.debug.DebugSession;
-import com.tonic.analysis.execution.state.ConcreteValue;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.execution.core.BytecodeResult;
+import com.tonic.yabr.analysis.execution.debug.DebugSession;
+import com.tonic.yabr.analysis.execution.state.ConcreteValue;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.plugin.api.VmDebugApi;
 import com.tonic.ui.vm.VMExecutionService;
 import com.tonic.ui.vm.VmInstance;

@@ -1,6 +1,6 @@
 package com.tonic.deobfuscation.model;
 
-import com.tonic.parser.ClassFile;
+import com.tonic.yabr.parser.ClassFile;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 

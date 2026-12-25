@@ -1,7 +1,7 @@
 package com.tonic.ui.editor.constpool;
 
-import com.tonic.parser.ConstPool;
-import com.tonic.parser.constpool.*;
+import com.tonic.yabr.parser.ConstPool;
+import com.tonic.yabr.parser.constpool.*;
 import com.tonic.model.ClassEntryModel;
 import lombok.Getter;
 

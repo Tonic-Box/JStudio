@@ -1,12 +1,12 @@
 package com.tonic.script.bridge;
 
-import com.tonic.analysis.dataflow.DataFlowEdge;
-import com.tonic.analysis.dataflow.DataFlowGraph;
-import com.tonic.analysis.dataflow.DataFlowNode;
-import com.tonic.analysis.dataflow.DataFlowNodeType;
-import com.tonic.analysis.ssa.SSA;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.dataflow.DataFlowEdge;
+import com.tonic.yabr.analysis.dataflow.DataFlowGraph;
+import com.tonic.yabr.analysis.dataflow.DataFlowNode;
+import com.tonic.yabr.analysis.dataflow.DataFlowNodeType;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;

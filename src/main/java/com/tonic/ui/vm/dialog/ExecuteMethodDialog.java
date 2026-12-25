@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.dialog;
 
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.service.ConsoleLogService;
 import com.tonic.ui.theme.JStudioTheme;

@@ -1,7 +1,7 @@
 package com.tonic.ui.vm;
 
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
 
 import java.io.ByteArrayInputStream;
 import java.util.Map;

@@ -4,9 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.tonic.builder.ClassBuilder;
-import com.tonic.parser.ClassFile;
-import com.tonic.type.AccessFlags;
+import com.tonic.yabr.builder.ClassBuilder;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.type.AccessFlags;
 import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

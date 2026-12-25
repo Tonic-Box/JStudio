@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.debugger;
 
-import com.tonic.analysis.execution.state.ValueTag;
+import com.tonic.yabr.analysis.execution.state.ValueTag;
 import com.tonic.ui.vm.debugger.edit.ValueParser;
 import lombok.Getter;
 

@@ -1,12 +1,12 @@
 package com.tonic.ui.editor.bytecode;
 
-import com.tonic.analysis.CodePrinter;
+import com.tonic.yabr.analysis.CodePrinter;
 
-import com.tonic.analysis.DisassemblyOptions;
+import com.tonic.yabr.analysis.DisassemblyOptions;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.attribute.CodeAttribute;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.attribute.CodeAttribute;
 import lombok.Getter;
 
 /** Formats method bytecode for display; YABR's code printer produces the disassembly and this class only indents it. */

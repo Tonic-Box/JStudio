@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.debugger;
 
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.MethodEntry;
 
 import javax.swing.JOptionPane;
 import javax.swing.filechooser.FileNameExtensionFilter;

@@ -1,9 +1,9 @@
 package com.tonic.ui.transform;
 
-import com.tonic.analysis.ssa.SSA;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.analysis.ssa.IRPrinter;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.analysis.ssa.IRPrinter;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.model.ClassEntryModel;

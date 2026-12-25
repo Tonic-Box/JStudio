@@ -1,9 +1,9 @@
 package com.tonic.ui.editor.callgraph;
 
-import com.tonic.analysis.callgraph.CallGraph;
-import com.tonic.analysis.callgraph.CallGraphNode;
-import com.tonic.analysis.callgraph.CallSite;
-import com.tonic.analysis.common.MethodReference;
+import com.tonic.yabr.analysis.callgraph.CallGraph;
+import com.tonic.yabr.analysis.callgraph.CallGraphNode;
+import com.tonic.yabr.analysis.callgraph.CallSite;
+import com.tonic.yabr.analysis.common.MethodReference;
 
 import java.util.HashMap;
 import java.util.Map;

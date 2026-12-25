@@ -1,12 +1,12 @@
 package com.tonic.ui.vm.testgen;
 
-import com.tonic.analysis.execution.frame.StackFrame;
-import com.tonic.analysis.execution.listener.BytecodeListener;
-import com.tonic.analysis.instruction.ConditionalBranchInstruction;
-import com.tonic.analysis.instruction.GotoInstruction;
-import com.tonic.analysis.instruction.Instruction;
-import com.tonic.analysis.instruction.LookupSwitchInstruction;
-import com.tonic.analysis.instruction.TableSwitchInstruction;
+import com.tonic.yabr.analysis.execution.frame.StackFrame;
+import com.tonic.yabr.analysis.execution.listener.BytecodeListener;
+import com.tonic.yabr.analysis.instruction.ConditionalBranchInstruction;
+import com.tonic.yabr.analysis.instruction.GotoInstruction;
+import com.tonic.yabr.analysis.instruction.Instruction;
+import com.tonic.yabr.analysis.instruction.LookupSwitchInstruction;
+import com.tonic.yabr.analysis.instruction.TableSwitchInstruction;
 import lombok.Getter;
 
 import java.nio.charset.StandardCharsets;

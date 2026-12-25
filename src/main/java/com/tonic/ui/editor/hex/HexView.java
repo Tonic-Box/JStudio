@@ -1,6 +1,6 @@
 package com.tonic.ui.editor.hex;
 
-import com.tonic.parser.ClassFile;
+import com.tonic.yabr.parser.ClassFile;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.ui.editor.view.AbstractEditorView;
 import com.tonic.ui.theme.JStudioTheme;
@@ -157,7 +157,7 @@ public class HexView extends AbstractEditorView
                         StyledDocument doc = textPane.getStyledDocument();
                         doc.insertString(0, "Failed to read class file bytes: " + e.getMessage(), null);
                     }
-                    catch (BadLocationException ex)
+                    catch (BadLocationException ignored)
                     {
                     }
                 }
@@ -232,7 +232,7 @@ public class HexView extends AbstractEditorView
             textPane.setCaretPosition(0);
 
         }
-        catch (BadLocationException e)
+        catch (BadLocationException ignored)
         {
         }
     }
@@ -274,7 +274,7 @@ public class HexView extends AbstractEditorView
             textPane.setCaretPosition(offset);
             textPane.requestFocus();
         }
-        catch (Exception e)
+        catch (Exception ignored)
         {
         }
     }

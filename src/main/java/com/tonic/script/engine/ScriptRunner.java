@@ -1,19 +1,19 @@
 package com.tonic.script.engine;
 
-import com.tonic.analysis.ClassFactory;
+import com.tonic.yabr.analysis.ClassFactory;
 
-import com.tonic.analysis.source.ast.stmt.BlockStmt;
-import com.tonic.analysis.source.editor.ASTEditor;
-import com.tonic.analysis.source.editor.Replacement;
-import com.tonic.analysis.source.lower.ASTLowerer;
-import com.tonic.analysis.source.recovery.MethodRecoverer;
-import com.tonic.analysis.ssa.SSA;
-import com.tonic.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.analysis.source.ast.stmt.BlockStmt;
+import com.tonic.yabr.analysis.source.editor.ASTEditor;
+import com.tonic.yabr.analysis.source.editor.Replacement;
+import com.tonic.yabr.analysis.source.lower.ASTLowerer;
+import com.tonic.yabr.analysis.source.recovery.MethodRecoverer;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
 import com.tonic.live.LiveSession;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.script.bridge.ASTBridge;
 import com.tonic.script.bridge.AnnotationBridge;
 import com.tonic.script.bridge.BridgeRegistry;

@@ -1,7 +1,7 @@
 package com.tonic.simulation;
 
-import com.tonic.analysis.simulation.core.SimulationResult;
-import com.tonic.analysis.ssa.cfg.IRBlock;
+import com.tonic.yabr.analysis.simulation.core.SimulationResult;
+import com.tonic.yabr.analysis.ssa.cfg.IRBlock;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.simulation.model.SimulationFinding;
 import lombok.Getter;

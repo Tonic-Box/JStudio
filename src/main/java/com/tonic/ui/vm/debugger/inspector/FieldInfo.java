@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.debugger.inspector;
 
-import com.tonic.analysis.execution.state.ValueTag;
+import com.tonic.yabr.analysis.execution.state.ValueTag;
 import lombok.Getter;
 
 /** One field of an inspected object: its declaration, current value and value kind. */

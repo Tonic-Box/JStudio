@@ -1,7 +1,7 @@
 package com.tonic.ui.editor.callgraph;
 
-import com.tonic.analysis.callgraph.CallGraph;
-import com.tonic.analysis.common.MethodReference;
+import com.tonic.yabr.analysis.callgraph.CallGraph;
+import com.tonic.yabr.analysis.common.MethodReference;
 import com.tonic.ui.editor.graph.render.GraphVertexRenderer;
 import com.tonic.ui.theme.JStudioTheme;
 

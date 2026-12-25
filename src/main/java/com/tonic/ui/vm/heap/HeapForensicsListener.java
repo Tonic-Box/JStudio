@@ -1,14 +1,14 @@
 package com.tonic.ui.vm.heap;
 
-import com.tonic.analysis.execution.frame.StackFrame;
-import com.tonic.analysis.execution.heap.ArrayInstance;
-import com.tonic.analysis.execution.heap.ObjectInstance;
-import com.tonic.analysis.execution.listener.BytecodeListener;
-import com.tonic.analysis.execution.result.BytecodeResult;
-import com.tonic.analysis.execution.state.ConcreteValue;
-import com.tonic.analysis.instruction.Instruction;
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.attribute.LineNumberTableAttribute;
+import com.tonic.yabr.analysis.execution.frame.StackFrame;
+import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
+import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
+import com.tonic.yabr.analysis.execution.listener.BytecodeListener;
+import com.tonic.yabr.analysis.execution.result.BytecodeResult;
+import com.tonic.yabr.analysis.execution.state.ConcreteValue;
+import com.tonic.yabr.analysis.instruction.Instruction;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.attribute.LineNumberTableAttribute;
 import com.tonic.service.ConsoleLogService;
 import com.tonic.ui.vm.heap.model.AllocationEvent;
 import com.tonic.ui.vm.heap.model.MutationEvent;

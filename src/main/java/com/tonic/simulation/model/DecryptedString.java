@@ -1,6 +1,6 @@
 package com.tonic.simulation.model;
 
-import com.tonic.analysis.ssa.ir.InvokeInstruction;
+import com.tonic.yabr.analysis.ssa.ir.InvokeInstruction;
 import lombok.Getter;
 
 /** An informational finding for a string that a call produced as a constant during simulation. */

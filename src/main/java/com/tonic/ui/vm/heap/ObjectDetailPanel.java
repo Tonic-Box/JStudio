@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.heap;
 
-import com.tonic.analysis.execution.heap.ObjectInstance;
+import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.ui.theme.JStudioTheme;

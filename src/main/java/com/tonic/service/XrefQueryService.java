@@ -1,8 +1,8 @@
 package com.tonic.service;
 
-import com.tonic.analysis.xref.Xref;
-import com.tonic.analysis.xref.XrefBuilder;
-import com.tonic.analysis.xref.XrefDatabase;
+import com.tonic.yabr.analysis.xref.Xref;
+import com.tonic.yabr.analysis.xref.XrefBuilder;
+import com.tonic.yabr.analysis.xref.XrefDatabase;
 import com.tonic.event.events.FindUsagesEvent;
 import com.tonic.model.ProjectModel;
 

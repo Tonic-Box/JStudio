@@ -1,7 +1,7 @@
 package com.tonic.ui.vm.testgen;
 
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.vm.VMExecutionService;
 import com.tonic.ui.vm.model.ExecutionResult;
 import com.tonic.ui.vm.testgen.objectspec.ObjectFactory;

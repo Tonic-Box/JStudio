@@ -1,9 +1,9 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.analysis.source.decompile.ClassDecompiler;
-import com.tonic.analysis.source.decompile.DecompileResult;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
+import com.tonic.yabr.analysis.source.decompile.ClassDecompiler;
+import com.tonic.yabr.analysis.source.decompile.DecompileResult;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
 import com.tonic.ui.core.component.LoadingOverlay;
 import com.tonic.ui.editor.SearchPanel;
 import com.tonic.ui.editor.view.EditorView;
@@ -477,7 +477,7 @@ public class SourceCodeView extends JPanel implements ThemeChangeListener, Edito
                         onLineActivated.accept(line);
                     }
                 }
-                catch (Exception ex)
+                catch (Exception ignored)
                 {
                 }
             }
@@ -536,7 +536,7 @@ public class SourceCodeView extends JPanel implements ThemeChangeListener, Edito
         {
             lineNumber = textArea.getLineOfOffset(clickOffset) + 1;
         }
-        catch (BadLocationException ex)
+        catch (BadLocationException ignored)
         {
         }
         final int line = lineNumber;
@@ -1158,7 +1158,7 @@ public class SourceCodeView extends JPanel implements ThemeChangeListener, Edito
             textArea.setCaretPosition(offset);
             textArea.requestFocus();
         }
-        catch (Exception e)
+        catch (Exception ignored)
         {
         }
     }

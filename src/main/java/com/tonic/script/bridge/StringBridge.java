@@ -1,10 +1,10 @@
 package com.tonic.script.bridge;
 
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ConstPool;
-import com.tonic.parser.constpool.Item;
-import com.tonic.parser.constpool.StringRefItem;
-import com.tonic.parser.constpool.Utf8Item;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ConstPool;
+import com.tonic.yabr.parser.constpool.Item;
+import com.tonic.yabr.parser.constpool.StringRefItem;
+import com.tonic.yabr.parser.constpool.Utf8Item;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.script.engine.ScriptFunction;
@@ -124,7 +124,7 @@ public class StringBridge extends AbstractBridge
                     }
                 }
             }
-            catch (Exception e)
+            catch (Exception ignored)
             {
             }
         }

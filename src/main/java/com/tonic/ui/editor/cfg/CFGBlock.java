@@ -1,6 +1,6 @@
 package com.tonic.ui.editor.cfg;
 
-import com.tonic.analysis.instruction.Instruction;
+import com.tonic.yabr.analysis.instruction.Instruction;
 import lombok.Getter;
 import lombok.Setter;
 

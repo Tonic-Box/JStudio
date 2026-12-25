@@ -1,10 +1,10 @@
 package com.tonic.ui.editor.llvm;
 
-import com.tonic.analysis.ssa.SSA;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.analysis.ssa.llvm.LlvmLowering;
-import com.tonic.analysis.ssa.llvm.LlvmLoweringConfig;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.analysis.ssa.llvm.LlvmLowering;
+import com.tonic.yabr.analysis.ssa.llvm.LlvmLoweringConfig;
+import com.tonic.yabr.parser.MethodEntry;
 import lombok.Getter;
 
 /** Lowers one method's SSA IR to textual LLVM IR for display; a method the lowerer cannot handle becomes a comment instead of failing the view. */

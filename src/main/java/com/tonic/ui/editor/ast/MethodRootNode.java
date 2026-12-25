@@ -1,7 +1,7 @@
 package com.tonic.ui.editor.ast;
 
-import com.tonic.analysis.source.ast.stmt.BlockStmt;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.source.ast.stmt.BlockStmt;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.theme.Icons;
 import lombok.Getter;
 

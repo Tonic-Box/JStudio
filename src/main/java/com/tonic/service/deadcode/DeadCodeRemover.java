@@ -1,14 +1,14 @@
 package com.tonic.service.deadcode;
 
-import com.tonic.analysis.common.MethodReference;
-import com.tonic.analysis.instruction.Instruction;
-import com.tonic.analysis.instruction.InstructionFactory;
-import com.tonic.analysis.instruction.PutFieldInstruction;
+import com.tonic.yabr.analysis.common.MethodReference;
+import com.tonic.yabr.analysis.instruction.Instruction;
+import com.tonic.yabr.analysis.instruction.InstructionFactory;
+import com.tonic.yabr.analysis.instruction.PutFieldInstruction;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.attribute.CodeAttribute;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.attribute.CodeAttribute;
 import lombok.AccessLevel;
 import lombok.Getter;
 

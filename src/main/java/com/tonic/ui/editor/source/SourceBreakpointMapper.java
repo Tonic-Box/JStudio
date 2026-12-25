@@ -1,7 +1,7 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.analysis.source.decompile.ClassDecompiler;
-import com.tonic.analysis.source.decompile.DecompileResult;
+import com.tonic.yabr.analysis.source.decompile.ClassDecompiler;
+import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.ui.debug.Breakpoint;
 import com.tonic.ui.debug.BreakpointMapper;

@@ -1,8 +1,8 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.analysis.source.decompile.ClassDecompiler;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
+import com.tonic.yabr.analysis.source.decompile.ClassDecompiler;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

@@ -1,15 +1,15 @@
 package com.tonic.ui.vm.heap;
 
-import com.tonic.analysis.execution.core.BytecodeContext;
-import com.tonic.analysis.execution.core.BytecodeEngine;
-import com.tonic.analysis.execution.core.BytecodeResult;
-import com.tonic.analysis.execution.core.ExecutionMode;
-import com.tonic.analysis.execution.heap.ObjectInstance;
-import com.tonic.analysis.execution.heap.SimpleHeapManager;
-import com.tonic.analysis.execution.resolve.ClassResolver;
-import com.tonic.analysis.execution.state.ConcreteValue;
-import com.tonic.parser.ClassPool;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.execution.core.BytecodeContext;
+import com.tonic.yabr.analysis.execution.core.BytecodeEngine;
+import com.tonic.yabr.analysis.execution.core.BytecodeResult;
+import com.tonic.yabr.analysis.execution.core.ExecutionMode;
+import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
+import com.tonic.yabr.analysis.execution.heap.SimpleHeapManager;
+import com.tonic.yabr.analysis.execution.resolve.ClassResolver;
+import com.tonic.yabr.analysis.execution.state.ConcreteValue;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.model.MethodEntryModel;

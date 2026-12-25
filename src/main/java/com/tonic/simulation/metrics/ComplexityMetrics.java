@@ -1,10 +1,10 @@
 package com.tonic.simulation.metrics;
 
-import com.tonic.analysis.ssa.cfg.IRBlock;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.analysis.ssa.ir.BranchInstruction;
-import com.tonic.analysis.ssa.ir.IRInstruction;
-import com.tonic.analysis.ssa.ir.SwitchInstruction;
+import com.tonic.yabr.analysis.ssa.cfg.IRBlock;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.analysis.ssa.ir.BranchInstruction;
+import com.tonic.yabr.analysis.ssa.ir.IRInstruction;
+import com.tonic.yabr.analysis.ssa.ir.SwitchInstruction;
 import lombok.Getter;
 
 /** Structural complexity figures for one IR method: cyclomatic complexity, blocks, edges, branches, loops and nesting. */

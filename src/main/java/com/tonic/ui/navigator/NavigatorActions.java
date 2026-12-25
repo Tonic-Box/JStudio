@@ -1,9 +1,9 @@
 package com.tonic.ui.navigator;
 
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
-import com.tonic.renamer.Renamer;
-import com.tonic.renamer.exception.RenameException;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.renamer.Renamer;
+import com.tonic.yabr.renamer.exception.RenameException;
 import com.tonic.ui.MainFrame;
 import com.tonic.ui.dialog.NewClassDialog;
 import com.tonic.ui.dialog.RenameClassDialog;

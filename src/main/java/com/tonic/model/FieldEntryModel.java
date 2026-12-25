@@ -1,6 +1,6 @@
 package com.tonic.model;
 
-import com.tonic.parser.FieldEntry;
+import com.tonic.yabr.parser.FieldEntry;
 import com.tonic.util.AccessFlags;
 import com.tonic.util.DescriptorParser;
 import lombok.Getter;

@@ -1,8 +1,8 @@
 package com.tonic.script.bridge;
 
-import com.tonic.analysis.source.ast.ASTNode;
-import com.tonic.analysis.source.ast.expr.*;
-import com.tonic.analysis.source.ast.stmt.*;
+import com.tonic.yabr.analysis.source.ast.ASTNode;
+import com.tonic.yabr.analysis.source.ast.expr.*;
+import com.tonic.yabr.analysis.source.ast.stmt.*;
 import com.tonic.script.engine.ScriptFunction;
 import com.tonic.script.engine.ScriptInterpreter;
 import com.tonic.script.engine.ScriptValue;

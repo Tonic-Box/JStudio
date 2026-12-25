@@ -1,7 +1,7 @@
 package com.tonic.ui.vm;
 
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.MethodEntry;
 
 /** Method lookup shared by the VM execution paths. */
 public final class VmSupport

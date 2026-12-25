@@ -1,6 +1,6 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.analysis.source.decompile.DecompileResult;
+import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 import com.tonic.event.events.FindUsagesEvent;
 
 import java.awt.Rectangle;

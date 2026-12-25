@@ -1,7 +1,7 @@
 package com.tonic.ui.vm.heap.model;
 
-import com.tonic.analysis.execution.heap.ArrayInstance;
-import com.tonic.analysis.execution.heap.ObjectInstance;
+import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
+import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
 import lombok.Getter;
 
 /** A snapshot of one field's value on a heap object, with the referenced object id when the value is an object. */

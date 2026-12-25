@@ -1,9 +1,9 @@
 package com.tonic.ui.editor.cfg;
 
-import com.tonic.analysis.instruction.Instruction;
-import com.tonic.analysis.ssa.cfg.IRBlock;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.analysis.ssa.ir.IRInstruction;
+import com.tonic.yabr.analysis.instruction.Instruction;
+import com.tonic.yabr.analysis.ssa.cfg.IRBlock;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.analysis.ssa.ir.IRInstruction;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.editor.bytecode.BytecodeTokenMaker;
 import com.tonic.ui.editor.ir.IRTokenMaker;

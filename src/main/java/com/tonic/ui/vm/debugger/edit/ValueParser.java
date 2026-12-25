@@ -1,7 +1,7 @@
 package com.tonic.ui.vm.debugger.edit;
 
-import com.tonic.analysis.execution.state.ConcreteValue;
-import com.tonic.analysis.execution.state.ValueTag;
+import com.tonic.yabr.analysis.execution.state.ConcreteValue;
+import com.tonic.yabr.analysis.execution.state.ValueTag;
 
 /** Parses text typed by the user into VM values of a given kind; references accept only null. */
 public final class ValueParser

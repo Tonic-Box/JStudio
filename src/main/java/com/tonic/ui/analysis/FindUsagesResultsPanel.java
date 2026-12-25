@@ -1,7 +1,7 @@
 package com.tonic.ui.analysis;
 
-import com.tonic.analysis.xref.Xref;
-import com.tonic.analysis.xref.XrefType;
+import com.tonic.yabr.analysis.xref.Xref;
+import com.tonic.yabr.analysis.xref.XrefType;
 import com.tonic.service.XrefQueryService;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.editor.EditorPanel;

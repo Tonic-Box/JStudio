@@ -1,9 +1,9 @@
 package com.tonic.script.bridge;
 
-import com.tonic.analysis.dependency.Dependency;
-import com.tonic.analysis.dependency.DependencyAnalyzer;
-import com.tonic.analysis.dependency.DependencyNode;
-import com.tonic.parser.ClassPool;
+import com.tonic.yabr.analysis.dependency.Dependency;
+import com.tonic.yabr.analysis.dependency.DependencyAnalyzer;
+import com.tonic.yabr.analysis.dependency.DependencyNode;
+import com.tonic.yabr.parser.ClassPool;
 import com.tonic.model.ProjectModel;
 import com.tonic.script.engine.ScriptFunction;
 import com.tonic.script.engine.ScriptValue;

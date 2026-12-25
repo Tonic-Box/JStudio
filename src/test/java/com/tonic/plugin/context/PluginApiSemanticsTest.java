@@ -7,14 +7,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.tonic.builder.ClassBuilder;
+import com.tonic.yabr.builder.ClassBuilder;
 import com.tonic.model.ProjectModel;
-import com.tonic.parser.ClassPool;
+import com.tonic.yabr.parser.ClassPool;
 import com.tonic.plugin.api.AnalysisApi;
 import com.tonic.plugin.api.ProjectApi;
 import com.tonic.plugin.result.Finding;
 import com.tonic.plugin.result.ResultCollector;
-import com.tonic.type.AccessFlags;
+import com.tonic.yabr.type.AccessFlags;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;

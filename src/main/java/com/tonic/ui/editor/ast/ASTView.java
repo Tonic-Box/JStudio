@@ -1,11 +1,11 @@
 package com.tonic.ui.editor.ast;
 
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.analysis.source.ast.ASTPrinter;
-import com.tonic.analysis.source.ast.stmt.BlockStmt;
-import com.tonic.analysis.source.recovery.MethodRecoverer;
-import com.tonic.analysis.ssa.SSA;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.analysis.source.ast.ASTPrinter;
+import com.tonic.yabr.analysis.source.ast.stmt.BlockStmt;
+import com.tonic.yabr.analysis.source.recovery.MethodRecoverer;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.ui.editor.view.AbstractTextView;

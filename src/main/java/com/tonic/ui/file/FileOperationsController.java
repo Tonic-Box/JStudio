@@ -3,7 +3,7 @@ package com.tonic.ui.file;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.model.ResourceEntryModel;
-import com.tonic.parser.ClassFile;
+import com.tonic.yabr.parser.ClassFile;
 import com.tonic.service.ProjectDatabaseService;
 import com.tonic.service.ProjectService;
 import com.tonic.service.history.LocalHistoryService;

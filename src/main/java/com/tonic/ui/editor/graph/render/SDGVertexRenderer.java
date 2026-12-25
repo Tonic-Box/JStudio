@@ -1,7 +1,7 @@
 package com.tonic.ui.editor.graph.render;
 
-import com.tonic.analysis.pdg.node.PDGNode;
-import com.tonic.analysis.pdg.sdg.node.*;
+import com.tonic.yabr.analysis.pdg.node.PDGNode;
+import com.tonic.yabr.analysis.pdg.sdg.node.*;
 import com.tonic.ui.theme.JStudioTheme;
 
 import java.awt.*;

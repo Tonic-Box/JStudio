@@ -1,6 +1,6 @@
 package com.tonic.service.deadcode;
 
-import com.tonic.analysis.common.MethodReference;
+import com.tonic.yabr.analysis.common.MethodReference;
 import lombok.Getter;
 
 import java.util.Collections;

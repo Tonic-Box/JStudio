@@ -1,10 +1,10 @@
 package com.tonic.simulation.listener;
 
-import com.tonic.analysis.simulation.core.SimulationResult;
-import com.tonic.analysis.simulation.core.SimulationState;
-import com.tonic.analysis.simulation.listener.AbstractListener;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.analysis.ssa.ir.BranchInstruction;
+import com.tonic.yabr.analysis.simulation.core.SimulationResult;
+import com.tonic.yabr.analysis.simulation.core.SimulationState;
+import com.tonic.yabr.analysis.simulation.listener.AbstractListener;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.analysis.ssa.ir.BranchInstruction;
 import com.tonic.simulation.model.SimulationFinding;
 import lombok.Getter;
 

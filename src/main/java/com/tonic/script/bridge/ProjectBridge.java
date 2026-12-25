@@ -1,14 +1,14 @@
 package com.tonic.script.bridge;
 
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.FieldEntry;
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.attribute.Attribute;
-import com.tonic.parser.attribute.RuntimeVisibleAnnotationsAttribute;
-import com.tonic.parser.attribute.annotation.Annotation;
-import com.tonic.parser.constpool.ClassRefItem;
-import com.tonic.parser.constpool.Item;
-import com.tonic.parser.constpool.Utf8Item;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.FieldEntry;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.attribute.Attribute;
+import com.tonic.yabr.parser.attribute.RuntimeVisibleAnnotationsAttribute;
+import com.tonic.yabr.parser.attribute.annotation.Annotation;
+import com.tonic.yabr.parser.constpool.ClassRefItem;
+import com.tonic.yabr.parser.constpool.Item;
+import com.tonic.yabr.parser.constpool.Utf8Item;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;

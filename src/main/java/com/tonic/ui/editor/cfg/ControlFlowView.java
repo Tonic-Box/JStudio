@@ -1,8 +1,8 @@
 package com.tonic.ui.editor.cfg;
 
-import com.tonic.parser.MethodEntry;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.analysis.ssa.SSA;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.analysis.ssa.SSA;
 import com.tonic.ui.core.component.FilterableComboBox;
 import com.tonic.ui.editor.graph.BaseGraphView;
 import com.tonic.event.EventBus;

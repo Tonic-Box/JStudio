@@ -1,10 +1,10 @@
 package com.tonic.ui.history;
 
-import com.tonic.analysis.source.decompile.ClassDecompiler;
+import com.tonic.yabr.analysis.source.decompile.ClassDecompiler;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.model.Snapshot;
-import com.tonic.parser.ClassFile;
+import com.tonic.yabr.parser.ClassFile;
 import com.tonic.service.ProjectService;
 import com.tonic.service.history.LocalHistoryService;
 import com.tonic.ui.MainFrame;

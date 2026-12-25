@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.debugger;
 
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.core.util.JvmDescriptorFormatter;
 import com.tonic.ui.theme.JStudioTheme;
 

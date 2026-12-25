@@ -1,8 +1,8 @@
 package com.tonic.ui.properties;
 
-import com.tonic.parser.FieldEntry;
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.attribute.CodeAttribute;
+import com.tonic.yabr.parser.FieldEntry;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.attribute.CodeAttribute;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.model.ClassEntryModel;

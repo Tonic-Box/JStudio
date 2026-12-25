@@ -1,8 +1,8 @@
 package com.tonic.ui.editor.ast;
 
-import com.tonic.analysis.source.ast.ASTNode;
-import com.tonic.analysis.source.ast.expr.*;
-import com.tonic.analysis.source.ast.type.SourceType;
+import com.tonic.yabr.analysis.source.ast.ASTNode;
+import com.tonic.yabr.analysis.source.ast.expr.*;
+import com.tonic.yabr.analysis.source.ast.type.SourceType;
 import com.tonic.ui.theme.Icons;
 
 import javax.swing.Icon;

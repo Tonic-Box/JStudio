@@ -1,15 +1,15 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.analysis.source.decompile.DecompileResult;
+import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.SourceLineMaps;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.attribute.Attribute;
-import com.tonic.parser.attribute.CodeAttribute;
-import com.tonic.parser.attribute.LocalVariableTableAttribute;
-import com.tonic.parser.attribute.table.LocalVariableTableEntry;
-import com.tonic.parser.constpool.Utf8Item;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.attribute.Attribute;
+import com.tonic.yabr.parser.attribute.CodeAttribute;
+import com.tonic.yabr.parser.attribute.LocalVariableTableAttribute;
+import com.tonic.yabr.parser.attribute.table.LocalVariableTableEntry;
+import com.tonic.yabr.parser.constpool.Utf8Item;
 
 import java.util.ArrayList;
 import java.util.HashMap;

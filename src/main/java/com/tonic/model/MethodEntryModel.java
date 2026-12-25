@@ -1,7 +1,7 @@
 package com.tonic.model;
 
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.simulation.metrics.ComplexityMetrics;
 import com.tonic.util.AccessFlags;
 import com.tonic.util.DescriptorParser;

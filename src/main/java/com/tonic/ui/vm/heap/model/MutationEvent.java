@@ -1,7 +1,7 @@
 package com.tonic.ui.vm.heap.model;
 
-import com.tonic.analysis.execution.heap.ArrayInstance;
-import com.tonic.analysis.execution.heap.ObjectInstance;
+import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
+import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
 import lombok.Getter;
 
 /** One field write seen during heap forensics: the field, its old and new values, and when and where it happened. */

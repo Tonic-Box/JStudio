@@ -1,15 +1,15 @@
 package com.tonic.ui.live;
 
-import com.tonic.analysis.source.ast.ASTPrinter;
-import com.tonic.analysis.source.ast.decl.ClassDecl;
-import com.tonic.analysis.source.ast.decl.CompilationUnit;
-import com.tonic.analysis.source.ast.decl.ConstructorDecl;
-import com.tonic.analysis.source.ast.decl.MethodDecl;
-import com.tonic.analysis.source.ast.decl.ParameterDecl;
-import com.tonic.analysis.source.ast.decl.TypeDecl;
-import com.tonic.analysis.source.lower.TypeResolver;
-import com.tonic.analysis.source.parser.JavaParser;
-import com.tonic.parser.ClassPool;
+import com.tonic.yabr.analysis.source.ast.ASTPrinter;
+import com.tonic.yabr.analysis.source.ast.decl.ClassDecl;
+import com.tonic.yabr.analysis.source.ast.decl.CompilationUnit;
+import com.tonic.yabr.analysis.source.ast.decl.ConstructorDecl;
+import com.tonic.yabr.analysis.source.ast.decl.MethodDecl;
+import com.tonic.yabr.analysis.source.ast.decl.ParameterDecl;
+import com.tonic.yabr.analysis.source.ast.decl.TypeDecl;
+import com.tonic.yabr.analysis.source.lower.TypeResolver;
+import com.tonic.yabr.analysis.source.parser.JavaParser;
+import com.tonic.yabr.parser.ClassPool;
 
 import java.util.Collections;
 import java.util.HashMap;

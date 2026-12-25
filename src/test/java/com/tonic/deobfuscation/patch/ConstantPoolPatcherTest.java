@@ -2,13 +2,13 @@ package com.tonic.deobfuscation.patch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.tonic.analysis.ClassFactory;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
-import com.tonic.parser.ConstPool;
-import com.tonic.parser.constpool.StringRefItem;
-import com.tonic.parser.constpool.Utf8Item;
-import com.tonic.util.AccessBuilder;
+import com.tonic.yabr.analysis.ClassFactory;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.parser.ConstPool;
+import com.tonic.yabr.parser.constpool.StringRefItem;
+import com.tonic.yabr.parser.constpool.Utf8Item;
+import com.tonic.yabr.util.AccessBuilder;
 import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
 import org.junit.jupiter.api.DisplayName;

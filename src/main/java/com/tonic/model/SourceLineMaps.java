@@ -1,6 +1,6 @@
 package com.tonic.model;
 
-import com.tonic.analysis.source.decompile.DecompileResult;
+import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 
 import java.util.Map;
 import java.util.NavigableMap;

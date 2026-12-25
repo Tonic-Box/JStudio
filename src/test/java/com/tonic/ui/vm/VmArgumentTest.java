@@ -4,13 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.tonic.analysis.execution.heap.ArrayInstance;
-import com.tonic.analysis.execution.heap.SimpleHeapManager;
-import com.tonic.builder.ClassBuilder;
+import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
+import com.tonic.yabr.analysis.execution.heap.SimpleHeapManager;
+import com.tonic.yabr.builder.ClassBuilder;
 import com.tonic.model.ProjectModel;
-import com.tonic.parser.ClassPool;
+import com.tonic.yabr.parser.ClassPool;
 import com.tonic.service.ProjectService;
-import com.tonic.type.AccessFlags;
+import com.tonic.yabr.type.AccessFlags;
 import com.tonic.ui.vm.heap.model.HeapArray;
 import com.tonic.ui.vm.model.ExecutionResult;
 import com.tonic.ui.vm.testgen.MethodFuzzer;

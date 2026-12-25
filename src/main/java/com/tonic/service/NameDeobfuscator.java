@@ -1,13 +1,13 @@
 package com.tonic.service;
 
 import com.tonic.model.ProjectModel;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
-import com.tonic.parser.FieldEntry;
-import com.tonic.parser.MethodEntry;
-import com.tonic.renamer.Renamer;
-import com.tonic.renamer.hierarchy.ClassHierarchy;
-import com.tonic.renamer.hierarchy.ClassNode;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.parser.FieldEntry;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.renamer.Renamer;
+import com.tonic.yabr.renamer.hierarchy.ClassHierarchy;
+import com.tonic.yabr.renamer.hierarchy.ClassNode;
 import com.tonic.util.AccessFlags;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import lombok.Getter;
 
 /** Renames a project's classes, methods and fields to generic names, giving each override family one name and leaving members a library or the JVM finds by name untouched. */
 public final class NameDeobfuscator
@@ -56,11 +57,24 @@ public final class NameDeobfuscator
     }
 
     /** The outcome of a rename: what was renamed, and the old names of renamed classes. */
+    @Getter
     public static final class Result
     {
+        /**
+         * @return the number of classes renamed
+         */
         private final int classes;
+        /**
+         * @return the number of method families renamed
+         */
         private final int methods;
+        /**
+         * @return the number of fields renamed
+         */
         private final int fields;
+        /**
+         * @return the internal names the renamed classes had before
+         */
         private final Set<String> oldClassNames;
 
         Result(int classes, int methods, int fields, Set<String> oldClassNames)
@@ -71,36 +85,13 @@ public final class NameDeobfuscator
             this.oldClassNames = oldClassNames;
         }
 
-        /** @return the number of classes renamed */
-        public int getClasses()
-        {
-            return classes;
-        }
-
-        /** @return the number of method families renamed */
-        public int getMethods()
-        {
-            return methods;
-        }
-
-        /** @return the number of fields renamed */
-        public int getFields()
-        {
-            return fields;
-        }
-
-        /** @return the internal names the renamed classes had before */
-        public Set<String> getOldClassNames()
-        {
-            return oldClassNames;
-        }
     }
 
     /**
      * Plans every rename, applies it to the project's bytecode and rekeys renamed classes; the caller refreshes the UI.
      *
      * @return what was renamed
-     * @throws com.tonic.renamer.exception.RenameException if the renamer rejects or fails to apply the mappings
+     * @throws com.tonic.yabr.renamer.exception.RenameException if the renamer rejects or fails to apply the mappings
      */
     public Result apply()
     {

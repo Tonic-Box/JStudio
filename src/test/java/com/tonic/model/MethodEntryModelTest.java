@@ -1,6 +1,6 @@
 package com.tonic.model;
 
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.MethodEntry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -199,7 +199,7 @@ class MethodEntryModelTest
         when(methodEntry.getName()).thenReturn("test");
         when(methodEntry.getDesc()).thenReturn("()V");
         when(methodEntry.getAccess()).thenReturn(0x0001);
-        when(methodEntry.getCodeAttribute()).thenReturn(mock(com.tonic.parser.attribute.CodeAttribute.class));
+        when(methodEntry.getCodeAttribute()).thenReturn(mock(com.tonic.yabr.parser.attribute.CodeAttribute.class));
 
         MethodEntryModel model = new MethodEntryModel(methodEntry, owner);
         assertTrue(model.hasCode());

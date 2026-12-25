@@ -1,7 +1,7 @@
 package com.tonic.ui.vm.debugger;
 
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.service.ProjectService;
 
 import java.util.function.Consumer;

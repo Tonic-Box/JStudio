@@ -1,10 +1,10 @@
 package com.tonic.ui.vm.debugger.inspector;
 
-import com.tonic.analysis.execution.heap.ObjectInstance;
-import com.tonic.analysis.execution.resolve.ClassResolver;
-import com.tonic.analysis.execution.state.ValueTag;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.FieldEntry;
+import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
+import com.tonic.yabr.analysis.execution.resolve.ClassResolver;
+import com.tonic.yabr.analysis.execution.state.ValueTag;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.FieldEntry;
 import com.tonic.service.ConsoleLogService;
 
 import java.util.ArrayList;

@@ -1,10 +1,10 @@
 package com.tonic.ui.editor.cfg;
 
-import com.tonic.analysis.CodeWriter;
-import com.tonic.analysis.instruction.*;
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.attribute.CodeAttribute;
-import com.tonic.parser.attribute.table.ExceptionTableEntry;
+import com.tonic.yabr.analysis.CodeWriter;
+import com.tonic.yabr.analysis.instruction.*;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.attribute.CodeAttribute;
+import com.tonic.yabr.parser.attribute.table.ExceptionTableEntry;
 
 import java.util.*;
 

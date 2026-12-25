@@ -2,9 +2,9 @@ package com.tonic.model;
 
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
-import com.tonic.analysis.ClassFactory;
-import com.tonic.parser.ClassPool;
-import com.tonic.util.AccessBuilder;
+import com.tonic.yabr.analysis.ClassFactory;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.util.AccessBuilder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

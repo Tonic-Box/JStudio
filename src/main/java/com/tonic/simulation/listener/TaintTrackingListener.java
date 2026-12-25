@@ -1,14 +1,14 @@
 package com.tonic.simulation.listener;
 
-import com.tonic.analysis.simulation.core.SimulationState;
-import com.tonic.analysis.simulation.listener.AbstractListener;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.analysis.ssa.ir.IRInstruction;
-import com.tonic.analysis.ssa.ir.InvokeInstruction;
-import com.tonic.analysis.ssa.ir.LoadLocalInstruction;
-import com.tonic.analysis.ssa.ir.StoreLocalInstruction;
-import com.tonic.analysis.ssa.value.SSAValue;
-import com.tonic.analysis.ssa.value.Value;
+import com.tonic.yabr.analysis.simulation.core.SimulationState;
+import com.tonic.yabr.analysis.simulation.listener.AbstractListener;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.analysis.ssa.ir.IRInstruction;
+import com.tonic.yabr.analysis.ssa.ir.InvokeInstruction;
+import com.tonic.yabr.analysis.ssa.ir.LoadLocalInstruction;
+import com.tonic.yabr.analysis.ssa.ir.StoreLocalInstruction;
+import com.tonic.yabr.analysis.ssa.value.SSAValue;
+import com.tonic.yabr.analysis.ssa.value.Value;
 import com.tonic.simulation.model.TaintFlow;
 import lombok.Getter;
 

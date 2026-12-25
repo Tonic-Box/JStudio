@@ -1,14 +1,14 @@
 package com.tonic.ui.vm.debugger;
 
-import com.tonic.parser.ConstPool;
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.attribute.CodeAttribute;
-import com.tonic.parser.attribute.LineNumberTableAttribute;
-import com.tonic.parser.attribute.Attribute;
-import com.tonic.parser.attribute.table.LineNumberTableEntry;
-import com.tonic.parser.constpool.*;
+import com.tonic.yabr.parser.ConstPool;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.attribute.CodeAttribute;
+import com.tonic.yabr.parser.attribute.LineNumberTableAttribute;
+import com.tonic.yabr.parser.attribute.Attribute;
+import com.tonic.yabr.parser.attribute.table.LineNumberTableEntry;
+import com.tonic.yabr.parser.constpool.*;
 import com.tonic.ui.core.util.JvmDescriptorFormatter;
-import com.tonic.util.Opcode;
+import com.tonic.yabr.util.Opcode;
 
 import java.util.ArrayList;
 import java.util.HashMap;

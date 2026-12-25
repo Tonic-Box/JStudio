@@ -1,10 +1,10 @@
 package com.tonic.ui.analysis;
 
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ConstPool;
-import com.tonic.parser.constpool.Item;
-import com.tonic.parser.constpool.StringRefItem;
-import com.tonic.parser.constpool.Utf8Item;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ConstPool;
+import com.tonic.yabr.parser.constpool.Item;
+import com.tonic.yabr.parser.constpool.StringRefItem;
+import com.tonic.yabr.parser.constpool.Utf8Item;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.ColumnWidths;
 import com.tonic.ui.core.constants.UIConstants;
@@ -217,7 +217,7 @@ public class StringsPanel extends ThemedJPanel
                                 }
                             }
                         }
-                        catch (Exception e)
+                        catch (Exception ignored)
                         {
                         }
                     }

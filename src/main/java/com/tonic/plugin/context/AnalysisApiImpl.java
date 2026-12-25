@@ -1,26 +1,26 @@
 package com.tonic.plugin.context;
 
-import com.tonic.analysis.callgraph.CallGraph;
-import com.tonic.analysis.callgraph.CallGraphNode;
-import com.tonic.analysis.common.MethodReference;
-import com.tonic.analysis.pattern.PatternSearch;
-import com.tonic.analysis.pattern.SearchResult;
-import com.tonic.analysis.query.exec.QueryBatchRunner;
-import com.tonic.analysis.query.exec.QueryService;
-import com.tonic.analysis.query.planner.QueryMatch;
-import com.tonic.analysis.query.planner.QueryTarget;
-import com.tonic.analysis.source.decompile.ClassDecompiler;
-import com.tonic.analysis.source.decompile.DecompileResult;
-import com.tonic.analysis.ssa.ir.FieldAccessInstruction;
-import com.tonic.analysis.ssa.ir.InvokeInstruction;
-import com.tonic.analysis.xref.Xref;
+import com.tonic.yabr.analysis.callgraph.CallGraph;
+import com.tonic.yabr.analysis.callgraph.CallGraphNode;
+import com.tonic.yabr.analysis.common.MethodReference;
+import com.tonic.yabr.analysis.pattern.PatternSearch;
+import com.tonic.yabr.analysis.pattern.SearchResult;
+import com.tonic.yabr.analysis.query.exec.QueryBatchRunner;
+import com.tonic.yabr.analysis.query.exec.QueryService;
+import com.tonic.yabr.analysis.query.planner.QueryMatch;
+import com.tonic.yabr.analysis.query.planner.QueryTarget;
+import com.tonic.yabr.analysis.source.decompile.ClassDecompiler;
+import com.tonic.yabr.analysis.source.decompile.DecompileResult;
+import com.tonic.yabr.analysis.ssa.ir.FieldAccessInstruction;
+import com.tonic.yabr.analysis.ssa.ir.InvokeInstruction;
+import com.tonic.yabr.analysis.xref.Xref;
 import com.tonic.event.events.FindUsagesEvent;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
-import com.tonic.parser.ConstPool;
-import com.tonic.parser.constpool.Item;
-import com.tonic.parser.constpool.StringRefItem;
-import com.tonic.parser.constpool.Utf8Item;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.parser.ConstPool;
+import com.tonic.yabr.parser.constpool.Item;
+import com.tonic.yabr.parser.constpool.StringRefItem;
+import com.tonic.yabr.parser.constpool.Utf8Item;
 import com.tonic.plugin.api.AnalysisApi;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
@@ -379,7 +379,7 @@ public class AnalysisApiImpl implements AnalysisApi
             return Pattern.compile(pattern.replace("*", ".*"));
         }
 
-        private List<PatternMatch> search(com.tonic.analysis.pattern.PatternMatcher matcher)
+        private List<PatternMatch> search(com.tonic.yabr.analysis.pattern.PatternMatcher matcher)
         {
             ClassPool pool = projectModel.getClassPool();
             if (pool == null)
@@ -566,12 +566,12 @@ public class AnalysisApiImpl implements AnalysisApi
                                 }
                             }
                         }
-                        catch (Exception e)
+                        catch (Exception ignored)
                         {
                         }
                     }
                 }
-                catch (Exception e)
+                catch (Exception ignored)
                 {
                 }
             }

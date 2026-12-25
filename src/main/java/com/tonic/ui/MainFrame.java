@@ -1,6 +1,6 @@
 package com.tonic.ui;
 
-import com.tonic.parser.ClassFile;
+import com.tonic.yabr.parser.ClassFile;
 import com.tonic.ui.analysis.AnalysisPanel;
 import com.tonic.ui.console.ConsolePanel;
 import com.tonic.ui.editor.EditorPanel;
@@ -37,9 +37,9 @@ import com.tonic.util.Settings;
 import com.tonic.ui.vm.VMExecutionService;
 import com.tonic.ui.vm.dialog.ExecuteMethodDialog;
 
-import com.tonic.parser.ClassPool;
-import com.tonic.renamer.Renamer;
-import com.tonic.renamer.exception.RenameException;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.renamer.Renamer;
+import com.tonic.yabr.renamer.exception.RenameException;
 import com.tonic.ui.dialog.DeobfuscateNamesDialog;
 import com.tonic.ui.dialog.DialogManager;
 import com.tonic.ui.file.FileOperationsController;
@@ -82,7 +82,7 @@ import com.tonic.ui.live.LiveCaptureService;
 import com.tonic.live.protocol.ContentionEdge;
 import com.tonic.live.Deadlocks;
 import com.tonic.ui.live.LivePatch;
-import com.tonic.analysis.query.planner.QueryTarget;
+import com.tonic.yabr.analysis.query.planner.QueryTarget;
 import lombok.Getter;
 
 import javax.imageio.ImageIO;

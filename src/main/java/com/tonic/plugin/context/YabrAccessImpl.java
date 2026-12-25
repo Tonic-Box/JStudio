@@ -1,18 +1,18 @@
 package com.tonic.plugin.context;
 
-import com.tonic.analysis.CodePrinter;
+import com.tonic.yabr.analysis.CodePrinter;
 
-import com.tonic.analysis.DisassemblyOptions;
-import com.tonic.analysis.callgraph.CallGraph;
-import com.tonic.analysis.dataflow.DataFlowGraph;
-import com.tonic.analysis.source.ast.ASTPrinter;
-import com.tonic.analysis.source.ast.stmt.BlockStmt;
-import com.tonic.analysis.source.recovery.MethodRecoverer;
-import com.tonic.analysis.ssa.SSA;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.attribute.CodeAttribute;
+import com.tonic.yabr.analysis.DisassemblyOptions;
+import com.tonic.yabr.analysis.callgraph.CallGraph;
+import com.tonic.yabr.analysis.dataflow.DataFlowGraph;
+import com.tonic.yabr.analysis.source.ast.ASTPrinter;
+import com.tonic.yabr.analysis.source.ast.stmt.BlockStmt;
+import com.tonic.yabr.analysis.source.recovery.MethodRecoverer;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.attribute.CodeAttribute;
 import com.tonic.plugin.api.YabrAccess;
 import com.tonic.ui.editor.ir.IRFormatter;
 import com.tonic.model.ClassEntryModel;
@@ -79,7 +79,7 @@ public class YabrAccessImpl implements YabrAccess
     @Override
     public Object buildCallGraph()
     {
-        com.tonic.parser.ClassPool pool = projectModel.getClassPool();
+        com.tonic.yabr.parser.ClassPool pool = projectModel.getClassPool();
         if (pool == null) return null;
         return CallGraph.build(pool);
     }

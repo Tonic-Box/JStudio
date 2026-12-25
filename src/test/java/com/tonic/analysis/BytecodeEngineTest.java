@@ -1,14 +1,14 @@
 package com.tonic.analysis;
 
-import com.tonic.analysis.execution.core.BytecodeContext;
-import com.tonic.analysis.execution.core.BytecodeEngine;
-import com.tonic.analysis.execution.core.BytecodeResult;
-import com.tonic.analysis.execution.core.ExecutionMode;
-import com.tonic.analysis.execution.heap.SimpleHeapManager;
-import com.tonic.analysis.execution.resolve.ClassResolver;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.execution.core.BytecodeContext;
+import com.tonic.yabr.analysis.execution.core.BytecodeEngine;
+import com.tonic.yabr.analysis.execution.core.BytecodeResult;
+import com.tonic.yabr.analysis.execution.core.ExecutionMode;
+import com.tonic.yabr.analysis.execution.heap.SimpleHeapManager;
+import com.tonic.yabr.analysis.execution.resolve.ClassResolver;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.parser.MethodEntry;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -102,7 +102,7 @@ public class BytecodeEngineTest
         var arrayListInstance = heapManager.newObject("java/util/ArrayList");
 
         System.out.println("[TEST] Starting execution of ArrayList.<init>()V");
-        BytecodeResult result = engine.execute(constructor, com.tonic.analysis.execution.state.ConcreteValue.reference(arrayListInstance));
+        BytecodeResult result = engine.execute(constructor, com.tonic.yabr.analysis.execution.state.ConcreteValue.reference(arrayListInstance));
         System.out.println("[TEST] Execution completed: " + result.getStatus());
         System.out.println("[TEST] Instructions executed: " + result.getInstructionsExecuted());
 

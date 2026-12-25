@@ -1,12 +1,12 @@
 package com.tonic.ui.editor.graph;
 
-import com.tonic.analysis.cpg.CPGBuilder;
-import com.tonic.analysis.cpg.CodePropertyGraph;
-import com.tonic.analysis.cpg.edge.CPGEdge;
-import com.tonic.analysis.cpg.node.CPGNode;
-import com.tonic.analysis.graph.export.CPGDOTExporter;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
+import com.tonic.yabr.analysis.cpg.CPGBuilder;
+import com.tonic.yabr.analysis.cpg.CodePropertyGraph;
+import com.tonic.yabr.analysis.cpg.edge.CPGEdge;
+import com.tonic.yabr.analysis.cpg.node.CPGNode;
+import com.tonic.yabr.analysis.graph.export.CPGDOTExporter;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
 import com.tonic.ui.editor.graph.render.CPGVertexRenderer;
 import com.tonic.ui.editor.graph.render.GraphVertex;
 import com.tonic.model.ClassEntryModel;

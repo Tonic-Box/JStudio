@@ -1,31 +1,32 @@
 package com.tonic.deobfuscation;
 
-import com.tonic.analysis.ssa.SSA;
-import com.tonic.analysis.ssa.cfg.IRBlock;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.analysis.ssa.ir.ArrayAccessInstruction;
-import com.tonic.analysis.ssa.ir.BranchConditions;
-import com.tonic.analysis.ssa.ir.CopyInstruction;
-import com.tonic.analysis.ssa.ir.IRInstruction;
-import com.tonic.analysis.ssa.ir.InvokeInstruction;
-import com.tonic.analysis.ssa.ir.NewArrayInstruction;
-import com.tonic.analysis.ssa.value.Constant;
-import com.tonic.analysis.ssa.value.DoubleConstant;
-import com.tonic.analysis.ssa.value.FloatConstant;
-import com.tonic.analysis.ssa.value.IntConstant;
-import com.tonic.analysis.ssa.value.LongConstant;
-import com.tonic.analysis.ssa.value.NullConstant;
-import com.tonic.analysis.ssa.value.SSAValue;
-import com.tonic.analysis.ssa.value.StringConstant;
-import com.tonic.analysis.ssa.value.Value;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.ssa.cfg.IRBlock;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.analysis.ssa.ir.ArrayAccessInstruction;
+import com.tonic.yabr.analysis.ssa.ir.BranchConditions;
+import com.tonic.yabr.analysis.ssa.ir.CopyInstruction;
+import com.tonic.yabr.analysis.ssa.ir.IRInstruction;
+import com.tonic.yabr.analysis.ssa.ir.InvokeInstruction;
+import com.tonic.yabr.analysis.ssa.ir.NewArrayInstruction;
+import com.tonic.yabr.analysis.ssa.value.Constant;
+import com.tonic.yabr.analysis.ssa.value.DoubleConstant;
+import com.tonic.yabr.analysis.ssa.value.FloatConstant;
+import com.tonic.yabr.analysis.ssa.value.IntConstant;
+import com.tonic.yabr.analysis.ssa.value.LongConstant;
+import com.tonic.yabr.analysis.ssa.value.NullConstant;
+import com.tonic.yabr.analysis.ssa.value.SSAValue;
+import com.tonic.yabr.analysis.ssa.value.StringConstant;
+import com.tonic.yabr.analysis.ssa.value.Value;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.service.ConsoleLogService;
 import com.tonic.ui.vm.model.MethodCall;
 import com.tonic.util.DescriptorParser;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import lombok.Getter;
 
 /** Finds the calls a class makes to a method and recovers each call's arguments when they are constants or array literals built right before the call. */
 public final class CallSites
@@ -40,9 +41,21 @@ public final class CallSites
     /** One call to the target method: the calling method, the call's bytecode offset, and its arguments when every one is a known constant. */
     public static final class CallSite
     {
+        /**
+         * @return the method containing the call
+         */
+        @Getter
         private final MethodEntry caller;
+        /**
+         * @return the call's bytecode offset, or -1 when unknown
+         */
+        @Getter
         private final int offset;
         private final Object[] arguments;
+        /**
+         * @return why the arguments could not be recovered, or null when they were
+         */
+        @Getter
         private final String unresolvedReason;
 
         private CallSite(MethodEntry caller, int offset, Object[] arguments, String unresolvedReason)
@@ -51,18 +64,6 @@ public final class CallSites
             this.offset = offset;
             this.arguments = arguments;
             this.unresolvedReason = unresolvedReason;
-        }
-
-        /** @return the method containing the call */
-        public MethodEntry getCaller()
-        {
-            return caller;
-        }
-
-        /** @return the call's bytecode offset, or -1 when unknown */
-        public int getOffset()
-        {
-            return offset;
         }
 
         /**
@@ -83,12 +84,6 @@ public final class CallSites
         public Object[] getArguments()
         {
             return arguments != null ? arguments.clone() : null;
-        }
-
-        /** @return why the arguments could not be recovered, or null when they were */
-        public String getUnresolvedReason()
-        {
-            return unresolvedReason;
         }
 
         /**

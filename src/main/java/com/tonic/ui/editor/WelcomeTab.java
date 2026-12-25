@@ -1,6 +1,6 @@
 package com.tonic.ui.editor;
 
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.MainFrame;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;

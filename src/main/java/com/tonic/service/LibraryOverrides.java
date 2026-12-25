@@ -2,7 +2,7 @@ package com.tonic.service;
 
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
-import com.tonic.parser.ClassFile;
+import com.tonic.yabr.parser.ClassFile;
 import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.Collections;

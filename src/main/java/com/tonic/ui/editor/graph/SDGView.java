@@ -1,17 +1,17 @@
 package com.tonic.ui.editor.graph;
 
-import com.tonic.analysis.callgraph.CallGraph;
-import com.tonic.analysis.common.MethodReference;
-import com.tonic.analysis.graph.export.SDGDOTExporter;
-import com.tonic.analysis.pdg.edge.PDGEdge;
-import com.tonic.analysis.pdg.node.PDGNode;
-import com.tonic.analysis.pdg.sdg.SDG;
-import com.tonic.analysis.pdg.sdg.SDGBuilder;
-import com.tonic.analysis.ssa.SSA;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.callgraph.CallGraph;
+import com.tonic.yabr.analysis.common.MethodReference;
+import com.tonic.yabr.analysis.graph.export.SDGDOTExporter;
+import com.tonic.yabr.analysis.pdg.edge.PDGEdge;
+import com.tonic.yabr.analysis.pdg.node.PDGNode;
+import com.tonic.yabr.analysis.pdg.sdg.SDG;
+import com.tonic.yabr.analysis.pdg.sdg.SDGBuilder;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.editor.graph.render.GraphVertex;
 import com.tonic.ui.editor.graph.render.SDGVertexRenderer;
 import com.tonic.model.ClassEntryModel;
@@ -67,7 +67,7 @@ public class SDGView extends BaseGraphView
                     irMethods.put(ref, irMethod);
                 }
             }
-            catch (Exception e)
+            catch (Exception ignored)
             {
             }
         }

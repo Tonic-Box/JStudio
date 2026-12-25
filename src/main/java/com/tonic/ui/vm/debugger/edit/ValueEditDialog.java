@@ -1,7 +1,7 @@
 package com.tonic.ui.vm.debugger.edit;
 
-import com.tonic.analysis.execution.state.ConcreteValue;
-import com.tonic.analysis.execution.state.ValueTag;
+import com.tonic.yabr.analysis.execution.state.ConcreteValue;
+import com.tonic.yabr.analysis.execution.state.ValueTag;
 import com.tonic.ui.theme.JStudioTheme;
 import lombok.Getter;
 

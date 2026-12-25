@@ -1,6 +1,6 @@
 package com.tonic.ui.dialog;
 
-import com.tonic.analysis.source.decompile.ClassDecompiler;
+import com.tonic.yabr.analysis.source.decompile.ClassDecompiler;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ClassSelectedEvent;
 import com.tonic.model.ClassEntryModel;
@@ -227,7 +227,7 @@ public class FindInFilesDialog extends JDialog
                             }
                         }
                     }
-                    catch (Exception e)
+                    catch (Exception ignored)
                     {
                     }
 

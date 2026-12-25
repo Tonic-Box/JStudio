@@ -1,11 +1,11 @@
 package com.tonic.deobfuscation.detection;
 
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ConstPool;
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.attribute.CodeAttribute;
-import com.tonic.parser.constpool.Item;
-import com.tonic.parser.constpool.MethodRefItem;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ConstPool;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.attribute.CodeAttribute;
+import com.tonic.yabr.parser.constpool.Item;
+import com.tonic.yabr.parser.constpool.MethodRefItem;
 import com.tonic.deobfuscation.model.DecryptorCandidate;
 import com.tonic.deobfuscation.model.DecryptorCandidate.DecryptorType;
 

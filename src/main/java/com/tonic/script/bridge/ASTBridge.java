@@ -1,16 +1,16 @@
 package com.tonic.script.bridge;
 
-import com.tonic.analysis.source.ast.ASTFactory;
-import com.tonic.analysis.source.ast.ASTNode;
-import com.tonic.analysis.source.ast.expr.*;
-import com.tonic.analysis.source.ast.stmt.*;
-import com.tonic.analysis.source.ast.type.PrimitiveSourceType;
-import com.tonic.analysis.source.ast.type.ReferenceSourceType;
-import com.tonic.analysis.source.ast.type.SourceType;
-import com.tonic.analysis.source.ast.type.TypeUtils;
-import com.tonic.analysis.source.ast.type.VoidSourceType;
-import com.tonic.analysis.source.ast.validation.ASTValidator;
-import com.tonic.analysis.source.editor.*;
+import com.tonic.yabr.analysis.source.ast.ASTFactory;
+import com.tonic.yabr.analysis.source.ast.ASTNode;
+import com.tonic.yabr.analysis.source.ast.expr.*;
+import com.tonic.yabr.analysis.source.ast.stmt.*;
+import com.tonic.yabr.analysis.source.ast.type.PrimitiveSourceType;
+import com.tonic.yabr.analysis.source.ast.type.ReferenceSourceType;
+import com.tonic.yabr.analysis.source.ast.type.SourceType;
+import com.tonic.yabr.analysis.source.ast.type.TypeUtils;
+import com.tonic.yabr.analysis.source.ast.type.VoidSourceType;
+import com.tonic.yabr.analysis.source.ast.validation.ASTValidator;
+import com.tonic.yabr.analysis.source.editor.*;
 import com.tonic.script.engine.*;
 import java.util.ArrayList;
 import java.util.HashMap;

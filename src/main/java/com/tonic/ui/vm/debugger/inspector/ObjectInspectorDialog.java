@@ -1,10 +1,10 @@
 package com.tonic.ui.vm.debugger.inspector;
 
-import com.tonic.analysis.execution.heap.ArrayInstance;
-import com.tonic.analysis.execution.heap.ObjectInstance;
-import com.tonic.analysis.execution.resolve.ClassResolver;
-import com.tonic.analysis.execution.state.ConcreteValue;
-import com.tonic.analysis.execution.state.ValueTag;
+import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
+import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
+import com.tonic.yabr.analysis.execution.resolve.ClassResolver;
+import com.tonic.yabr.analysis.execution.state.ConcreteValue;
+import com.tonic.yabr.analysis.execution.state.ValueTag;
 import com.tonic.ui.theme.JStudioTheme;
 import com.tonic.ui.vm.debugger.edit.ValueEditDialog;
 

@@ -1,14 +1,14 @@
 package com.tonic.script.bridge;
 
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.FieldEntry;
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.attribute.Attribute;
-import com.tonic.parser.attribute.RuntimeVisibleAnnotationsAttribute;
-import com.tonic.parser.attribute.annotation.Annotation;
-import com.tonic.parser.attribute.annotation.ElementValue;
-import com.tonic.parser.attribute.annotation.ElementValuePair;
-import com.tonic.parser.constpool.Utf8Item;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.FieldEntry;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.attribute.Attribute;
+import com.tonic.yabr.parser.attribute.RuntimeVisibleAnnotationsAttribute;
+import com.tonic.yabr.parser.attribute.annotation.Annotation;
+import com.tonic.yabr.parser.attribute.annotation.ElementValue;
+import com.tonic.yabr.parser.attribute.annotation.ElementValuePair;
+import com.tonic.yabr.parser.constpool.Utf8Item;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.script.engine.ScriptFunction;
 import com.tonic.script.engine.ScriptInterpreter;
@@ -247,7 +247,7 @@ public class AnnotationBridge
                 return lastSlash >= 0 ? type.substring(lastSlash + 1) : type;
             }
         }
-        catch (Exception e)
+        catch (Exception ignored)
         {
         }
         return "Unknown";
@@ -266,7 +266,7 @@ public class AnnotationBridge
                 typeDescriptor = ((Utf8Item) item).getValue();
             }
         }
-        catch (Exception e)
+        catch (Exception ignored)
         {
         }
         props.put("type", ScriptValue.string(typeDescriptor));
@@ -321,7 +321,7 @@ public class AnnotationBridge
                             return ScriptValue.string(((Utf8Item) item).getValue());
                         }
                     }
-                    catch (Exception e)
+                    catch (Exception ignored)
                     {
                     }
                 }

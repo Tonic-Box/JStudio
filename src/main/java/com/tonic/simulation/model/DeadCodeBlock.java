@@ -1,6 +1,6 @@
 package com.tonic.simulation.model;
 
-import com.tonic.analysis.ssa.cfg.IRBlock;
+import com.tonic.yabr.analysis.ssa.cfg.IRBlock;
 import lombok.Getter;
 
 /** A finding for an IR block the simulation never reached; low severity for an exception handler, otherwise informational. */

@@ -2,12 +2,12 @@ package com.tonic.ui.editor.callgraph;
 
 import com.mxgraph.util.mxConstants;
 import com.mxgraph.view.mxStylesheet;
-import com.tonic.analysis.callgraph.CallGraph;
-import com.tonic.analysis.callgraph.CallGraphNode;
-import com.tonic.analysis.callgraph.CallSite;
-import com.tonic.analysis.common.MethodReference;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
+import com.tonic.yabr.analysis.callgraph.CallGraph;
+import com.tonic.yabr.analysis.callgraph.CallGraphNode;
+import com.tonic.yabr.analysis.callgraph.CallSite;
+import com.tonic.yabr.analysis.common.MethodReference;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
 import com.tonic.ui.core.component.FilterableComboBox;
 import com.tonic.ui.editor.graph.BaseGraphView;
 import com.tonic.ui.editor.graph.render.GraphVertex;

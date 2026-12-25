@@ -1,7 +1,7 @@
 package com.tonic.deobfuscation.model;
 
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.MethodEntry;
 import lombok.Getter;
 
 import java.util.ArrayList;

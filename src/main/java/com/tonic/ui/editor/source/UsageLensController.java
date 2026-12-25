@@ -1,6 +1,6 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.analysis.source.decompile.DecompileResult;
+import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.FindUsagesEvent;
 import com.tonic.event.events.StatusMessageEvent;
@@ -134,7 +134,7 @@ final class UsageLensController
                     lensOverlay.setEntries(UsageLens.compute(lines, targets, annotationLineMap.get()));
                     textArea.repaint();
                 }
-                catch (Exception e)
+                catch (Exception ignored)
                 {
                 }
             }

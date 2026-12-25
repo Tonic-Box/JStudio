@@ -1,13 +1,13 @@
 package com.tonic.ui.editor.graph;
 
-import com.tonic.analysis.graph.export.PDGDOTExporter;
-import com.tonic.analysis.pdg.PDG;
-import com.tonic.analysis.pdg.PDGBuilder;
-import com.tonic.analysis.pdg.edge.PDGEdge;
-import com.tonic.analysis.pdg.node.PDGNode;
-import com.tonic.analysis.ssa.SSA;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.graph.export.PDGDOTExporter;
+import com.tonic.yabr.analysis.pdg.PDG;
+import com.tonic.yabr.analysis.pdg.PDGBuilder;
+import com.tonic.yabr.analysis.pdg.edge.PDGEdge;
+import com.tonic.yabr.analysis.pdg.node.PDGNode;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.editor.graph.render.GraphVertex;
 import com.tonic.ui.editor.graph.render.PDGVertexRenderer;
 import com.tonic.model.ClassEntryModel;

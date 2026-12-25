@@ -1,9 +1,9 @@
 package com.tonic.script.bridge;
 
-import com.tonic.analysis.callgraph.CallGraph;
-import com.tonic.analysis.callgraph.CallGraphNode;
-import com.tonic.analysis.common.MethodReference;
-import com.tonic.parser.ClassPool;
+import com.tonic.yabr.analysis.callgraph.CallGraph;
+import com.tonic.yabr.analysis.callgraph.CallGraphNode;
+import com.tonic.yabr.analysis.common.MethodReference;
+import com.tonic.yabr.parser.ClassPool;
 import com.tonic.model.ProjectModel;
 import com.tonic.script.engine.ScriptFunction;
 import com.tonic.script.engine.ScriptInterpreter;

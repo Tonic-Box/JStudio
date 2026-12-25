@@ -1,10 +1,10 @@
 package com.tonic.ui.live;
 
-import com.tonic.analysis.MethodGrafter;
+import com.tonic.yabr.analysis.MethodGrafter;
 import com.tonic.live.LiveSession;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.FieldEntry;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.FieldEntry;
+import com.tonic.yabr.parser.MethodEntry;
 
 import java.io.ByteArrayInputStream;
 import java.util.LinkedHashSet;

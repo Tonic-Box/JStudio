@@ -1,19 +1,19 @@
 package com.tonic.service.deadcode;
 
-import com.tonic.analysis.callgraph.CallGraph;
-import com.tonic.analysis.common.MethodReference;
-import com.tonic.analysis.xref.Xref;
-import com.tonic.analysis.xref.XrefDatabase;
-import com.tonic.analysis.xref.XrefType;
+import com.tonic.yabr.analysis.callgraph.CallGraph;
+import com.tonic.yabr.analysis.common.MethodReference;
+import com.tonic.yabr.analysis.xref.Xref;
+import com.tonic.yabr.analysis.xref.XrefDatabase;
+import com.tonic.yabr.analysis.xref.XrefType;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.service.LibraryOverrides;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
-import com.tonic.parser.FieldEntry;
-import com.tonic.parser.MethodEntry;
-import com.tonic.renamer.hierarchy.ClassHierarchy;
-import com.tonic.renamer.hierarchy.ClassNode;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.parser.FieldEntry;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.renamer.hierarchy.ClassHierarchy;
+import com.tonic.yabr.renamer.hierarchy.ClassNode;
 import com.tonic.service.XrefQueryService;
 import com.tonic.util.AccessFlags;
 

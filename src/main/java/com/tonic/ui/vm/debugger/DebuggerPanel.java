@@ -1,7 +1,7 @@
 package com.tonic.ui.vm.debugger;
 
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.attribute.CodeAttribute;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.attribute.CodeAttribute;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.model.MethodEntryModel;
@@ -9,7 +9,7 @@ import com.tonic.ui.theme.JStudioTheme;
 import com.tonic.ui.vm.MethodSelectorPanel;
 import com.tonic.ui.vm.VMExecutionService;
 import com.tonic.ui.vm.heap.ArgumentConfigPanel;
-import com.tonic.analysis.execution.state.ConcreteValue;
+import com.tonic.yabr.analysis.execution.state.ConcreteValue;
 
 import javax.swing.*;
 import java.awt.*;

@@ -1,9 +1,9 @@
 package com.tonic.script.bridge;
 
-import com.tonic.analysis.pattern.PatternSearch;
-import com.tonic.analysis.pattern.Patterns;
-import com.tonic.analysis.pattern.SearchResult;
-import com.tonic.parser.ClassPool;
+import com.tonic.yabr.analysis.pattern.PatternSearch;
+import com.tonic.yabr.analysis.pattern.Patterns;
+import com.tonic.yabr.analysis.pattern.SearchResult;
+import com.tonic.yabr.parser.ClassPool;
 import com.tonic.model.ProjectModel;
 import com.tonic.script.engine.ScriptFunction;
 import com.tonic.script.engine.ScriptValue;

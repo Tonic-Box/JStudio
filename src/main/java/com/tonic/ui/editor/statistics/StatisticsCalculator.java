@@ -1,12 +1,12 @@
 package com.tonic.ui.editor.statistics;
 
-import com.tonic.analysis.CodeWriter;
-import com.tonic.analysis.instruction.Instruction;
-import com.tonic.analysis.ssa.SSA;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.MethodEntry;
-import com.tonic.parser.attribute.CodeAttribute;
+import com.tonic.yabr.analysis.CodeWriter;
+import com.tonic.yabr.analysis.instruction.Instruction;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.attribute.CodeAttribute;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.simulation.metrics.ComplexityMetrics;
@@ -98,7 +98,7 @@ public class StatisticsCalculator
                         totalComplexity += ccn;
                         complexityCount++;
                     }
-                    catch (Exception e)
+                    catch (Exception ignored)
                     {
                     }
 
@@ -155,7 +155,7 @@ public class StatisticsCalculator
                 distribution.merge(category, 1, Integer::sum);
             }
         }
-        catch (Exception e)
+        catch (Exception ignored)
         {
         }
     }

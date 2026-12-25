@@ -1,6 +1,6 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.parser.ClassFile;
+import com.tonic.yabr.parser.ClassFile;
 import lombok.Builder;
 import lombok.Value;
 

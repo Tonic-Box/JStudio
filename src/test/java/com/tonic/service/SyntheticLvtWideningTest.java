@@ -2,11 +2,11 @@ package com.tonic.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.tonic.analysis.ClassFactory;
-import com.tonic.parser.ClassPool;
-import com.tonic.parser.ConstPool;
-import com.tonic.parser.attribute.table.LocalVariableTableEntry;
-import com.tonic.util.AccessBuilder;
+import com.tonic.yabr.analysis.ClassFactory;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.parser.ConstPool;
+import com.tonic.yabr.parser.attribute.table.LocalVariableTableEntry;
+import com.tonic.yabr.util.AccessBuilder;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;

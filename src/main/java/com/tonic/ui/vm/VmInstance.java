@@ -1,16 +1,16 @@
 package com.tonic.ui.vm;
 
-import com.tonic.analysis.execution.core.BytecodeContext;
-import com.tonic.analysis.execution.core.BytecodeEngine;
-import com.tonic.analysis.execution.core.BytecodeResult;
-import com.tonic.analysis.execution.core.ExecutionMode;
-import com.tonic.analysis.execution.debug.DebugSession;
-import com.tonic.analysis.execution.heap.SimpleHeapManager;
-import com.tonic.analysis.execution.resolve.ClassResolver;
-import com.tonic.analysis.execution.state.ConcreteValue;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.execution.core.BytecodeContext;
+import com.tonic.yabr.analysis.execution.core.BytecodeEngine;
+import com.tonic.yabr.analysis.execution.core.BytecodeResult;
+import com.tonic.yabr.analysis.execution.core.ExecutionMode;
+import com.tonic.yabr.analysis.execution.debug.DebugSession;
+import com.tonic.yabr.analysis.execution.heap.SimpleHeapManager;
+import com.tonic.yabr.analysis.execution.resolve.ClassResolver;
+import com.tonic.yabr.analysis.execution.state.ConcreteValue;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.parser.MethodEntry;
 import lombok.Getter;
 
 /** One isolated bytecode VM with its own heap, resolver and class pool, driving at most one debug session at a time. */

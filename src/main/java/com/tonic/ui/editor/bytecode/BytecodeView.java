@@ -4,7 +4,7 @@ import javax.swing.text.BadLocationException;
 import java.util.regex.Pattern;
 import java.util.regex.Matcher;
 import java.util.function.BooleanSupplier;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.ui.debug.Breakpoint;
@@ -147,7 +147,7 @@ public class BytecodeView extends AbstractTextView
                     }
                     lastClickedLine = lineNum;
                 }
-                catch (Exception ex)
+                catch (Exception ignored)
                 {
                 }
             }
@@ -365,7 +365,7 @@ public class BytecodeView extends AbstractTextView
             }
             textArea.requestFocus();
         }
-        catch (Exception e)
+        catch (Exception ignored)
         {
         }
     }
@@ -482,7 +482,7 @@ public class BytecodeView extends AbstractTextView
             {
                 textArea.removeLineHighlight(tag);
             }
-            catch (Exception e)
+            catch (Exception ignored)
             {
             }
         }
@@ -505,7 +505,7 @@ public class BytecodeView extends AbstractTextView
                 Object tag = textArea.addLineHighlight(lineNumber, bgColor);
                 highlightedLines.put(lineNumber, tag);
             }
-            catch (Exception e)
+            catch (Exception ignored)
             {
             }
         }
@@ -525,7 +525,7 @@ public class BytecodeView extends AbstractTextView
             {
                 textArea.removeLineHighlight(tag);
             }
-            catch (Exception e)
+            catch (Exception ignored)
             {
             }
         }
@@ -631,7 +631,7 @@ public class BytecodeView extends AbstractTextView
                 textArea.scrollRectToVisible(rect);
             }
         }
-        catch (Exception e)
+        catch (Exception ignored)
         {
         }
     }

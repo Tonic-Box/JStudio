@@ -1,8 +1,8 @@
 package com.tonic.ui.vm.heap;
 
-import com.tonic.analysis.execution.heap.ArrayInstance;
-import com.tonic.analysis.execution.heap.HeapManager;
-import com.tonic.analysis.execution.heap.ObjectInstance;
+import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
+import com.tonic.yabr.analysis.execution.heap.HeapManager;
+import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
 import com.tonic.ui.vm.heap.model.*;
 import lombok.Getter;
 

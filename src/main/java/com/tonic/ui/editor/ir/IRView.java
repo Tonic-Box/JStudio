@@ -1,7 +1,7 @@
 package com.tonic.ui.editor.ir;
 
-import com.tonic.analysis.ssa.SSA;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.ui.editor.view.AbstractTextView;

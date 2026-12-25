@@ -1,12 +1,12 @@
 package com.tonic.ui.editor.ir;
 
-import com.tonic.analysis.ssa.IRPrinter;
-import com.tonic.analysis.ssa.SSA;
-import com.tonic.analysis.ssa.cfg.IRBlock;
-import com.tonic.analysis.ssa.cfg.IRMethod;
-import com.tonic.analysis.ssa.ir.IRInstruction;
-import com.tonic.analysis.ssa.ir.PhiInstruction;
-import com.tonic.parser.MethodEntry;
+import com.tonic.yabr.analysis.ssa.IRPrinter;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.ssa.cfg.IRBlock;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.analysis.ssa.ir.IRInstruction;
+import com.tonic.yabr.analysis.ssa.ir.PhiInstruction;
+import com.tonic.yabr.parser.MethodEntry;
 import lombok.Getter;
 
 /** Formats one method's lifted SSA IR as block-structured text for the IR view. */

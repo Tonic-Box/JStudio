@@ -1,8 +1,8 @@
 package com.tonic.model;
 
-import com.tonic.analysis.xref.XrefDatabase;
-import com.tonic.parser.ClassFile;
-import com.tonic.parser.ClassPool;
+import com.tonic.yabr.analysis.xref.XrefDatabase;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
 import com.tonic.util.Settings;
 import lombok.Getter;
 
