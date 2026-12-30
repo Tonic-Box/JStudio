@@ -1,16 +1,17 @@
 package com.tonic.ui.vm;
 
+import static com.tonic.yabr.type.AccessFlags.ACC_PRIVATE;
+import static com.tonic.yabr.type.AccessFlags.ACC_PUBLIC;
+import static com.tonic.yabr.type.AccessFlags.ACC_STATIC;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
-import com.tonic.yabr.analysis.execution.heap.SimpleHeapManager;
+import com.tonic.yabr.analysis.execution.vm.ArrayInstance;
 import com.tonic.yabr.builder.ClassBuilder;
 import com.tonic.model.ProjectModel;
 import com.tonic.yabr.parser.ClassPool;
 import com.tonic.service.ProjectService;
-import com.tonic.yabr.type.AccessFlags;
 import com.tonic.ui.vm.heap.model.HeapArray;
 import com.tonic.ui.vm.model.ExecutionResult;
 import com.tonic.ui.vm.testgen.MethodFuzzer;
@@ -27,7 +28,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 @DisplayName("VM runs receive typed arguments, arrays and constructed receivers")
-class VmArgumentTest implements AccessFlags
+class VmArgumentTest
 {
 
     private ClassPool pool;
@@ -35,10 +36,10 @@ class VmArgumentTest implements AccessFlags
     @BeforeEach
     void setUp()
     {
-        pool = new ClassPool(true);
+        pool = new ClassPool();
         ProjectModel project = ProjectService.getInstance().createProject("vm-arguments");
         project.setClassPool(pool);
-        project.addClass(ClassBuilder.create("a/Counter").access(ACC_PUBLIC).addField(ACC_PRIVATE, "base", "I").end().addMethod(ACC_PUBLIC, "<init>", "(I)V").code().aload(0).invokespecial("java/lang/Object", "<init>", "()V").aload(0).iload(1).putfield("a/Counter", "base", "I").vreturn().end().end().addMethod(ACC_PUBLIC, "add", "(I)I").code().aload(0).getfield("a/Counter", "base", "I").iload(1).iadd().ireturn().end().end().addMethod(ACC_PUBLIC | ACC_STATIC, "first", "([I)I").code().aload(0).iconst(0).iaload().ireturn().end().end().addMethod(ACC_PUBLIC | ACC_STATIC, "count", "([Ljava/lang/String;)I").code().aload(0).arraylength().ireturn().end().end().addMethod(ACC_PUBLIC | ACC_STATIC, "narrow", "(SC)I").code().iload(0).iload(1).iadd().ireturn().end().end().build());
+        project.addClass(ClassBuilder.create("a/Counter").access(ACC_PUBLIC).addField(ACC_PRIVATE, "base", "I").end().addMethod(ACC_PUBLIC, "<init>", "()V").code().aload(0).invokespecial("java/lang/Object", "<init>", "()V").vreturn().end().end().addMethod(ACC_PUBLIC, "<init>", "(I)V").code().aload(0).invokespecial("java/lang/Object", "<init>", "()V").aload(0).iload(1).putfield("a/Counter", "base", "I").vreturn().end().end().addMethod(ACC_PUBLIC, "add", "(I)I").code().aload(0).getfield("a/Counter", "base", "I").iload(1).iadd().ireturn().end().end().addMethod(ACC_PUBLIC | ACC_STATIC, "first", "([I)I").code().aload(0).iconst(0).iaload().ireturn().end().end().addMethod(ACC_PUBLIC | ACC_STATIC, "count", "([Ljava/lang/String;)I").code().aload(0).arraylength().ireturn().end().end().addMethod(ACC_PUBLIC | ACC_STATIC, "narrow", "(SC)I").code().iload(0).iload(1).iadd().ireturn().end().end().build());
         VMExecutionService.getInstance().reset();
     }
 
@@ -143,7 +144,7 @@ class VmArgumentTest implements AccessFlags
     @DisplayName("a multi-dimensional primitive array names its type without recursing forever")
     void multiDimensionalPrimitiveName()
     {
-        ArrayInstance outer = new SimpleHeapManager().newArray("[I", 0);
+        ArrayInstance outer = new VmInstance(pool, 100, 1000, true).getVm().newArray("[I", 0);
 
         assertEquals("int[]", HeapArray.fromArrayInstance(outer, 0, null, null).getComponentTypeName());
     }

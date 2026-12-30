@@ -1,15 +1,19 @@
 package com.tonic.ui.vm.debugger;
 
-import com.tonic.yabr.analysis.execution.core.BytecodeResult;
-import com.tonic.yabr.analysis.execution.debug.*;
-import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
-import com.tonic.yabr.analysis.execution.state.ConcreteValue;
-import com.tonic.yabr.analysis.execution.state.ValueTag;
+import com.tonic.yabr.analysis.execution.debug.DebugSession;
+import com.tonic.yabr.analysis.execution.vm.FrameView;
+import com.tonic.yabr.analysis.execution.vm.ObjectInstance;
+import com.tonic.yabr.analysis.execution.vm.Outcome;
+import com.tonic.yabr.analysis.frame.FrameException;
+import com.tonic.yabr.exception.MissingClassException;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.service.ConsoleLogService;
-import com.tonic.ui.vm.VMExecutionService;
 import com.tonic.ui.vm.VmInstance;
+import com.tonic.ui.vm.model.ValueKind;
+import com.tonic.util.DescriptorParser;
+import lombok.EqualsAndHashCode;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 
 import javax.swing.Timer;
 import java.util.ArrayList;
@@ -18,8 +22,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 
-/** A debug session over one method run in the VM, with stepping, animated resume, breakpoints and value editing, reported to listeners. */
+/** A debug session over one method run in a VM, with stepping, animated resume, breakpoints and value editing, reported to listeners. */
 public class VMDebugSession
 {
 
@@ -61,10 +66,11 @@ public class VMDebugSession
     private int stepDelayMs = 300;
 
     private final List<DebugListener> listeners = new CopyOnWriteArrayList<>();
-    private final VmInstance vmInstance;
     private final Set<Breakpoint> breakpoints = new LinkedHashSet<>();
     @Getter
+    private VmInstance machine;
     private DebugSession yabrSession;
+    private long startCount;
     @Getter
     private MethodEntry currentMethod;
     @Getter
@@ -73,63 +79,50 @@ public class VMDebugSession
     private boolean started;
     private Timer animationTimer;
 
-    /** Creates a session on the shared default VM. */
-    public VMDebugSession()
+    /** A place execution stops at, named so that it can be set in any VM. */
+    @RequiredArgsConstructor
+    @EqualsAndHashCode
+    private static final class Breakpoint
     {
-        this(null);
+        private final String className;
+        private final String methodName;
+        private final String descriptor;
+        private final int pc;
     }
 
     /**
-     * Creates a session that drives an isolated VM with its own heap and snapshot pool.
+     * Starts debugging a method, paused before its first instruction or at a breakpoint its class initializer reaches.
      *
-     * @param vmInstance the VM to use, or null for the shared default VM
-     */
-    public VMDebugSession(VmInstance vmInstance)
-    {
-        this.vmInstance = vmInstance;
-        this.started = false;
-    }
-
-    /**
-     * Starts debugging a method, paused before its first instruction; on the default VM, initializes the VM if needed.
-     *
-     * @param method the method to run
-     * @param recursive true to step into called methods, false to stub them
-     * @param args the method's arguments
+     * @param machine the VM to run in, used by no other session
+     * @param method the method to run, looked up by name in the VM's class pool
+     * @param args the arguments, the receiver first for an instance method, as host values or objects of the VM
      * @throws IllegalStateException if the session has already started
+     * @throws IllegalArgumentException if the VM does not have the method, the method has no code, or an argument cannot be passed
      */
-    public void start(MethodEntry method, boolean recursive, Object... args)
+    public void start(VmInstance machine, MethodEntry method, Object... args)
     {
         if (started)
         {
             throw new IllegalStateException("Session already started");
         }
-
-        this.currentMethod = method;
-
-        if (vmInstance != null)
+        MethodEntry target = machine.requireMethod(method.getOwnerName(), method.getName(), method.getDesc());
+        if (target.getCodeAttribute() == null)
         {
-            yabrSession = vmInstance.createDebugSession(method.getOwnerName(), method.getName(), method.getDesc(), recursive, args);
-        }
-        else
-        {
-            VMExecutionService vmService = VMExecutionService.getInstance();
-            if (!vmService.isInitialized())
-            {
-                vmService.initialize();
-            }
-            yabrSession = vmService.createDebugSession(method.getOwnerName(), method.getName(), method.getDesc(), recursive, args);
+            throw new IllegalArgumentException("Method has no code (abstract or native): " + target.getName());
         }
 
-        yabrSession.addListener(new YabrDebugListener());
+        this.machine = machine;
+        this.currentMethod = target;
+        this.yabrSession = machine.startDebugSession(target, args);
+        this.startCount = machine.getVm().getInstructionCount();
         for (Breakpoint breakpoint : breakpoints)
         {
-            yabrSession.addBreakpoint(breakpoint);
+            applyBreakpoint(breakpoint);
         }
         started = true;
 
         notifySessionStarted();
-        updateState();
+        run("Start", () -> yabrSession.runTo(target, 0));
     }
 
     /** Stops the animation and the session and notifies listeners; does nothing if the session has not started. */
@@ -142,11 +135,7 @@ public class VMDebugSession
             return;
         }
 
-        if (yabrSession != null && !yabrSession.isStopped())
-        {
-            yabrSession.stop();
-        }
-
+        yabrSession.stop();
         started = false;
         notifySessionStopped("User stopped session");
     }
@@ -154,151 +143,141 @@ public class VMDebugSession
     /** Executes one instruction, entering any called method; notifies listeners of the new state, or that the session stopped if execution finished. */
     public void stepInto()
     {
-        if (!canStep())
+        if (canStep())
         {
-            return;
-        }
-
-        try
-        {
-            yabrSession.stepInto();
-
-            if (!finishIfStopped())
-            {
-                updateState();
-            }
-        }
-        catch (StackOverflowError e)
-        {
-            notifyError("Stack overflow: " + e.getMessage());
-            handleExecutionError(e);
-        }
-        catch (Exception e)
-        {
-            notifyError("Step Into failed: " + e.getMessage());
-            handleExecutionError(e);
+            run("Step Into", yabrSession::stepInto);
         }
     }
 
     /** Executes one instruction, running any called method to completion; notifies listeners of the new state, or that the session stopped if execution finished. */
     public void stepOver()
     {
-        if (!canStep()) return;
-
-        try
+        if (canStep())
         {
-            yabrSession.stepOver();
-            if (!finishIfStopped())
-            {
-                updateState();
-            }
-        }
-        catch (StackOverflowError e)
-        {
-            notifyError("Stack overflow: " + e.getMessage());
-            handleExecutionError(e);
-        }
-        catch (Exception e)
-        {
-            notifyError("Step Over failed: " + e.getMessage());
-            handleExecutionError(e);
+            run("Step Over", yabrSession::stepOver);
         }
     }
 
     /** Runs until the current method returns; notifies listeners of the new state, or that the session stopped if execution finished. */
     public void stepOut()
     {
-        if (!canStep()) return;
-
-        try
+        if (canStep())
         {
-            yabrSession.stepOut();
-            if (!finishIfStopped())
-            {
-                updateState();
-            }
-        }
-        catch (StackOverflowError e)
-        {
-            notifyError("Stack overflow: " + e.getMessage());
-            handleExecutionError(e);
-        }
-        catch (Exception e)
-        {
-            notifyError("Step Out failed: " + e.getMessage());
-            handleExecutionError(e);
+            run("Step Out", yabrSession::stepOut);
         }
     }
 
-    /** Steps into repeatedly on a timer, at the animation delay, until execution finishes or the animation is stopped. */
+    /** Steps into repeatedly on a timer, at the animation delay, until a breakpoint is reached, execution finishes or the animation is stopped. */
     public void resumeAnimated()
     {
-        if (!canStep()) return;
+        if (!canStep())
+        {
+            return;
+        }
 
         stopAnimation();
-
-        animationTimer = new Timer(stepDelayMs, e ->
-        {
-            if (finishIfStopped())
-            {
-                return;
-            }
-
-            if (!yabrSession.isPaused())
-            {
-                return;
-            }
-
-            try
-            {
-                yabrSession.stepInto();
-                if (!finishIfStopped())
-                {
-                    updateState();
-                }
-            }
-            catch (StackOverflowError ex)
-            {
-                notifyError("Stack overflow: " + ex.getMessage());
-                handleExecutionError(ex);
-            }
-            catch (Exception ex)
-            {
-                notifyError("Execution error: " + ex.getMessage());
-                handleExecutionError(ex);
-            }
-        });
-
+        animationTimer = new Timer(stepDelayMs, e -> run("Resume", yabrSession::stepInto));
         animationTimer.start();
     }
 
-    private boolean finishIfStopped()
+    private void run(String action, Supplier<Outcome> step)
     {
-        if (yabrSession != null && !yabrSession.isStopped())
+        Outcome outcome;
+        try
         {
-            return false;
+            outcome = step.get();
         }
+        catch (RuntimeException e)
+        {
+            notifyError(action + " failed: " + e.getMessage());
+            handleExecutionError(e);
+            return;
+        }
+
+        switch (outcome.getStatus())
+        {
+            case PAUSED:
+                updateState();
+                reportBreakpoint();
+                return;
+            case INSTRUCTION_LIMIT:
+            case INTERRUPTED:
+                stopAnimation();
+                updateState();
+                notifyError(action + ": " + machine.failureOf(outcome) + "; step or resume to go on");
+                return;
+            default:
+                finish(outcome);
+        }
+    }
+
+    private void reportBreakpoint()
+    {
+        FrameView frame = yabrSession.getCallStack().get(0);
+        MethodEntry method = frame.getMethod();
+        if (breakpoints.contains(new Breakpoint(method.getOwnerName(), method.getName(), method.getDesc(), frame.getOffset())))
+        {
+            stopAnimation();
+            notifyBreakpointHit(method.getOwnerName() + "." + method.getName() + " @ " + frame.getOffset());
+        }
+    }
+
+    private void finish(Outcome outcome)
+    {
         stopAnimation();
+        yabrSession.stop();
         started = false;
         String reason = "Execution completed";
-        BytecodeResult result = yabrSession != null ? yabrSession.getResult() : null;
-        if (result != null)
+        String failure = machine.failureOf(outcome);
+        String returned = describeReturnValue();
+        if (failure != null)
         {
-            if (result.hasException())
-            {
-                reason = "Exception: " + result.getException();
-            }
-            else
-            {
-                String returnVal = formatReturnValue(result);
-                if (returnVal != null)
-                {
-                    reason = "Execution completed - Return: " + returnVal;
-                }
-            }
+            reason = outcome.getException() != null ? "Exception: " + failure : "Execution stopped: " + failure;
+        }
+        else if (returned != null)
+        {
+            Object value = outcome.getValue();
+            String type = value instanceof ObjectInstance ? ((ObjectInstance) value).getClassName().replace('/', '.')
+                    : DescriptorParser.formatFieldDescriptor(DescriptorParser.returnDescriptor(currentMethod.getDesc()));
+            reason = "Execution completed - Return: " + returned + " (" + type + ")";
         }
         notifySessionStopped(reason);
-        return true;
+    }
+
+    /**
+     * Returns how the debugged method ended.
+     *
+     * @return the outcome, or null while the method has not finished
+     */
+    public Outcome getResult()
+    {
+        Outcome outcome = yabrSession != null ? yabrSession.getOutcome() : null;
+        return outcome != null && (outcome.isFinished() || outcome.getStatus() == Outcome.Status.EXITED || outcome.getStatus() == Outcome.Status.DEADLOCK) ? outcome : null;
+    }
+
+    /**
+     * Formats what the debugged method returned.
+     *
+     * @return the value as text, or null if the method is void or did not return
+     */
+    public String describeReturnValue()
+    {
+        Outcome outcome = getResult();
+        if (outcome == null || outcome.getStatus() != Outcome.Status.RETURNED || currentMethod.getDesc().endsWith(")V"))
+        {
+            return null;
+        }
+        return machine.describe(outcome.getValue());
+    }
+
+    /**
+     * Counts the instructions run since the session started.
+     *
+     * @return the count, 0 if the session was never started
+     */
+    public long getInstructionsExecuted()
+    {
+        return machine != null ? machine.getVm().getInstructionCount() - startCount : 0;
     }
 
     /** Stops the animated resume, if running. */
@@ -335,67 +314,24 @@ public class VMDebugSession
         }
     }
 
-    private void handleExecutionError(Throwable error)
+    private void handleExecutionError(RuntimeException error)
     {
         stopAnimation();
 
-        StringBuilder details = new StringBuilder("Execution error");
-
-        if (yabrSession != null)
+        StringBuilder details = new StringBuilder("Execution error: ").append(error.getMessage());
+        details.append("\n  Instructions executed: ").append(getInstructionsExecuted());
+        List<FrameView> callStack = yabrSession.getCallStack();
+        for (int i = 0; i < Math.min(callStack.size(), 10); i++)
         {
-            try
-            {
-                DebugState state = yabrSession.getCurrentState();
-                if (state != null)
-                {
-                    details.append("\n  Method: ").append(state.getCurrentMethod());
-                    details.append("\n  PC: ").append(state.getCurrentPC());
-                    details.append("\n  Line: ").append(state.getCurrentLine());
-                    details.append("\n  Call depth: ").append(state.getCallDepth());
-                    details.append("\n  Instructions executed: ").append(state.getInstructionCount());
-
-                    List<StackFrameInfo> callStack = state.getCallStack();
-                    if (callStack != null && !callStack.isEmpty())
-                    {
-                        details.append("\n  Call stack:");
-                        for (int i = 0; i < Math.min(callStack.size(), 10); i++)
-                        {
-                            StackFrameInfo frame = callStack.get(i);
-                            details.append("\n    ").append(i).append(": ")
-                                    .append(frame.getMethodSignature())
-                                    .append(" @ PC ").append(frame.getPC());
-                        }
-                        if (callStack.size() > 10)
-                        {
-                            details.append("\n    ... and ").append(callStack.size() - 10).append(" more frames");
-                        }
-                    }
-                }
-            }
-            catch (Exception e)
-            {
-                details.append("\n  (Could not get state: ").append(e.getMessage()).append(")");
-            }
-
-            if (!yabrSession.isStopped())
-            {
-                try
-                {
-                    yabrSession.stop();
-                }
-                catch (Exception ignored)
-                {
-                }
-            }
+            details.append("\n    ").append(i).append(": ").append(callStack.get(i));
         }
-
-        if (error != null)
+        if (callStack.size() > 10)
         {
-            details.append("\n  Error: ").append(error.getClass().getSimpleName())
-                    .append(": ").append(error.getMessage());
-            ConsoleLogService.getInstance().error("Execution error in debug session", error);
+            details.append("\n    ... and ").append(callStack.size() - 10).append(" more frames");
         }
+        ConsoleLogService.getInstance().error("Execution error in debug session", error);
 
+        yabrSession.stop();
         started = false;
         notifySessionStopped(details.toString());
     }
@@ -407,19 +343,10 @@ public class VMDebugSession
      */
     public void runToCursor(int pc)
     {
-        if (!canStep()) return;
-
-        try
+        if (canStep())
         {
-            yabrSession.runToCursor(pc);
-            if (!finishIfStopped())
-            {
-                updateState();
-            }
-        }
-        catch (Exception e)
-        {
-            notifyError("Run to cursor failed: " + e.getMessage());
+            MethodEntry method = yabrSession.getCallStack().get(0).getMethod();
+            run("Run to cursor", () -> yabrSession.runTo(method, pc));
         }
     }
 
@@ -436,7 +363,16 @@ public class VMDebugSession
         Breakpoint breakpoint = new Breakpoint(className, methodName, descriptor, pc);
         if (breakpoints.add(breakpoint) && yabrSession != null)
         {
-            yabrSession.addBreakpoint(breakpoint);
+            applyBreakpoint(breakpoint);
+        }
+    }
+
+    private void applyBreakpoint(Breakpoint breakpoint)
+    {
+        MethodEntry method = machine.findMethod(breakpoint.className, breakpoint.methodName, breakpoint.descriptor);
+        if (method != null)
+        {
+            yabrSession.addBreakpoint(method, breakpoint.pc);
         }
     }
 
@@ -453,7 +389,11 @@ public class VMDebugSession
         Breakpoint breakpoint = new Breakpoint(className, methodName, descriptor, pc);
         if (breakpoints.remove(breakpoint) && yabrSession != null)
         {
-            yabrSession.removeBreakpoint(breakpoint);
+            MethodEntry method = machine.findMethod(className, methodName, descriptor);
+            if (method != null)
+            {
+                yabrSession.removeBreakpoint(method, pc);
+            }
         }
     }
 
@@ -470,9 +410,9 @@ public class VMDebugSession
         Set<Integer> pcs = new LinkedHashSet<>();
         for (Breakpoint breakpoint : breakpoints)
         {
-            if (breakpoint.getClassName().equals(className) && breakpoint.getMethodName().equals(methodName) && breakpoint.getMethodDesc().equals(descriptor))
+            if (breakpoint.className.equals(className) && breakpoint.methodName.equals(methodName) && breakpoint.descriptor.equals(descriptor))
             {
-                pcs.add(breakpoint.getPC());
+                pcs.add(breakpoint.pc);
             }
         }
         return pcs;
@@ -489,23 +429,23 @@ public class VMDebugSession
     }
 
     /**
-     * Returns whether the underlying session has stopped.
+     * Returns whether the last run ended or was stopped.
      *
      * @return true if it stopped, false if it is running or was never started
      */
     public boolean isStopped()
     {
-        return yabrSession != null && yabrSession.isStopped();
+        return yabrSession != null && !started;
     }
 
     /**
      * Changes a local variable in the current frame while paused and not animating; failures are reported to listeners.
      *
      * @param slot the local variable slot
-     * @param value the new value
+     * @param value the new value: a boxed primitive, an object of the VM or null
      * @return true if the value was set
      */
-    public boolean setLocalValue(int slot, ConcreteValue value)
+    public boolean setLocalValue(int slot, Object value)
     {
         if (!isPaused())
         {
@@ -519,7 +459,8 @@ public class VMDebugSession
         }
         try
         {
-            yabrSession.setLocalValue(slot, value);
+            FrameView frame = yabrSession.getCallStack().get(0);
+            frame.setLocal(slot, frame.getLocalTypes().get(slot), value);
             updateState();
             return true;
         }
@@ -534,10 +475,10 @@ public class VMDebugSession
      * Changes an operand stack value in the current frame while paused and not animating; failures are reported to listeners.
      *
      * @param index the position on the operand stack
-     * @param value the new value
+     * @param value the new value: a boxed primitive, an object of the VM or null
      * @return true if the value was set
      */
-    public boolean setStackValue(int index, ConcreteValue value)
+    public boolean setStackValue(int index, Object value)
     {
         if (!isPaused())
         {
@@ -551,7 +492,7 @@ public class VMDebugSession
         }
         try
         {
-            yabrSession.setStackValue(index, value);
+            yabrSession.getCallStack().get(0).setOperand(index, value);
             updateState();
             return true;
         }
@@ -635,19 +576,9 @@ public class VMDebugSession
             notifyError("Cannot step: Session not started");
             return false;
         }
-        if (yabrSession == null)
-        {
-            notifyError("Cannot step: No debug session");
-            return false;
-        }
-        if (yabrSession.isStopped())
-        {
-            notifyError("Cannot step: Session already stopped (state=" + yabrSession.getState() + ")");
-            return false;
-        }
         if (!yabrSession.isPaused())
         {
-            notifyError("Cannot step: Session not paused (state=" + yabrSession.getState() + ")");
+            notifyError("Cannot step: Session not paused");
             return false;
         }
         return true;
@@ -655,165 +586,58 @@ public class VMDebugSession
 
     private void updateState()
     {
-        if (yabrSession == null) return;
-
-        DebugState yabrState = yabrSession.getCurrentState();
-        if (yabrState == null) return;
-
-        lastState = convertToDebugStateModel(yabrState);
-        notifyStateChanged(lastState);
+        List<FrameView> callStack = yabrSession.getCallStack();
+        if (!callStack.isEmpty())
+        {
+            lastState = describeState(callStack);
+            notifyStateChanged(lastState);
+        }
     }
 
-    private DebugStateModel convertToDebugStateModel(DebugState yabrState)
+    private DebugStateModel describeState(List<FrameView> callStack)
     {
-        var builder = DebugStateModel.builder();
-
-        String methodSig = yabrState.getCurrentMethod();
-        if (methodSig != null)
+        List<FrameEntry> frames = new ArrayList<>();
+        for (FrameView frame : callStack)
         {
-            String[] parts = parseMethodSignature(methodSig);
-            builder.className(parts[0])
-                    .methodName(parts[1])
-                    .descriptor(parts[2]);
+            MethodEntry method = frame.getMethod();
+            frames.add(new FrameEntry(method.getOwnerName(), method.getName(), method.getDesc(), frame.getOffset(), frame.getLineNumber(), frames.isEmpty()));
         }
 
-        builder.instructionIndex(yabrState.getCurrentPC())
-                .lineNumber(yabrState.getCurrentLine());
-
-        List<StackEntry> stackEntries = new ArrayList<>();
-        StackSnapshot stackSnapshot = yabrState.getOperandStack();
-        if (stackSnapshot != null)
-        {
-            List<ValueInfo> values = stackSnapshot.getValues();
-            for (int i = 0; i < values.size(); i++)
-            {
-                ValueInfo info = values.get(i);
-                ValueTag tag = parseValueTag(info.getType());
-                boolean wide = "LONG".equals(info.getType()) || "DOUBLE".equals(info.getType());
-                stackEntries.add(new EditableStackEntry(i, info.getValueString(), info.getType(), "", wide, tag, info.getRawValue()));
-            }
-        }
-        builder.operandStack(stackEntries);
-
-        List<LocalEntry> localEntries = new ArrayList<>();
-        LocalsSnapshot localsSnapshot = yabrState.getLocals();
-        if (localsSnapshot != null)
-        {
-            Map<Integer, ValueInfo> values = localsSnapshot.getValues();
-            for (Map.Entry<Integer, ValueInfo> entry : values.entrySet())
-            {
-                ValueInfo info = entry.getValue();
-                ValueTag tag = parseValueTag(info.getType());
-                localEntries.add(new EditableLocalEntry(entry.getKey(), "local" + entry.getKey(), info.getType(), info.getValueString(), false, tag, info.getRawValue()));
-            }
-        }
-        builder.localVariables(localEntries);
-
-        List<FrameEntry> frameEntries = new ArrayList<>();
-        List<StackFrameInfo> callStack = yabrState.getCallStack();
-        if (callStack != null)
-        {
-            for (int i = 0; i < callStack.size(); i++)
-            {
-                StackFrameInfo frameInfo = callStack.get(i);
-                String[] frameParts = parseMethodSignature(frameInfo.getMethodSignature());
-                frameEntries.add(new FrameEntry(frameParts[0], frameParts[1], frameParts[2], frameInfo.getPC(), frameInfo.getLineNumber(), i == 0));
-            }
-        }
-        builder.callStack(frameEntries);
-
-        return builder.build();
-    }
-
-    private String[] parseMethodSignature(String signature)
-    {
-        if (signature == null)
-        {
-            return new String[]{"", "", ""};
-        }
-
-        int dotIndex = signature.lastIndexOf('.');
-        int parenIndex = signature.indexOf('(');
-
-        if (dotIndex < 0 || parenIndex < 0)
-        {
-            return new String[]{signature, "", ""};
-        }
-
-        String className = signature.substring(0, dotIndex);
-        String methodName = signature.substring(dotIndex + 1, parenIndex);
-        String descriptor = signature.substring(parenIndex);
-
-        return new String[]{className, methodName, descriptor};
-    }
-
-    private ValueTag parseValueTag(String type)
-    {
-        if (type == null)
-        {
-            return null;
-        }
+        List<StackEntry> stack = new ArrayList<>();
+        List<LocalEntry> locals = new ArrayList<>();
         try
         {
-            return ValueTag.valueOf(type);
+            FrameView top = callStack.get(0);
+            List<String> types = top.getOperandTypes();
+            for (int i = 0; i < types.size(); i++)
+            {
+                Object value = top.getOperand(i);
+                ValueKind kind = ValueKind.of(types.get(i), value);
+                stack.add(new EditableStackEntry(i, machine.describe(value), kind.name(), "", kind.isWide(), kind, value));
+            }
+            for (Map.Entry<Integer, String> local : top.getLocalTypes().entrySet())
+            {
+                Object value = top.getLocal(local.getKey(), local.getValue());
+                ValueKind kind = ValueKind.of(local.getValue(), value);
+                locals.add(new EditableLocalEntry(local.getKey(), "local" + local.getKey(), kind.name(), machine.describe(value), false, kind, value));
+            }
         }
-        catch (IllegalArgumentException e)
+        catch (FrameException | MissingClassException e)
         {
-            return null;
-        }
-    }
-
-    private String formatReturnValue(BytecodeResult result)
-    {
-        if (result == null || !result.isSuccess()) return null;
-
-        ConcreteValue returnValue = result.getReturnValue();
-        if (returnValue == null) return null;
-
-        String formatted;
-        String typeLabel;
-
-        switch (returnValue.getTag())
-        {
-            case INT:
-                formatted = String.valueOf(returnValue.asInt());
-                typeLabel = "int";
-                break;
-            case LONG:
-                formatted = returnValue.asLong() + "L";
-                typeLabel = "long";
-                break;
-            case FLOAT:
-                formatted = returnValue.asFloat() + "f";
-                typeLabel = "float";
-                break;
-            case DOUBLE:
-                formatted = String.valueOf(returnValue.asDouble());
-                typeLabel = "double";
-                break;
-            case NULL:
-                formatted = "null";
-                typeLabel = "reference";
-                break;
-            case REFERENCE:
-                var ref = returnValue.asReference();
-                if (ref != null)
-                {
-                    String className = ref.getClassName();
-                    formatted = ref.toString();
-                    typeLabel = className.replace('/', '.');
-                }
-                else
-                {
-                    formatted = "null";
-                    typeLabel = "reference";
-                }
-                break;
-            default:
-                return null;
+            notifyError("Cannot tell the types of the locals and the stack: " + e.getMessage());
         }
 
-        return formatted + " (" + typeLabel + ")";
+        FrameEntry current = frames.get(0);
+        return DebugStateModel.builder()
+                .className(current.getClassName())
+                .methodName(current.getMethodName())
+                .descriptor(current.getDescriptor())
+                .instructionIndex(current.getInstructionIndex())
+                .lineNumber(current.getLineNumber())
+                .operandStack(stack)
+                .localVariables(locals)
+                .callStack(frames)
+                .build();
     }
 
     private void notifyStateChanged(DebugStateModel state)
@@ -889,48 +713,5 @@ public class VMDebugSession
                 ConsoleLogService.getInstance().warn("Listener exception in onError: " + e.getMessage());
             }
         }
-    }
-
-    private class YabrDebugListener implements DebugEventListener
-    {
-
-        @Override
-        public void onSessionStop(DebugSession session, BytecodeResult result)
-        {
-            started = false;
-            String reason;
-            if (result.isSuccess())
-            {
-                String returnVal = formatReturnValue(result);
-                reason = returnVal != null
-                        ? "Completed - Return: " + returnVal
-                        : "Completed successfully";
-            }
-            else
-            {
-                reason = "Execution failed";
-            }
-            notifySessionStopped(reason);
-        }
-
-        @Override
-        public void onBreakpointHit(DebugSession session, Breakpoint breakpoint)
-        {
-            updateState();
-            notifyBreakpointHit(breakpoint.getClassName() + "." + breakpoint.getMethodName() + " @ " + breakpoint.getPC());
-        }
-
-        @Override
-        public void onStepComplete(DebugSession session, DebugState state)
-        {
-            updateState();
-        }
-
-        @Override
-        public void onException(DebugSession session, ObjectInstance exception)
-        {
-            notifyError("Exception: " + exception.toString());
-        }
-
     }
 }

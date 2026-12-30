@@ -116,7 +116,7 @@ public class StatementTreeNode extends ASTTreeNode
             TryCatchStmt tryCatch = (TryCatchStmt) stmt;
             if (tryCatch.hasResources())
             {
-                List<Expression> resources = tryCatch.getResources();
+                List<Statement> resources = tryCatch.getResources();
                 for (int i = 0; i < resources.size(); i++)
                 {
                     add(createNodeFor(resources.get(i), "resource[" + i + "]"));

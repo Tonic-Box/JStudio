@@ -1,6 +1,6 @@
 package com.tonic.script.bridge;
 
-import com.tonic.yabr.analysis.source.ast.ASTFactory;
+import com.tonic.yabr.analysis.source.editor.util.ASTFactory;
 import com.tonic.yabr.analysis.source.ast.ASTNode;
 import com.tonic.yabr.analysis.source.ast.expr.*;
 import com.tonic.yabr.analysis.source.ast.stmt.*;
@@ -25,6 +25,7 @@ public class ASTBridge
     private static final Object REMOVE_SENTINEL = new Object();
 
     private final ScriptInterpreter interpreter;
+    private final ASTFactory factory = new ASTFactory();
     private final List<HandlerRegistration> handlers = new ArrayList<>();
     private Consumer<String> logCallback;
 
@@ -94,48 +95,49 @@ public class ASTBridge
     {
         Map<String, ScriptValue> props = new HashMap<>();
 
-        props.put("intLit", ScriptValue.function(ScriptFunction.native1("intLit", arg -> wrap(ASTFactory.intLit((int) arg.asNumber())))));
-        props.put("longLit", ScriptValue.function(ScriptFunction.native1("longLit", arg -> wrap(ASTFactory.longLit((long) arg.asNumber())))));
-        props.put("floatLit", ScriptValue.function(ScriptFunction.native1("floatLit", arg -> wrap(ASTFactory.floatLit((float) arg.asNumber())))));
-        props.put("doubleLit", ScriptValue.function(ScriptFunction.native1("doubleLit", arg -> wrap(ASTFactory.doubleLit(arg.asNumber())))));
-        props.put("boolLit", ScriptValue.function(ScriptFunction.native1("boolLit", arg -> wrap(ASTFactory.boolLit(arg.asBoolean())))));
-        props.put("stringLit", ScriptValue.function(ScriptFunction.native1("stringLit", arg -> wrap(ASTFactory.stringLit(arg.asString())))));
-        props.put("nullLit", ScriptValue.function(ScriptFunction.native0("nullLit", () -> wrap(ASTFactory.nullLit()))));
+        props.put("intLit", ScriptValue.function(ScriptFunction.native1("intLit", arg -> wrap(factory.intLiteral((int) arg.asNumber())))));
+        props.put("longLit", ScriptValue.function(ScriptFunction.native1("longLit", arg -> wrap(factory.longLiteral((long) arg.asNumber())))));
+        props.put("floatLit", ScriptValue.function(ScriptFunction.native1("floatLit", arg -> wrap(factory.floatLiteral((float) arg.asNumber())))));
+        props.put("doubleLit", ScriptValue.function(ScriptFunction.native1("doubleLit", arg -> wrap(factory.doubleLiteral(arg.asNumber())))));
+        props.put("boolLit", ScriptValue.function(ScriptFunction.native1("boolLit", arg -> wrap(factory.boolLiteral(arg.asBoolean())))));
+        props.put("stringLit", ScriptValue.function(ScriptFunction.native1("stringLit", arg -> wrap(factory.stringLiteral(arg.asString())))));
+        props.put("nullLit", ScriptValue.function(ScriptFunction.native0("nullLit", () -> wrap(factory.nullLiteral()))));
 
         props.put("varRef", ScriptValue.function(ScriptFunction.native2("varRef", (name, type) ->
         {
             SourceType srcType = unwrapType(type);
-            return wrap(ASTFactory.varRef(name.asString(), srcType));
+            return wrap(factory.variable(name.asString(), srcType));
         })));
-        props.put("intVar", ScriptValue.function(ScriptFunction.native1("intVar", name -> wrap(ASTFactory.intVar(name.asString())))));
-        props.put("boolVar", ScriptValue.function(ScriptFunction.native1("boolVar", name -> wrap(ASTFactory.boolVar(name.asString())))));
+        props.put("intVar", ScriptValue.function(ScriptFunction.native1("intVar", name -> wrap(factory.variable(name.asString(), PrimitiveSourceType.INT)))));
+        props.put("boolVar", ScriptValue.function(ScriptFunction.native1("boolVar", name -> wrap(factory.variable(name.asString(), PrimitiveSourceType.BOOLEAN)))));
 
-        props.put("add", ScriptValue.function(ScriptFunction.native2("add", (l, r) -> wrap(ASTFactory.add(unwrapExpr(l), unwrapExpr(r))))));
-        props.put("sub", ScriptValue.function(ScriptFunction.native2("sub", (l, r) -> wrap(ASTFactory.sub(unwrapExpr(l), unwrapExpr(r))))));
-        props.put("mul", ScriptValue.function(ScriptFunction.native2("mul", (l, r) -> wrap(ASTFactory.mul(unwrapExpr(l), unwrapExpr(r))))));
-        props.put("div", ScriptValue.function(ScriptFunction.native2("div", (l, r) -> wrap(ASTFactory.div(unwrapExpr(l), unwrapExpr(r))))));
-        props.put("mod", ScriptValue.function(ScriptFunction.native2("mod", (l, r) -> wrap(ASTFactory.mod(unwrapExpr(l), unwrapExpr(r))))));
-        props.put("eq", ScriptValue.function(ScriptFunction.native2("eq", (l, r) -> wrap(ASTFactory.eq(unwrapExpr(l), unwrapExpr(r))))));
-        props.put("ne", ScriptValue.function(ScriptFunction.native2("ne", (l, r) -> wrap(ASTFactory.ne(unwrapExpr(l), unwrapExpr(r))))));
-        props.put("lt", ScriptValue.function(ScriptFunction.native2("lt", (l, r) -> wrap(ASTFactory.lt(unwrapExpr(l), unwrapExpr(r))))));
-        props.put("le", ScriptValue.function(ScriptFunction.native2("le", (l, r) -> wrap(ASTFactory.le(unwrapExpr(l), unwrapExpr(r))))));
-        props.put("gt", ScriptValue.function(ScriptFunction.native2("gt", (l, r) -> wrap(ASTFactory.gt(unwrapExpr(l), unwrapExpr(r))))));
-        props.put("ge", ScriptValue.function(ScriptFunction.native2("ge", (l, r) -> wrap(ASTFactory.ge(unwrapExpr(l), unwrapExpr(r))))));
-        props.put("and", ScriptValue.function(ScriptFunction.native2("and", (l, r) -> wrap(ASTFactory.and(unwrapExpr(l), unwrapExpr(r))))));
-        props.put("or", ScriptValue.function(ScriptFunction.native2("or", (l, r) -> wrap(ASTFactory.or(unwrapExpr(l), unwrapExpr(r))))));
-        props.put("assign", ScriptValue.function(ScriptFunction.native2("assign", (l, r) -> wrap(ASTFactory.assign(unwrapExpr(l), unwrapExpr(r))))));
+        props.put("add", ScriptValue.function(ScriptFunction.native2("add", (l, r) -> wrap(typedByLeft(BinaryOperator.ADD, l, r)))));
+        props.put("sub", ScriptValue.function(ScriptFunction.native2("sub", (l, r) -> wrap(typedByLeft(BinaryOperator.SUB, l, r)))));
+        props.put("mul", ScriptValue.function(ScriptFunction.native2("mul", (l, r) -> wrap(typedByLeft(BinaryOperator.MUL, l, r)))));
+        props.put("div", ScriptValue.function(ScriptFunction.native2("div", (l, r) -> wrap(typedByLeft(BinaryOperator.DIV, l, r)))));
+        props.put("mod", ScriptValue.function(ScriptFunction.native2("mod", (l, r) -> wrap(typedByLeft(BinaryOperator.MOD, l, r)))));
+        props.put("eq", ScriptValue.function(ScriptFunction.native2("eq", (l, r) -> wrap(test(BinaryOperator.EQ, l, r)))));
+        props.put("ne", ScriptValue.function(ScriptFunction.native2("ne", (l, r) -> wrap(test(BinaryOperator.NE, l, r)))));
+        props.put("lt", ScriptValue.function(ScriptFunction.native2("lt", (l, r) -> wrap(test(BinaryOperator.LT, l, r)))));
+        props.put("le", ScriptValue.function(ScriptFunction.native2("le", (l, r) -> wrap(test(BinaryOperator.LE, l, r)))));
+        props.put("gt", ScriptValue.function(ScriptFunction.native2("gt", (l, r) -> wrap(test(BinaryOperator.GT, l, r)))));
+        props.put("ge", ScriptValue.function(ScriptFunction.native2("ge", (l, r) -> wrap(test(BinaryOperator.GE, l, r)))));
+        props.put("and", ScriptValue.function(ScriptFunction.native2("and", (l, r) -> wrap(test(BinaryOperator.AND, l, r)))));
+        props.put("or", ScriptValue.function(ScriptFunction.native2("or", (l, r) -> wrap(test(BinaryOperator.OR, l, r)))));
+        props.put("assign", ScriptValue.function(ScriptFunction.native2("assign", (l, r) -> wrap(typedByLeft(BinaryOperator.ASSIGN, l, r)))));
 
-        props.put("not", ScriptValue.function(ScriptFunction.native1("not", arg -> wrap(ASTFactory.not(unwrapExpr(arg))))));
-        props.put("neg", ScriptValue.function(ScriptFunction.native1("neg", arg -> wrap(ASTFactory.neg(unwrapExpr(arg))))));
-        props.put("preIncr", ScriptValue.function(ScriptFunction.native1("preIncr", arg -> wrap(ASTFactory.preIncr(unwrapExpr(arg))))));
-        props.put("postIncr", ScriptValue.function(ScriptFunction.native1("postIncr", arg -> wrap(ASTFactory.postIncr(unwrapExpr(arg))))));
-        props.put("preDecr", ScriptValue.function(ScriptFunction.native1("preDecr", arg -> wrap(ASTFactory.preDecr(unwrapExpr(arg))))));
-        props.put("postDecr", ScriptValue.function(ScriptFunction.native1("postDecr", arg -> wrap(ASTFactory.postDecr(unwrapExpr(arg))))));
+        props.put("not", ScriptValue.function(ScriptFunction.native1("not", arg -> wrap(factory.not(unwrapExpr(arg))))));
+        props.put("neg", ScriptValue.function(ScriptFunction.native1("neg", arg -> wrap(unary(UnaryOperator.NEG, arg)))));
+        props.put("preIncr", ScriptValue.function(ScriptFunction.native1("preIncr", arg -> wrap(unary(UnaryOperator.PRE_INC, arg)))));
+        props.put("postIncr", ScriptValue.function(ScriptFunction.native1("postIncr", arg -> wrap(unary(UnaryOperator.POST_INC, arg)))));
+        props.put("preDecr", ScriptValue.function(ScriptFunction.native1("preDecr", arg -> wrap(unary(UnaryOperator.PRE_DEC, arg)))));
+        props.put("postDecr", ScriptValue.function(ScriptFunction.native1("postDecr", arg -> wrap(unary(UnaryOperator.POST_DEC, arg)))));
 
         props.put("ternary", ScriptValue.function(ScriptFunction.nativeN("ternary", args ->
         {
             if (args.size() < 3) return ScriptValue.NULL;
-            return wrap(ASTFactory.ternary(unwrapExpr(args.get(0)), unwrapExpr(args.get(1)), unwrapExpr(args.get(2))));
+            Expression whenTrue = unwrapExpr(args.get(1));
+            return wrap(factory.ternary(unwrapExpr(args.get(0)), whenTrue, unwrapExpr(args.get(2)), whenTrue.getType()));
         })));
 
         props.put("methodCall", ScriptValue.function(ScriptFunction.nativeN("methodCall", args ->
@@ -150,7 +152,7 @@ public class ASTBridge
                 if (arg != null) callArgs.add(arg);
             }
             Expression[] argsArray = callArgs.toArray(new Expression[0]);
-            return wrap(ASTFactory.methodCall(recv, name, "unknown", ReferenceSourceType.OBJECT, argsArray));
+            return wrap(factory.instanceCall(recv, "unknown", name, ReferenceSourceType.OBJECT, argsArray));
         })));
 
         props.put("staticCall", ScriptValue.function(ScriptFunction.nativeN("staticCall", args ->
@@ -165,15 +167,15 @@ public class ASTBridge
                 if (arg != null) callArgs.add(arg);
             }
             Expression[] argsArray = callArgs.toArray(new Expression[0]);
-            return wrap(ASTFactory.staticCall(owner, name, ReferenceSourceType.OBJECT, argsArray));
+            return wrap(factory.staticCall(owner, name, ReferenceSourceType.OBJECT, argsArray));
         })));
 
         props.put("fieldAccess", ScriptValue.function(ScriptFunction.native2("fieldAccess", (receiver, fieldName) ->
         {
             Expression recv = unwrapExpr(receiver);
-            return wrap(ASTFactory.fieldAccess(recv, fieldName.asString(), "unknown", ReferenceSourceType.OBJECT));
+            return wrap(factory.fieldAccess(recv, fieldName.asString(), "unknown", ReferenceSourceType.OBJECT));
         })));
-        props.put("staticField", ScriptValue.function(ScriptFunction.native2("staticField", (owner, name) -> wrap(ASTFactory.staticField(owner.asString(), name.asString(), ReferenceSourceType.OBJECT)))));
+        props.put("staticField", ScriptValue.function(ScriptFunction.native2("staticField", (owner, name) -> wrap(factory.staticField(owner.asString(), name.asString(), ReferenceSourceType.OBJECT)))));
 
         props.put("block", ScriptValue.function(ScriptFunction.nativeN("block", args ->
         {
@@ -183,21 +185,21 @@ public class ASTBridge
                 Statement stmt = unwrapStmt(arg);
                 if (stmt != null) stmts.add(stmt);
             }
-            return wrap(ASTFactory.block(stmts));
+            return wrap(factory.block(stmts));
         })));
-        props.put("ifStmt", ScriptValue.function(ScriptFunction.native2("ifStmt", (cond, then) -> wrap(ASTFactory.ifStmt(unwrapExpr(cond), unwrapStmt(then))))));
+        props.put("ifStmt", ScriptValue.function(ScriptFunction.native2("ifStmt", (cond, then) -> wrap(factory.ifStmt(unwrapExpr(cond), unwrapStmt(then))))));
         props.put("ifElse", ScriptValue.function(ScriptFunction.nativeN("ifElse", args ->
         {
             if (args.size() < 3) return ScriptValue.NULL;
-            return wrap(ASTFactory.ifElse(unwrapExpr(args.get(0)), unwrapStmt(args.get(1)), unwrapStmt(args.get(2))));
+            return wrap(factory.ifElseStmt(unwrapExpr(args.get(0)), unwrapStmt(args.get(1)), unwrapStmt(args.get(2))));
         })));
-        props.put("whileLoop", ScriptValue.function(ScriptFunction.native2("whileLoop", (cond, body) -> wrap(ASTFactory.whileLoop(unwrapExpr(cond), unwrapStmt(body))))));
-        props.put("returnStmt", ScriptValue.function(ScriptFunction.native1("returnStmt", val -> wrap(ASTFactory.returnStmt(unwrapExpr(val))))));
-        props.put("returnVoid", ScriptValue.function(ScriptFunction.native0("returnVoid", () -> wrap(ASTFactory.returnVoid()))));
-        props.put("throwStmt", ScriptValue.function(ScriptFunction.native1("throwStmt", ex -> wrap(ASTFactory.throwStmt(unwrapExpr(ex))))));
-        props.put("breakStmt", ScriptValue.function(ScriptFunction.native0("breakStmt", () -> wrap(ASTFactory.breakStmt()))));
-        props.put("continueStmt", ScriptValue.function(ScriptFunction.native0("continueStmt", () -> wrap(ASTFactory.continueStmt()))));
-        props.put("exprStmt", ScriptValue.function(ScriptFunction.native1("exprStmt", expr -> wrap(ASTFactory.exprStmt(unwrapExpr(expr))))));
+        props.put("whileLoop", ScriptValue.function(ScriptFunction.native2("whileLoop", (cond, body) -> wrap(new WhileStmt(unwrapExpr(cond), unwrapStmt(body))))));
+        props.put("returnStmt", ScriptValue.function(ScriptFunction.native1("returnStmt", val -> wrap(factory.returnStmt(unwrapExpr(val))))));
+        props.put("returnVoid", ScriptValue.function(ScriptFunction.native0("returnVoid", () -> wrap(factory.returnVoid()))));
+        props.put("throwStmt", ScriptValue.function(ScriptFunction.native1("throwStmt", ex -> wrap(factory.throwStmt(unwrapExpr(ex))))));
+        props.put("breakStmt", ScriptValue.function(ScriptFunction.native0("breakStmt", () -> wrap(new BreakStmt()))));
+        props.put("continueStmt", ScriptValue.function(ScriptFunction.native0("continueStmt", () -> wrap(new ContinueStmt()))));
+        props.put("exprStmt", ScriptValue.function(ScriptFunction.native1("exprStmt", expr -> wrap(factory.exprStmt(unwrapExpr(expr))))));
 
         props.put("intLiteral", props.get("intLit"));
         props.put("stringLiteral", props.get("stringLit"));
@@ -211,10 +213,27 @@ public class ASTBridge
             Expression right = unwrapExpr(args.get(2));
             BinaryOperator binOp = symbolToBinaryOp(op);
             if (binOp == null) return ScriptValue.NULL;
-            return wrap(ASTFactory.binary(binOp, left, right, PrimitiveSourceType.INT));
+            return wrap(factory.binary(left, binOp, right, PrimitiveSourceType.INT));
         })));
 
         return ScriptValue.object(props);
+    }
+
+    private Expression typedByLeft(BinaryOperator operator, ScriptValue left, ScriptValue right)
+    {
+        Expression operand = unwrapExpr(left);
+        return factory.binary(operand, operator, unwrapExpr(right), operand.getType());
+    }
+
+    private Expression test(BinaryOperator operator, ScriptValue left, ScriptValue right)
+    {
+        return factory.binary(unwrapExpr(left), operator, unwrapExpr(right), PrimitiveSourceType.BOOLEAN);
+    }
+
+    private Expression unary(UnaryOperator operator, ScriptValue value)
+    {
+        Expression operand = unwrapExpr(value);
+        return factory.unary(operator, operand, operand.getType());
     }
 
     private ScriptValue wrap(ASTNode node)

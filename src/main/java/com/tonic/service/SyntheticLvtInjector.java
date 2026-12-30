@@ -68,9 +68,7 @@ public final class SyntheticLvtInjector
                 {
                     continue;
                 }
-                current.clear();
-                current.addAll(widened);
-                lvt.updateLength();
+                lvt.setLocalVariableTable(new ArrayList<>(widened));
                 if (recovered)
                 {
                     code.getAttributes().add(lvt);

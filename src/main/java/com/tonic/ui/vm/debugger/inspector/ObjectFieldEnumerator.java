@@ -1,16 +1,16 @@
 package com.tonic.ui.vm.debugger.inspector;
 
-import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
-import com.tonic.yabr.analysis.execution.resolve.ClassResolver;
-import com.tonic.yabr.analysis.execution.state.ValueTag;
+import com.tonic.yabr.analysis.execution.vm.ObjectInstance;
+import com.tonic.ui.vm.model.ValueKind;
 import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.parser.FieldEntry;
 import com.tonic.service.ConsoleLogService;
 
 import java.util.ArrayList;
 import java.util.List;
 
-/** Lists a heap object's fields through its class hierarchy, skipping synthetic and static fields unless asked. */
+/** Lists a heap object's fields through its class hierarchy, skipping synthetic and static fields. */
 public class ObjectFieldEnumerator
 {
 
@@ -18,32 +18,16 @@ public class ObjectFieldEnumerator
     private static final int ACC_FINAL = 0x0010;
     private static final int ACC_SYNTHETIC = 0x1000;
 
-    private final ClassResolver classResolver;
-    private final boolean includeSynthetic;
-    private final boolean includeStatic;
+    private final ClassPool classPool;
 
     /**
      * Creates an enumerator that skips synthetic and static fields.
      *
-     * @param classResolver resolves the object's classes
+     * @param classPool holds the object's classes
      */
-    public ObjectFieldEnumerator(ClassResolver classResolver)
+    public ObjectFieldEnumerator(ClassPool classPool)
     {
-        this(classResolver, false, false);
-    }
-
-    /**
-     * Creates an enumerator.
-     *
-     * @param classResolver resolves the object's classes
-     * @param includeSynthetic whether to include synthetic fields and compiler-named ones such as this$0
-     * @param includeStatic whether to include static fields
-     */
-    public ObjectFieldEnumerator(ClassResolver classResolver, boolean includeSynthetic, boolean includeStatic)
-    {
-        this.classResolver = classResolver;
-        this.includeSynthetic = includeSynthetic;
-        this.includeStatic = includeStatic;
+        this.classPool = classPool;
     }
 
     /**
@@ -76,26 +60,14 @@ public class ObjectFieldEnumerator
 
         try
         {
-            ClassFile classFile = classResolver.resolveClass(className);
+            ClassFile classFile = classPool.get(className);
             if (classFile != null)
             {
                 for (FieldEntry field : classFile.getFields())
                 {
                     int access = field.getAccess();
 
-                    boolean isStatic = (access & ACC_STATIC) != 0;
-                    if (isStatic && !includeStatic)
-                    {
-                        continue;
-                    }
-
-                    boolean isSynthetic = (access & ACC_SYNTHETIC) != 0;
-                    if (isSynthetic && !includeSynthetic)
-                    {
-                        continue;
-                    }
-
-                    if (isSyntheticName(field.getName()) && !includeSynthetic)
+                    if ((access & (ACC_STATIC | ACC_SYNTHETIC)) != 0 || isSyntheticName(field.getName()))
                     {
                         continue;
                     }
@@ -105,9 +77,9 @@ public class ObjectFieldEnumerator
                     String descriptor = field.getDesc();
 
                     Object value = obj.getField(className, name, descriptor);
-                    ValueTag tag = descriptorToValueTag(descriptor, value);
+                    ValueKind kind = ValueKind.of(descriptor, value);
 
-                    fields.add(new FieldInfo(name, descriptor, className, value, tag, isFinal, isStatic));
+                    fields.add(new FieldInfo(name, descriptor, className, value, kind, isFinal));
                 }
 
                 String superClass = classFile.getSuperClassName();
@@ -129,38 +101,5 @@ public class ObjectFieldEnumerator
                 name.startsWith("val$") ||
                 name.startsWith("access$") ||
                 name.contains("$assertionsDisabled");
-    }
-
-    private ValueTag descriptorToValueTag(String descriptor, Object value)
-    {
-        if (descriptor == null || descriptor.isEmpty())
-        {
-            return null;
-        }
-
-        switch (descriptor.charAt(0))
-        {
-            case 'I':
-            case 'Z':
-            case 'B':
-            case 'C':
-            case 'S':
-                return ValueTag.INT;
-            case 'J':
-                return ValueTag.LONG;
-            case 'F':
-                return ValueTag.FLOAT;
-            case 'D':
-                return ValueTag.DOUBLE;
-            case 'L':
-            case '[':
-                if (value == null)
-                {
-                    return ValueTag.NULL;
-                }
-                return ValueTag.REFERENCE;
-            default:
-                return null;
-        }
     }
 }

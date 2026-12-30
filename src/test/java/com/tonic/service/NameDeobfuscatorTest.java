@@ -1,5 +1,7 @@
 package com.tonic.service;
 
+import static com.tonic.yabr.type.AccessFlags.ACC_PUBLIC;
+import static com.tonic.yabr.type.AccessFlags.ACC_STATIC;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -12,7 +14,6 @@ import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.yabr.parser.constpool.Item;
 import com.tonic.yabr.parser.constpool.MethodRefItem;
-import com.tonic.yabr.type.AccessFlags;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,7 +21,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 @DisplayName("name deobfuscation keeps overrides consistent and leaves library contracts alone")
-class NameDeobfuscatorTest implements AccessFlags
+class NameDeobfuscatorTest
 {
 
     private ProjectModel project;
@@ -28,7 +29,7 @@ class NameDeobfuscatorTest implements AccessFlags
     @BeforeEach
     void setUp()
     {
-        ClassPool pool = new ClassPool(true);
+        ClassPool pool = new ClassPool();
         project = new ProjectModel();
         project.setClassPool(pool);
 

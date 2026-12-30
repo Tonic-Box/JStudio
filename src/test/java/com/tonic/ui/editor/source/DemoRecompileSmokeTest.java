@@ -34,7 +34,47 @@ class DemoRecompileSmokeTest
         Path root = Path.of(DIR);
         org.junit.jupiter.api.Assumptions.assumeTrue(Files.isDirectory(root), "demo build output not present");
 
-        ClassPool pool = ClassPool.getDefault();
+        ClassPool pool = loadDemo(root);
+        StringBuilder failures = new StringBuilder();
+        for (String name : TARGETS)
+        {
+            ClassFile cf = pool.get(name);
+            if (cf == null)
+            {
+                continue;
+            }
+            String src = ClassDecompiler.decompile(cf);
+            CompilationResult result = new SourceCompiler().compile(src, cf, pool);
+            if (!result.isSuccess())
+            {
+                failures.append("\n  ").append(name).append(" -> recompile FAILED: ")
+                        .append(result.getErrors());
+                continue;
+            }
+            String reDecompiled = ClassDecompiler.decompile(result.getCompiledClass());
+            if (reDecompiled.contains("could not be decompiled"))
+            {
+                failures.append("\n  ").append(name).append(" -> re-decompile MALFORM (method could not be decompiled)");
+            }
+        }
+        assertEquals(0, failures.length(), "demo recompile regressions:" + failures);
+    }
+
+    @Test
+    void verifyErrorReportsMemberLineNotLineOne() throws Exception
+    {
+        Path root = Path.of(DIR);
+        org.junit.jupiter.api.Assumptions.assumeTrue(Files.isDirectory(root), "demo build output not present");
+        ClassPool pool = loadDemo(root);
+        ClassFile cf = pool.get("osrs/dev/Main");
+        org.junit.jupiter.api.Assumptions.assumeTrue(cf != null, "Main not loaded");
+        CompilationResult result = new SourceCompiler().compile(ClassDecompiler.decompile(cf), cf, pool);
+        assertFalse(result.getErrors().stream().anyMatch(e -> e.getMessage().contains("Verification failed")), "Main should no longer produce verification errors: " + result.getErrors());
+    }
+
+    private static ClassPool loadDemo(Path root) throws Exception
+    {
+        ClassPool pool = new ClassPool();
         try (var s = Files.walk(root))
         {
             for (Path p : (Iterable<Path>) s.filter(x -> x.toString().endsWith(".class"))::iterator)
@@ -48,41 +88,6 @@ class DemoRecompileSmokeTest
                 }
             }
         }
-
-        StringBuilder failures = new StringBuilder();
-        for (String name : TARGETS)
-        {
-            ClassFile cf = pool.get(name);
-            if (cf == null)
-            {
-                continue;
-            }
-            String src = ClassDecompiler.decompile(cf);
-            CompilationResult result = new SourceCompiler().compile(src, cf, pool, null);
-            if (!result.isSuccess())
-            {
-                failures.append("\n  ").append(name).append(" -> recompile FAILED: ")
-                        .append(result.getErrors());
-                continue;
-            }
-            String reDecompiled = ClassDecompiler.decompile(result.getCompiledClass());
-            if (reDecompiled.contains("Failed to decompile"))
-            {
-                failures.append("\n  ").append(name).append(" -> re-decompile MALFORM (Failed to decompile)");
-            }
-        }
-        assertEquals(0, failures.length(), "demo recompile regressions:" + failures);
-    }
-
-    @Test
-    void verifyErrorReportsMemberLineNotLineOne()
-    {
-        Path root = Path.of(DIR);
-        org.junit.jupiter.api.Assumptions.assumeTrue(Files.isDirectory(root), "demo build output not present");
-        ClassPool pool = ClassPool.getDefault();
-        ClassFile cf = pool.get("osrs/dev/Main");
-        org.junit.jupiter.api.Assumptions.assumeTrue(cf != null, "Main not loaded");
-        CompilationResult result = new SourceCompiler().compile(ClassDecompiler.decompile(cf), cf, pool, null);
-        assertFalse(result.getErrors().stream().anyMatch(e -> e.getMessage().contains("Verification failed")), "Main should no longer produce verification errors: " + result.getErrors());
+        return pool;
     }
 }

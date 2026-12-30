@@ -93,10 +93,6 @@ public class FieldsTableModel extends AbstractTableModel
     {
         StringBuilder sb = new StringBuilder();
 
-        if (field.isStatic())
-        {
-            sb.append("(static) ");
-        }
         if (field.isFinal())
         {
             sb.append("(final) ");

@@ -1,5 +1,6 @@
 package com.tonic.ui.editor.graph;
 
+import com.tonic.model.ClassPools;
 import com.tonic.yabr.analysis.callgraph.CallGraph;
 import com.tonic.yabr.analysis.common.MethodReference;
 import com.tonic.yabr.analysis.graph.export.SDGDOTExporter;
@@ -10,7 +11,6 @@ import com.tonic.yabr.analysis.pdg.sdg.SDGBuilder;
 import com.tonic.yabr.analysis.ssa.SSA;
 import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
 import com.tonic.yabr.parser.ClassFile;
-import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.editor.graph.render.GraphVertex;
 import com.tonic.ui.editor.graph.render.SDGVertexRenderer;
@@ -49,9 +49,6 @@ public class SDGView extends BaseGraphView
 
         ClassFile classFile = classEntry.getClassFile();
 
-        ClassPool pool = new ClassPool(true);
-        pool.put(classFile);
-
         for (MethodEntryModel method : classEntry.getMethods())
         {
             MethodEntry entry = method.getMethodEntry();
@@ -79,7 +76,7 @@ public class SDGView extends BaseGraphView
 
         try
         {
-            CallGraph callGraph = CallGraph.build(pool);
+            CallGraph callGraph = CallGraph.build(ClassPools.withCopyOf(classFile));
             sdg = SDGBuilder.build(callGraph, irMethods);
         }
         catch (Exception e)

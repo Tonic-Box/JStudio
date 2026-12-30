@@ -12,6 +12,8 @@ import org.fife.ui.rsyntaxtextarea.parser.ParserNotice;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /** An editor parser that flags syntax errors in the edited source as the user types, and compiles it against the original class on request. */
 public class SourceCompilerParser extends AbstractParser
@@ -140,10 +142,10 @@ public class SourceCompilerParser extends AbstractParser
      *
      * @param source the edited source
      * @param classPool the pool used to resolve types
-     * @param changedMethods the name plus descriptor keys of the methods to re-lower, or null for all
+     * @param changedMethods the name plus descriptor keys of the methods to re-lower by the internal name of their class, or null for all
      * @return the result; a failure when no original class is set
      */
-    public CompilationResult compile(String source, ClassPool classPool, java.util.Set<String> changedMethods)
+    public CompilationResult compile(String source, ClassPool classPool, Map<String, Set<String>> changedMethods)
     {
         if (originalClass == null)
         {

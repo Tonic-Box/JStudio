@@ -22,7 +22,7 @@ class ConstantPoolPatcherTest
     @DisplayName("a field named like the encrypted string keeps its name")
     void sharedUtf8IsNotRewritten() throws Exception
     {
-        ClassFile cf = ClassFactory.createClass(new ClassPool(true), "test/Enc", new AccessBuilder().setPublic().build());
+        ClassFile cf = ClassFactory.createClass(ClassPool.builder().withoutPlatform().build(), "test/Enc", new AccessBuilder().setPublic().build());
         cf.createNewField(new AccessBuilder().setPrivate().build(), "a", "I", new ArrayList<>());
         ConstPool cp = cf.getConstPool();
         StringRefItem constant = cp.findOrAddString("a");

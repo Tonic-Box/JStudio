@@ -5,14 +5,17 @@ import com.tonic.yabr.analysis.ClassFactory;
 import com.tonic.yabr.analysis.source.ast.stmt.BlockStmt;
 import com.tonic.yabr.analysis.source.editor.ASTEditor;
 import com.tonic.yabr.analysis.source.editor.Replacement;
-import com.tonic.yabr.analysis.source.lower.ASTLowerer;
+import com.tonic.yabr.analysis.source.recompile.ClassRecompiler;
+import com.tonic.yabr.analysis.source.recompile.RecompileResult;
 import com.tonic.yabr.analysis.source.recovery.MethodRecoverer;
+import com.tonic.yabr.analysis.source.recovery.RecoveryLifter;
 import com.tonic.yabr.analysis.ssa.SSA;
 import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
 import com.tonic.live.LiveSession;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
+import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.script.bridge.ASTBridge;
 import com.tonic.script.bridge.AnnotationBridge;
@@ -68,10 +71,7 @@ public final class ScriptRunner
                 {
                     int before = count;
                     count += runAnnotationsOnClass(source, classEntry, project, live, out);
-                    for (MethodEntryModel methodModel : classEntry.getMethods())
-                    {
-                        count += runOnMethod(source, mode, classEntry, methodModel, project, live, out);
-                    }
+                    count += runOnMethods(source, mode, classEntry, project, live, out);
                     if (count > before)
                     {
                         commitClass(classEntry, out);
@@ -87,10 +87,7 @@ public final class ScriptRunner
                 }
                 int before = count;
                 count += runAnnotationsOnClass(source, targetClass, project, live, out);
-                for (MethodEntryModel methodModel : targetClass.getMethods())
-                {
-                    count += runOnMethod(source, mode, targetClass, methodModel, project, live, out);
-                }
+                count += runOnMethods(source, mode, targetClass, project, live, out);
                 if (count > before)
                 {
                     commitClass(targetClass, out);
@@ -115,6 +112,20 @@ public final class ScriptRunner
         catch (Exception e)
         {
             out.accept("ERROR: " + e.getMessage() + "\n");
+        }
+        return count;
+    }
+
+    private static int runOnMethods(String source, Script.Mode mode, ClassEntryModel classEntry, ProjectModel project, LiveSession live, Consumer<String> out)
+    {
+        int count = 0;
+        for (MethodEntryModel listed : List.copyOf(classEntry.getMethods()))
+        {
+            MethodEntryModel current = classEntry.getMethod(listed.getMethodEntry().getName(), listed.getMethodEntry().getDesc());
+            if (current != null)
+            {
+                count += runOnMethod(source, mode, classEntry, current, project, live, out);
+            }
         }
         return count;
     }
@@ -166,26 +177,23 @@ public final class ScriptRunner
 
         if (mode == Script.Mode.AST || mode == Script.Mode.BOTH)
         {
-            count += runASTMode(interpreter, statements, classEntry, method, project, out);
+            count += runASTMode(interpreter, statements, classEntry, method, out);
         }
         if (mode == Script.Mode.IR || mode == Script.Mode.BOTH)
         {
-            count += runIRMode(interpreter, statements, method, methodModel, classEntry, out);
+            MethodEntryModel current = classEntry.getMethod(method.getName(), method.getDesc());
+            count += runIRMode(interpreter, statements, current.getMethodEntry(), current, classEntry, out);
         }
 
         return count;
     }
 
-    private static int runASTMode(ScriptInterpreter interpreter, List<ScriptAST> statements, ClassEntryModel classEntry, MethodEntry method, ProjectModel project, Consumer<String> out)
+    private static int runASTMode(ScriptInterpreter interpreter, List<ScriptAST> statements, ClassEntryModel classEntry, MethodEntry method, Consumer<String> out)
     {
         try
         {
-            SSA ssa = new SSA(classEntry.getClassFile().getConstPool());
-            IRMethod irMethod = ssa.lift(method);
-            if (irMethod == null || irMethod.getEntryBlock() == null) return 0;
-
-            BlockStmt methodBody = MethodRecoverer.recoverMethod(irMethod, method);
-            if (methodBody == null) return 0;
+            ClassFile original = classEntry.getClassFile();
+            BlockStmt methodBody = recover(original, method);
 
             ASTBridge astBridge = new ASTBridge(interpreter);
             astBridge.setLogCallback(msg -> out.accept(msg + "\n"));
@@ -200,20 +208,20 @@ public final class ScriptRunner
             if (count == 0) return 0;
 
             List<String> intended = callSignatures(methodBody, method, classEntry.getClassName());
-            IRMethod pristine = new SSA(classEntry.getClassFile().getConstPool()).lift(method);
-
-            ASTLowerer lowerer = new ASTLowerer(classEntry.getClassFile().getConstPool(), project != null ? project.getClassPool() : null);
-            lowerer.replaceBody(methodBody, irMethod);
-            ssa.lower(irMethod, method);
-
-            BlockStmt check = MethodRecoverer.recoverMethod(new SSA(classEntry.getClassFile().getConstPool()).lift(method), method);
-            List<String> actual = check == null ? null : callSignatures(check, method, classEntry.getClassName());
-            if (actual == null || !actual.equals(intended))
+            ClassFile edited = original.getClassPool().overlay().loadClass(original.write());
+            MethodEntry target = edited.getMethod(method.getName(), method.getDesc());
+            RecompileResult result = new ClassRecompiler(edited).recompile(target, methodBody);
+            for (RecompileResult.Failure failure : result.getFailures())
             {
-                new SSA(classEntry.getClassFile().getConstPool()).lower(pristine, method);
+                out.accept(classEntry.getClassName() + "." + method.getName() + " could not be compiled: " + failure.getCause().getMessage() + "\n");
+            }
+            if (!result.getFailures().isEmpty() || !callSignatures(recover(edited, target), target, classEntry.getClassName()).equals(intended))
+            {
                 out.accept("Skipped " + classEntry.getClassName() + "." + method.getName() + ": the decompiler could not round-trip this method losslessly, so it was left " + "unchanged (no partial/corrupt edit).\n");
                 return 0;
             }
+            original.getClassPool().put(edited);
+            classEntry.updateClassFile(edited);
             return count;
 
         }
@@ -222,6 +230,11 @@ public final class ScriptRunner
             out.accept("AST mode error: " + e.getMessage() + "\n");
             return 0;
         }
+    }
+
+    private static BlockStmt recover(ClassFile owner, MethodEntry method)
+    {
+        return MethodRecoverer.recoverMethod(new RecoveryLifter(owner.getConstPool()).lift(method), method);
     }
 
     private static int runIRMode(ScriptInterpreter interpreter, List<ScriptAST> statements, MethodEntry method, MethodEntryModel methodModel, ClassEntryModel classEntry, Consumer<String> out)

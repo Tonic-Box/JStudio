@@ -27,11 +27,7 @@ public class CFGBuilder
         }
 
         CodeWriter codeWriter = new CodeWriter(method);
-        List<Instruction> instructions = new ArrayList<>();
-        for (Instruction instr : codeWriter.getInstructions())
-        {
-            instructions.add(instr);
-        }
+        List<Instruction> instructions = new ArrayList<>(codeWriter.getInstructions());
 
         if (instructions.isEmpty())
         {
@@ -67,15 +63,7 @@ public class CFGBuilder
             else if (instr instanceof GotoInstruction)
             {
                 GotoInstruction gotoInstr = (GotoInstruction) instr;
-                int target;
-                if (gotoInstr.getType() == GotoInstruction.GotoType.GOTO_WIDE)
-                {
-                    target = offset + gotoInstr.getBranchOffsetWide();
-                }
-                else
-                {
-                    target = offset + gotoInstr.getBranchOffset();
-                }
+                int target = offset + gotoInstr.getBranchOffset();
                 boundaries.add(target);
                 boundaries.add(offset + instr.getLength());
             }
@@ -99,7 +87,7 @@ public class CFGBuilder
                 }
                 boundaries.add(offset + instr.getLength());
             }
-            else if (instr instanceof MethodReturnInstruction || instr instanceof ATHROWInstruction)
+            else if (instr instanceof MethodReturnInstruction || instr instanceof AThrowInstruction)
             {
                 boundaries.add(offset + instr.getLength());
             }
@@ -173,15 +161,7 @@ public class CFGBuilder
             else if (lastInstr instanceof GotoInstruction)
             {
                 GotoInstruction gotoInstr = (GotoInstruction) lastInstr;
-                int target;
-                if (gotoInstr.getType() == GotoInstruction.GotoType.GOTO_WIDE)
-                {
-                    target = offset + gotoInstr.getBranchOffsetWide();
-                }
-                else
-                {
-                    target = offset + gotoInstr.getBranchOffset();
-                }
+                int target = offset + gotoInstr.getBranchOffset();
 
                 CFGBlock targetBlock = blockMap.get(target);
                 if (targetBlock != null)
@@ -229,7 +209,7 @@ public class CFGBuilder
                     }
                 }
             }
-            else if (!(lastInstr instanceof MethodReturnInstruction) && !(lastInstr instanceof ATHROWInstruction))
+            else if (!(lastInstr instanceof MethodReturnInstruction) && !(lastInstr instanceof AThrowInstruction))
             {
                 int fallthrough = offset + lastInstr.getLength();
                 CFGBlock nextBlock = blockMap.get(fallthrough);

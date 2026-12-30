@@ -1,18 +1,18 @@
 package com.tonic.ui.live;
 
+import static com.tonic.yabr.type.AccessFlags.ACC_PUBLIC;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tonic.yabr.builder.ClassBuilder;
 import com.tonic.yabr.parser.ClassFile;
-import com.tonic.yabr.type.AccessFlags;
 import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 @DisplayName("live patching refuses edits that add or remove methods instead of reporting success")
-class LivePatchMemberTest implements AccessFlags
+class LivePatchMemberTest
 {
 
     private static ClassFile classWithFoo(int returned)

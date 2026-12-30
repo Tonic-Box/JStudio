@@ -1,7 +1,7 @@
 package com.tonic.ui.vm.heap.model;
 
-import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
-import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
+import com.tonic.yabr.analysis.execution.vm.ArrayInstance;
+import com.tonic.yabr.analysis.execution.vm.ObjectInstance;
 import lombok.Getter;
 
 /** One field write seen during heap forensics: the field, its old and new values, and when and where it happened. */
@@ -162,12 +162,12 @@ public class MutationEvent
         {
             ArrayInstance arr =
                     (ArrayInstance) value;
-            return arr.getComponentType() + "[" + arr.getLength() + "] #" + arr.getId();
+            return arr.getComponentType() + "[" + arr.getLength() + "] #" + arr.getIdentityHashCode();
         }
         if (value instanceof ObjectInstance)
         {
             ObjectInstance obj = (ObjectInstance) value;
-            return obj.getClassName() + " #" + obj.getId();
+            return obj.getClassName() + " #" + obj.getIdentityHashCode();
         }
         return String.valueOf(value);
     }

@@ -1,15 +1,14 @@
 package com.tonic.ui.vm.debugger;
 
-import com.tonic.yabr.analysis.execution.state.ValueTag;
-import com.tonic.ui.vm.debugger.edit.ValueParser;
+import com.tonic.ui.vm.model.ValueKind;
 import lombok.Getter;
 
-/** A local variable row that carries its raw value and tag so the user can edit it. */
+/** A local variable row that carries its raw value and kind so the user can edit it. */
 @Getter
 public class EditableLocalEntry extends LocalEntry
 {
 
-    private final ValueTag valueTag;
+    private final ValueKind valueKind;
     private final Object rawValue;
     private boolean userModified;
 
@@ -21,13 +20,13 @@ public class EditableLocalEntry extends LocalEntry
      * @param typeName the displayed type
      * @param value the displayed value
      * @param changed whether the value changed since the last step
-     * @param valueTag the kind of value in the slot, or null if unknown
+     * @param valueKind the kind of value in the slot, or null if unknown
      * @param rawValue the value as the VM holds it
      */
-    public EditableLocalEntry(int slot, String name, String typeName, String value, boolean changed, ValueTag valueTag, Object rawValue)
+    public EditableLocalEntry(int slot, String name, String typeName, String value, boolean changed, ValueKind valueKind, Object rawValue)
     {
         super(slot, name, typeName, value, changed);
-        this.valueTag = valueTag;
+        this.valueKind = valueKind;
         this.rawValue = rawValue;
         this.userModified = false;
     }
@@ -45,10 +44,10 @@ public class EditableLocalEntry extends LocalEntry
     /**
      * Returns whether the value's kind can be edited in place.
      *
-     * @return true if the tag is known and editable
+     * @return true if the kind is known
      */
     public boolean isEditable()
     {
-        return valueTag != null && ValueParser.isEditable(valueTag);
+        return valueKind != null;
     }
 }

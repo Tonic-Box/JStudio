@@ -7,6 +7,7 @@ import com.tonic.yabr.parser.FieldEntry;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.yabr.renamer.Renamer;
 import com.tonic.yabr.renamer.hierarchy.ClassHierarchy;
+import com.tonic.yabr.renamer.hierarchy.ClassHierarchyBuilder;
 import com.tonic.yabr.renamer.hierarchy.ClassNode;
 import com.tonic.util.AccessFlags;
 import java.util.ArrayDeque;
@@ -97,7 +98,7 @@ public final class NameDeobfuscator
     {
         ClassPool pool = project.getClassPool();
         Renamer renamer = new Renamer(pool);
-        ClassHierarchy hierarchy = renamer.getHierarchy();
+        ClassHierarchy hierarchy = ClassHierarchyBuilder.build(pool);
         LibraryOverrides libraryOverrides = new LibraryOverrides(project);
         Set<String> userClasses = project.getUserClassNames();
 

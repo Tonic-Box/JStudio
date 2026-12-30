@@ -14,7 +14,7 @@ class ProjectVersionTest
 
     private static ProjectModel loaded(String className) throws Exception
     {
-        ClassPool pool = new ClassPool(true);
+        ClassPool pool = ClassPool.builder().withoutPlatform().build();
         ProjectModel project = new ProjectModel();
         project.setClassPool(pool);
         project.addClass(ClassFactory.createClass(pool, className, new AccessBuilder().setPublic().build()));

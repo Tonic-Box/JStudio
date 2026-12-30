@@ -108,16 +108,6 @@ public class SimulationAnalysisResult
     }
 
     /**
-     * Reports the deepest operand stack seen during simulation.
-     *
-     * @return the maximum stack depth, or 0 without an engine result
-     */
-    public int getMaxStackDepth()
-    {
-        return engineResult != null ? engineResult.getMaxStackDepth() : 0;
-    }
-
-    /**
      * Reports how long the simulation took.
      *
      * @return the simulation time in milliseconds, or 0 without an engine result

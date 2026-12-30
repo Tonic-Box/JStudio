@@ -1,8 +1,7 @@
 package com.tonic.ui.vm.heap;
 
-import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
-import com.tonic.yabr.analysis.execution.heap.HeapManager;
-import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
+import com.tonic.yabr.analysis.execution.vm.ArrayInstance;
+import com.tonic.yabr.analysis.execution.vm.ObjectInstance;
 import com.tonic.ui.vm.heap.model.*;
 import lombok.Getter;
 
@@ -16,8 +15,6 @@ import java.util.stream.Collectors;
 public class HeapForensicsTracker
 {
 
-    @Getter
-    private final HeapManager heapManager;
     private final List<AllocationEvent> allocations;
     private final List<MutationEvent> mutations;
     private final List<HeapSnapshot> snapshots;
@@ -35,14 +32,9 @@ public class HeapForensicsTracker
 
     private final List<ForensicsEventListener> listeners;
 
-    /**
-     * Creates an empty tracker with tracking on.
-     *
-     * @param heapManager the heap the traced execution allocates in
-     */
-    public HeapForensicsTracker(HeapManager heapManager)
+    /** Creates an empty tracker with tracking on. */
+    public HeapForensicsTracker()
     {
-        this.heapManager = heapManager;
         this.allocations = new CopyOnWriteArrayList<>();
         this.mutations = new CopyOnWriteArrayList<>();
         this.snapshots = new CopyOnWriteArrayList<>();
@@ -174,14 +166,14 @@ public class HeapForensicsTracker
     private HeapObject createHeapObject(ObjectInstance instance, long allocTime, ProvenanceInfo prov, List<MutationEvent> mutations)
     {
         HeapObject.Builder builder = HeapObject.builder()
-                .id(instance.getId())
+                .id(instance.getIdentityHashCode())
                 .className(instance.getClassName())
                 .allocationTime(allocTime)
                 .provenance(prov)
                 .mutations(mutations)
                 .isArray(instance instanceof ArrayInstance);
 
-        Map<String, FieldValue> fields = objectFields.get(instance.getId());
+        Map<String, FieldValue> fields = objectFields.get(instance.getIdentityHashCode());
         if (fields != null)
         {
             for (FieldValue fv : fields.values())

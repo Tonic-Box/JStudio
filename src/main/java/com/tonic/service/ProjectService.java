@@ -5,11 +5,11 @@ import com.tonic.yabr.parser.ClassPool;
 import com.tonic.live.LiveSession;
 import com.tonic.live.protocol.LoadedClass;
 import com.tonic.event.EventBus;
-import com.tonic.util.Settings;
 import com.tonic.event.events.ProjectLoadedEvent;
 import com.tonic.event.events.ProjectUpdatedEvent;
 import com.tonic.event.events.StatusMessageEvent;
 import com.tonic.model.ClassEntryModel;
+import com.tonic.model.ClassPools;
 import com.tonic.model.ProjectModel;
 import com.tonic.model.ResourceEntryModel;
 import lombok.Getter;
@@ -171,7 +171,7 @@ public class ProjectService
         project.setProjectName(name);
         project.setSourceFile(jarFile);
 
-        ClassPool pool = createClassPoolWithJdk();
+        ClassPool pool = ClassPools.create();
         project.setClassPool(pool);
 
         for (ClassFile cf : classes)
@@ -220,7 +220,7 @@ public class ProjectService
         project.setProjectName(classFile.getName());
         project.setSourceFile(classFile);
 
-        ClassPool pool = createClassPoolWithJdk();
+        ClassPool pool = ClassPools.create();
         project.setClassPool(pool);
         project.addClass(cf);
         return project;
@@ -291,7 +291,7 @@ public class ProjectService
         project.setProjectName(directory.getName());
         project.setSourceFile(directory);
 
-        ClassPool pool = createClassPoolWithJdk();
+        ClassPool pool = ClassPools.create();
         project.setClassPool(pool);
 
         for (ClassFile cf : classes)
@@ -542,7 +542,7 @@ public class ProjectService
 
         ProjectModel project = new ProjectModel();
         project.setProjectName(name);
-        project.setClassPool(createClassPoolWithJdk());
+        project.setClassPool(ClassPools.create());
 
         int total = wanted.size();
         int current = 0;
@@ -697,23 +697,6 @@ public class ProjectService
     public boolean hasProject()
     {
         return currentProject != null && currentProject.getClassCount() > 0;
-    }
-
-    private ClassPool createClassPoolWithJdk()
-    {
-        if (!Settings.getInstance().isLoadJdkClassesEnabled())
-        {
-            return new ClassPool(true);
-        }
-        try
-        {
-            return new ClassPool();
-        }
-        catch (IOException e)
-        {
-            ConsoleLogService.getInstance().warn("Failed to load JDK classes, falling back to empty pool: " + e.getMessage());
-            return new ClassPool(true);
-        }
     }
 
     /** A receiver for load progress. */

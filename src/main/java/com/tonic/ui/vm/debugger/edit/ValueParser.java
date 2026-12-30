@@ -1,7 +1,6 @@
 package com.tonic.ui.vm.debugger.edit;
 
-import com.tonic.yabr.analysis.execution.state.ConcreteValue;
-import com.tonic.yabr.analysis.execution.state.ValueTag;
+import com.tonic.ui.vm.model.ValueKind;
 
 /** Parses text typed by the user into VM values of a given kind; references accept only null. */
 public final class ValueParser
@@ -15,11 +14,11 @@ public final class ValueParser
      * Parses trimmed text as a value of the given kind.
      *
      * @param input the text, such as a decimal or hex number, true or false for an int, or null for a reference
-     * @param tag the kind of value to produce
-     * @return the parsed value
+     * @param kind the kind of value to produce
+     * @return the boxed value, or null for a null reference
      * @throws ValueParseException if the input is empty, the kind is not supported, or the text is not a valid value of that kind
      */
-    public static ConcreteValue parse(String input, ValueTag tag) throws ValueParseException
+    public static Object parse(String input, ValueKind kind) throws ValueParseException
     {
         if (input == null || input.trim().isEmpty())
         {
@@ -28,7 +27,7 @@ public final class ValueParser
 
         String trimmed = input.trim();
 
-        switch (tag)
+        switch (kind)
         {
             case INT:
                 return parseInteger(trimmed);
@@ -42,11 +41,11 @@ public final class ValueParser
             case NULL:
                 return parseReference(trimmed);
             default:
-                throw new ValueParseException("Unsupported type: " + tag);
+                throw new ValueParseException("Unsupported type: " + kind);
         }
     }
 
-    private static ConcreteValue parseInteger(String input) throws ValueParseException
+    private static Integer parseInteger(String input) throws ValueParseException
     {
         try
         {
@@ -55,11 +54,11 @@ public final class ValueParser
 
             if (cleaned.equalsIgnoreCase("true"))
             {
-                return ConcreteValue.intValue(1);
+                return 1;
             }
             if (cleaned.equalsIgnoreCase("false"))
             {
-                return ConcreteValue.intValue(0);
+                return 0;
             }
 
             if (cleaned.startsWith("0x") || cleaned.startsWith("0X"))
@@ -91,7 +90,7 @@ public final class ValueParser
             {
                 value = Integer.parseInt(cleaned);
             }
-            return ConcreteValue.intValue(value);
+            return value;
         }
         catch (NumberFormatException e)
         {
@@ -99,7 +98,7 @@ public final class ValueParser
         }
     }
 
-    private static ConcreteValue parseLong(String input) throws ValueParseException
+    private static Long parseLong(String input) throws ValueParseException
     {
         try
         {
@@ -126,7 +125,7 @@ public final class ValueParser
             {
                 value = Long.parseLong(cleaned);
             }
-            return ConcreteValue.longValue(value);
+            return value;
         }
         catch (NumberFormatException e)
         {
@@ -134,7 +133,7 @@ public final class ValueParser
         }
     }
 
-    private static ConcreteValue parseFloat(String input) throws ValueParseException
+    private static Float parseFloat(String input) throws ValueParseException
     {
         try
         {
@@ -142,19 +141,19 @@ public final class ValueParser
 
             if ("NaN".equalsIgnoreCase(cleaned))
             {
-                return ConcreteValue.floatValue(Float.NaN);
+                return Float.NaN;
             }
             if ("Infinity".equalsIgnoreCase(cleaned) || "+Infinity".equalsIgnoreCase(cleaned))
             {
-                return ConcreteValue.floatValue(Float.POSITIVE_INFINITY);
+                return Float.POSITIVE_INFINITY;
             }
             if ("-Infinity".equalsIgnoreCase(cleaned))
             {
-                return ConcreteValue.floatValue(Float.NEGATIVE_INFINITY);
+                return Float.NEGATIVE_INFINITY;
             }
 
             float value = Float.parseFloat(cleaned);
-            return ConcreteValue.floatValue(value);
+            return value;
         }
         catch (NumberFormatException e)
         {
@@ -162,7 +161,7 @@ public final class ValueParser
         }
     }
 
-    private static ConcreteValue parseDouble(String input) throws ValueParseException
+    private static Double parseDouble(String input) throws ValueParseException
     {
         try
         {
@@ -170,19 +169,19 @@ public final class ValueParser
 
             if ("NaN".equalsIgnoreCase(cleaned))
             {
-                return ConcreteValue.doubleValue(Double.NaN);
+                return Double.NaN;
             }
             if ("Infinity".equalsIgnoreCase(cleaned) || "+Infinity".equalsIgnoreCase(cleaned))
             {
-                return ConcreteValue.doubleValue(Double.POSITIVE_INFINITY);
+                return Double.POSITIVE_INFINITY;
             }
             if ("-Infinity".equalsIgnoreCase(cleaned))
             {
-                return ConcreteValue.doubleValue(Double.NEGATIVE_INFINITY);
+                return Double.NEGATIVE_INFINITY;
             }
 
             double value = Double.parseDouble(cleaned);
-            return ConcreteValue.doubleValue(value);
+            return value;
         }
         catch (NumberFormatException e)
         {
@@ -190,11 +189,11 @@ public final class ValueParser
         }
     }
 
-    private static ConcreteValue parseReference(String input) throws ValueParseException
+    private static Object parseReference(String input) throws ValueParseException
     {
         if ("null".equalsIgnoreCase(input))
         {
-            return ConcreteValue.nullRef();
+            return null;
         }
         throw new ValueParseException("Cannot create object references. Only 'null' is allowed.");
     }
@@ -248,12 +247,12 @@ public final class ValueParser
     /**
      * Describes a kind of value for display.
      *
-     * @param tag the kind of value
+     * @param kind the kind of value
      * @return a readable type name, such as "int (32-bit integer)"
      */
-    public static String formatTypeName(ValueTag tag)
+    public static String formatTypeName(ValueKind kind)
     {
-        switch (tag)
+        switch (kind)
         {
             case INT:
                 return "int (32-bit integer)";
@@ -268,23 +267,7 @@ public final class ValueParser
             case NULL:
                 return "null";
             default:
-                return tag.name();
+                return kind.name();
         }
-    }
-
-    /**
-     * Returns whether values of a kind can be edited.
-     *
-     * @param tag the kind of value
-     * @return true for int, long, float, double, reference and null
-     */
-    public static boolean isEditable(ValueTag tag)
-    {
-        return tag == ValueTag.INT ||
-                tag == ValueTag.LONG ||
-                tag == ValueTag.FLOAT ||
-                tag == ValueTag.DOUBLE ||
-                tag == ValueTag.REFERENCE ||
-                tag == ValueTag.NULL;
     }
 }

@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.heap.model;
 
-import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
+import com.tonic.yabr.analysis.execution.vm.ArrayInstance;
 import com.tonic.util.DescriptorParser;
 import lombok.Getter;
 
@@ -128,7 +128,7 @@ public class HeapArray extends HeapObject
      * @param allocationTime the instruction count at which the array was allocated
      * @param provenance where the array was allocated, or null if unknown
      * @param mutations the writes recorded against the array, or null for none
-     * @return the captured array; an element that cannot be read is null
+     * @return the captured array
      */
     public static HeapArray fromArrayInstance(ArrayInstance instance, long allocationTime, ProvenanceInfo provenance, List<MutationEvent> mutations)
     {
@@ -137,11 +137,11 @@ public class HeapArray extends HeapObject
 
         for (int i = 0; i < instance.getLength(); i++)
         {
-            elements[i] = getArrayElement(instance, compType, i);
+            elements[i] = instance.get(i);
         }
 
         return builder()
-                .id(instance.getId())
+                .id(instance.getIdentityHashCode())
                 .className(compType + "[]")
                 .allocationTime(allocationTime)
                 .provenance(provenance)
@@ -151,39 +151,6 @@ public class HeapArray extends HeapObject
                 .length(instance.getLength())
                 .elements(elements)
                 .build();
-    }
-
-    private static Object getArrayElement(ArrayInstance arr, String compType, int index)
-    {
-        try
-        {
-            if (compType == null || compType.isEmpty()) return null;
-            switch (compType.charAt(0))
-            {
-                case 'B':
-                    return arr.getByte(index);
-                case 'C':
-                    return arr.getChar(index);
-                case 'D':
-                    return arr.getDouble(index);
-                case 'F':
-                    return arr.getFloat(index);
-                case 'I':
-                    return arr.getInt(index);
-                case 'J':
-                    return arr.getLong(index);
-                case 'S':
-                    return arr.getShort(index);
-                case 'Z':
-                    return arr.getBoolean(index);
-                default:
-                    return arr.get(index);
-            }
-        }
-        catch (Exception e)
-        {
-            return null;
-        }
     }
 
     @Override

@@ -1,6 +1,6 @@
 package com.tonic.ui.dialog;
 
-import com.tonic.yabr.analysis.source.decompile.ClassDecompiler;
+import com.tonic.service.Decompilers;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ClassSelectedEvent;
 import com.tonic.model.ClassEntryModel;
@@ -14,7 +14,10 @@ import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -197,22 +200,25 @@ public class FindInFilesDialog extends JDialog
             protected List<SearchMatch> doInBackground()
             {
                 List<SearchMatch> matches = new ArrayList<>();
-                List<ClassEntryModel> classes = project.getAllClasses();
+                List<ClassEntryModel> classes = new ArrayList<>(project.getAllClasses());
+                classes.sort(Comparator.comparingInt(project::nestingDepthOf));
+                Set<String> shown = new HashSet<>();
                 int processed = 0;
 
                 for (ClassEntryModel classEntry : classes)
                 {
                     if (isCancelled()) break;
+                    if (shown.contains(classEntry.getClassName())) continue;
 
                     try
                     {
                         String source = classEntry.getDecompilationCache();
                         if (source == null)
                         {
-                            ClassDecompiler decompiler = new ClassDecompiler(classEntry.getClassFile());
-                            source = decompiler.decompile();
-                            classEntry.setDecompilationCache(source);
+                            classEntry.setDecompilationCache(Decompilers.of(classEntry.getClassFile()).decompileWithLineMap());
+                            source = classEntry.getDecompilationCache();
                         }
+                        shown.addAll(classEntry.getNestedClassNamesShown());
 
                         String[] lines = source.split("\n");
                         for (int lineNum = 0; lineNum < lines.length; lineNum++)

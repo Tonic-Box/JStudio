@@ -1,32 +1,27 @@
 package com.tonic.ui.vm.heap;
 
-import com.tonic.yabr.analysis.execution.frame.StackFrame;
-import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
-import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
-import com.tonic.yabr.analysis.execution.listener.BytecodeListener;
-import com.tonic.yabr.analysis.execution.result.BytecodeResult;
-import com.tonic.yabr.analysis.execution.state.ConcreteValue;
-import com.tonic.yabr.analysis.instruction.Instruction;
+import com.tonic.yabr.analysis.execution.vm.ArrayInstance;
+import com.tonic.yabr.analysis.execution.vm.FrameView;
+import com.tonic.yabr.analysis.execution.vm.ObjectInstance;
+import com.tonic.yabr.analysis.execution.vm.Vm;
+import com.tonic.yabr.analysis.execution.vm.VmListener;
 import com.tonic.yabr.parser.MethodEntry;
-import com.tonic.yabr.parser.attribute.LineNumberTableAttribute;
 import com.tonic.service.ConsoleLogService;
+import com.tonic.ui.vm.VmRun;
 import com.tonic.ui.vm.heap.model.AllocationEvent;
 import com.tonic.ui.vm.heap.model.MutationEvent;
 import com.tonic.ui.vm.heap.model.ProvenanceInfo;
 import lombok.Getter;
 import lombok.Setter;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.List;
 
-/** The bytecode listener that feeds a heap forensics tracker: it records allocations and field and array writes with their provenance. */
-public class HeapForensicsListener implements BytecodeListener
+/** The VM listener that feeds a heap forensics tracker: it records allocations and field and array writes with their provenance. */
+public class HeapForensicsListener implements VmListener
 {
 
     private final HeapForensicsTracker tracker;
-    private final Deque<StackFrame> callStackFrames = new ArrayDeque<>();
 
     @Getter
     private int provenanceDepth = 1;
@@ -34,8 +29,7 @@ public class HeapForensicsListener implements BytecodeListener
     @Setter
     private boolean trackMutations = true;
 
-    private StackFrame currentFrame;
-    private int currentOpcode = -1;
+    private Vm vm;
     @Getter
     private volatile long instructionCount = 0;
 
@@ -59,271 +53,151 @@ public class HeapForensicsListener implements BytecodeListener
         this.provenanceDepth = Math.max(0, Math.min(depth, 10));
     }
 
-    @Override
-    public void onExecutionStart(MethodEntry entryPoint)
+    /**
+     * Begins recording a run.
+     *
+     * @param vm the machine the run happens in
+     * @param entryPoint the method that is run
+     */
+    public void onExecutionStart(Vm vm, MethodEntry entryPoint)
     {
-        callStackFrames.clear();
-        ConsoleLogService.getInstance().debug("[HeapForensics] === START: " + (entryPoint != null ? entryPoint.getOwnerName() + "." + entryPoint.getName() : "null") + " ===");
+        this.vm = vm;
+        ConsoleLogService.getInstance().debug("[HeapForensics] === START: " + entryPoint.getOwnerName() + "." + entryPoint.getName() + " ===");
         instructionCount = 0;
         tracker.onExecutionStart();
     }
 
-    @Override
-    public void onExecutionEnd(BytecodeResult result)
+    /**
+     * Ends recording a run.
+     *
+     * @param run how the run ended
+     */
+    public void onExecutionEnd(VmRun run)
     {
-        ConsoleLogService.getInstance().debug("[HeapForensics] === END: instructions=" + instructionCount + ", allocations=" + tracker.getTotalAllocationCount() + ", result=" + (result != null ? result : "null") + " ===");
-        if (result != null && result.getException() != null)
+        ConsoleLogService.getInstance().debug("[HeapForensics] === END: instructions=" + instructionCount + ", allocations=" + tracker.getTotalAllocationCount() + ", result=" + run.getOutcome() + " ===");
+        if (!run.isSuccess())
         {
-            ConsoleLogService.getInstance().error("[HeapForensics] EXCEPTION", result.getException());
+            ConsoleLogService.getInstance().error("[HeapForensics] " + run.getFailure());
         }
         tracker.onExecutionEnd(instructionCount);
     }
 
     @Override
-    public void beforeInstruction(StackFrame frame, Instruction instruction)
+    public boolean observesInstructions()
     {
-        currentFrame = frame;
-        currentOpcode = instruction != null ? instruction.getOpcode() : -1;
+        return true;
     }
 
     @Override
-    public void afterInstruction(StackFrame frame, Instruction instruction)
+    public void onInstruction(MethodEntry method, int offset, int depth)
     {
         instructionCount++;
-        currentFrame = frame;
     }
 
     @Override
-    public void onObjectAllocation(ObjectInstance instance)
+    public void onAllocation(ObjectInstance object)
     {
-        ConsoleLogService.getInstance().debug("[HeapForensics] OBJECT ALLOC: " + instance.getClassName() + " id=" + instance.getId() + " at instruction " + instructionCount);
-
-        ProvenanceInfo provenance = captureProvenance();
-
-        AllocationEvent event = AllocationEvent.builder()
-                .objectId(instance.getId())
-                .className(instance.getClassName())
-                .opcode(0xBB)
+        AllocationEvent.Builder event = AllocationEvent.builder()
+                .objectId(object.getIdentityHashCode())
                 .instructionCount(instructionCount)
-                .provenance(provenance)
-                .build();
-
-        tracker.recordAllocation(event, instance);
+                .provenance(captureProvenance());
+        if (object instanceof ArrayInstance)
+        {
+            ArrayInstance array = (ArrayInstance) object;
+            event.className(array.getComponentType() + "[]")
+                    .opcode(currentOpcode())
+                    .arrayLength(array.getLength());
+        }
+        else
+        {
+            event.className(object.getClassName()).opcode(0xBB);
+        }
+        tracker.recordAllocation(event.build(), object);
     }
 
     @Override
-    public void onArrayAllocation(ArrayInstance array)
+    public void onFieldWrite(ObjectInstance object, String owner, String fieldName, String descriptor, Object oldValue, Object newValue)
     {
-        ConsoleLogService.getInstance().debug("[HeapForensics] ARRAY ALLOC: " + array.getComponentType() + "[] " + "length=" + array.getLength() + " id=" + array.getId() + " at instruction " + instructionCount);
-
-        ProvenanceInfo provenance = captureProvenance();
-
-        AllocationEvent event = AllocationEvent.builder()
-                .objectId(array.getId())
-                .className(array.getComponentType() + "[]")
-                .opcode(arrayAllocationOpcode(array))
-                .instructionCount(instructionCount)
-                .provenance(provenance)
-                .arrayLength(array.getLength())
-                .build();
-
-        tracker.recordAllocation(event, array);
-    }
-
-    @Override
-    public void onFieldWrite(ObjectInstance instance, String owner, String fieldName, String descriptor, ConcreteValue oldValue, ConcreteValue newValue)
-    {
-        if (!trackMutations)
+        if (!trackMutations || object == null)
         {
             return;
         }
 
-        ProvenanceInfo provenance = provenanceDepth > 0 ? captureProvenance() : null;
-
-        MutationEvent event = MutationEvent.builder()
-                .objectId(instance.getId())
+        tracker.recordMutation(MutationEvent.builder()
+                .objectId(object.getIdentityHashCode())
                 .fieldOwner(owner)
                 .fieldName(fieldName)
                 .fieldDescriptor(descriptor)
-                .oldValue(unwrapValue(oldValue))
-                .newValue(unwrapValue(newValue))
+                .oldValue(oldValue)
+                .newValue(newValue)
                 .instructionCount(instructionCount)
                 .opcode(0xB5)
-                .provenance(provenance)
-                .build();
-
-        tracker.recordMutation(event);
+                .provenance(captureProvenance())
+                .build());
     }
 
     @Override
-    public void onArrayWrite(ArrayInstance array, int index, ConcreteValue oldValue, ConcreteValue newValue)
+    public void onArrayWrite(ArrayInstance array, int index, Object oldValue, Object newValue)
     {
         if (!trackMutations)
         {
             return;
         }
 
-        ProvenanceInfo provenance = provenanceDepth > 0 ? captureProvenance() : null;
-
-        MutationEvent event = MutationEvent.builder()
-                .objectId(array.getId())
+        tracker.recordMutation(MutationEvent.builder()
+                .objectId(array.getIdentityHashCode())
                 .fieldOwner(array.getComponentType() + "[]")
                 .fieldName("[" + index + "]")
                 .fieldDescriptor(array.getComponentType())
-                .oldValue(unwrapValue(oldValue))
-                .newValue(unwrapValue(newValue))
+                .oldValue(oldValue)
+                .newValue(newValue)
                 .instructionCount(instructionCount)
                 .mutationType(MutationEvent.MutationType.forArrayStore(array.getComponentType()))
-                .provenance(provenance)
-                .build();
-
-        tracker.recordMutation(event);
-    }
-
-    @Override
-    public void onFramePush(StackFrame frame)
-    {
-        callStackFrames.push(frame);
-        currentFrame = frame;
-    }
-
-    @Override
-    public void onFramePop(StackFrame frame, ConcreteValue returnValue)
-    {
-        if (!callStackFrames.isEmpty())
-        {
-            callStackFrames.pop();
-        }
-        currentFrame = callStackFrames.peek();
+                .provenance(captureProvenance())
+                .build());
     }
 
     private ProvenanceInfo captureProvenance()
     {
-        if (provenanceDepth == 0 || currentFrame == null)
+        if (provenanceDepth == 0)
         {
             return null;
         }
 
-        MethodEntry method = currentFrame.getMethod();
-        int pc = currentFrame.getPC();
-        int lineNumber = getLineNumber(method, pc);
-
+        List<FrameView> frames = vm.getCallStack();
+        FrameView current = frames.get(0);
+        MethodEntry method = current.getMethod();
         ProvenanceInfo.Builder builder = ProvenanceInfo.builder()
                 .className(method.getOwnerName())
                 .methodName(method.getName())
                 .descriptor(method.getDesc())
                 .methodSignature(method.getOwnerName() + "." + method.getName() + method.getDesc())
-                .pc(pc)
-                .lineNumber(lineNumber);
+                .pc(current.getOffset())
+                .lineNumber(current.getLineNumber());
 
         if (provenanceDepth > 1)
         {
-            List<ProvenanceInfo.StackFrameInfo> callStack = captureCallStack(provenanceDepth - 1);
-            builder.callStack(callStack);
+            List<ProvenanceInfo.StackFrameInfo> callers = new ArrayList<>();
+            for (FrameView frame : frames.subList(1, Math.min(frames.size(), provenanceDepth)))
+            {
+                MethodEntry caller = frame.getMethod();
+                callers.add(new ProvenanceInfo.StackFrameInfo(caller.getOwnerName(), caller.getName(), caller.getDesc(), frame.getOffset(), frame.getLineNumber()));
+            }
+            builder.callStack(callers);
         }
 
         return builder.build();
     }
 
-    private List<ProvenanceInfo.StackFrameInfo> captureCallStack(int maxFrames)
+    private int currentOpcode()
     {
-        List<ProvenanceInfo.StackFrameInfo> frames = new ArrayList<>();
-        int count = 0;
-        for (StackFrame frame : callStackFrames)
-        {
-            if (frame == currentFrame)
-            {
-                continue;
-            }
-            if (count >= maxFrames)
-            {
-                break;
-            }
-            MethodEntry method = frame.getMethod();
-            int pc = frame.getPC();
-            int lineNumber = getLineNumber(method, pc);
-            frames.add(new ProvenanceInfo.StackFrameInfo(method.getOwnerName(), method.getName(), method.getDesc(), pc, lineNumber));
-            count++;
-        }
-        return frames;
+        FrameView current = vm.getCallStack().get(0);
+        return current.getMethod().getCodeAttribute().getCode()[current.getOffset()] & 0xFF;
     }
 
-    private int getLineNumber(MethodEntry method, int pc)
-    {
-        try
-        {
-            var codeAttr = method.getCodeAttribute();
-            if (codeAttr != null)
-            {
-                for (var attr : codeAttr.getAttributes())
-                {
-                    if (attr instanceof LineNumberTableAttribute)
-                    {
-                        var lnt = (LineNumberTableAttribute) attr;
-                        var entries = lnt.getLineNumberTable();
-                        if (entries == null || entries.isEmpty()) return -1;
-
-                        int lineNum = -1;
-                        for (var entry : entries)
-                        {
-                            if (entry.getStartPc() <= pc)
-                            {
-                                lineNum = entry.getLineNumber();
-                            }
-                            else
-                            {
-                                break;
-                            }
-                        }
-                        return lineNum;
-                    }
-                }
-            }
-        }
-        catch (Exception ignored)
-        {
-        }
-        return -1;
-    }
-
-    private int arrayAllocationOpcode(ArrayInstance array)
-    {
-        if (currentOpcode == 0xBC || currentOpcode == 0xBD || currentOpcode == 0xC5)
-        {
-            return currentOpcode;
-        }
-        return array.isPrimitiveArray() ? 0xBC : 0xBD;
-    }
-
-    private Object unwrapValue(ConcreteValue value)
-    {
-        if (value == null || value.isNull())
-        {
-            return null;
-        }
-        switch (value.getTag())
-        {
-            case INT:
-                return value.asInt();
-            case LONG:
-                return value.asLong();
-            case FLOAT:
-                return value.asFloat();
-            case DOUBLE:
-                return value.asDouble();
-            case REFERENCE:
-                return value.asReference();
-            default:
-                return null;
-        }
-    }
-
-    /** Clears the instruction count and the tracked call stack. */
+    /** Clears the instruction count. */
     public void reset()
     {
         instructionCount = 0;
-        currentFrame = null;
-        currentOpcode = -1;
-        callStackFrames.clear();
     }
 }

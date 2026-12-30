@@ -1,15 +1,14 @@
 package com.tonic.ui.vm.debugger;
 
-import com.tonic.yabr.analysis.execution.state.ValueTag;
-import com.tonic.ui.vm.debugger.edit.ValueParser;
+import com.tonic.ui.vm.model.ValueKind;
 import lombok.Getter;
 
-/** An operand stack row that carries its raw value and tag so the user can edit it. */
+/** An operand stack row that carries its raw value and kind so the user can edit it. */
 @Getter
 public class EditableStackEntry extends StackEntry
 {
 
-    private final ValueTag valueTag;
+    private final ValueKind valueKind;
     private final Object rawValue;
     private boolean userModified;
 
@@ -21,13 +20,13 @@ public class EditableStackEntry extends StackEntry
      * @param typeName the displayed type
      * @param address the displayed object address, if any
      * @param wide whether the value takes two stack slots
-     * @param valueTag the kind of value, or null if unknown
+     * @param valueKind the kind of value, or null if unknown
      * @param rawValue the value as the VM holds it
      */
-    public EditableStackEntry(int index, String value, String typeName, String address, boolean wide, ValueTag valueTag, Object rawValue)
+    public EditableStackEntry(int index, String value, String typeName, String address, boolean wide, ValueKind valueKind, Object rawValue)
     {
         super(index, value, typeName, address, wide);
-        this.valueTag = valueTag;
+        this.valueKind = valueKind;
         this.rawValue = rawValue;
         this.userModified = false;
     }
@@ -45,10 +44,10 @@ public class EditableStackEntry extends StackEntry
     /**
      * Returns whether the value's kind can be edited in place.
      *
-     * @return true if the tag is known and editable
+     * @return true if the kind is known
      */
     public boolean isEditable()
     {
-        return valueTag != null && ValueParser.isEditable(valueTag);
+        return valueKind != null;
     }
 }

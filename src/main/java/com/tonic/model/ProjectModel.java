@@ -3,15 +3,14 @@ package com.tonic.model;
 import com.tonic.yabr.analysis.xref.XrefDatabase;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ClassPool;
-import com.tonic.util.Settings;
 import lombok.Getter;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -81,7 +80,9 @@ public class ProjectModel
             classPool.put(classFile);
         }
         ClassEntryModel entry = new ClassEntryModel(classFile);
+        entry.setProject(this);
         classEntries.put(className, entry);
+        entry.invalidateDecompilationCache();
         userClassNames.add(className);
         markDirty();
         return entry;
@@ -120,22 +121,7 @@ public class ProjectModel
 
     private void rebuildClassPool()
     {
-        ClassPool newPool;
-        if (!Settings.getInstance().isLoadJdkClassesEnabled())
-        {
-            newPool = new ClassPool(true);
-        }
-        else
-        {
-            try
-            {
-                newPool = new ClassPool();
-            }
-            catch (IOException e)
-            {
-                newPool = new ClassPool(true);
-            }
-        }
+        ClassPool newPool = ClassPools.create();
 
         for (ClassEntryModel entry : classEntries.values())
         {
@@ -172,6 +158,31 @@ public class ProjectModel
         for (ClassEntryModel entry : classEntries.values())
         {
             entry.invalidateDecompilationCache();
+        }
+    }
+
+    /**
+     * Counts the project's classes a class is declared inside of.
+     *
+     * @param entry the class
+     * @return how many, 0 for a top-level class
+     */
+    public int nestingDepthOf(ClassEntryModel entry)
+    {
+        Set<ClassEntryModel> passed = new HashSet<>();
+        for (ClassEntryModel at = entry; at != null && passed.add(at); )
+        {
+            at = getClass(at.getEnclosingClassName());
+        }
+        return passed.size() - 1;
+    }
+
+    void invalidateEnclosingDecompilation(ClassEntryModel nested)
+    {
+        ClassEntryModel enclosing = getClass(nested.getEnclosingClassName());
+        if (enclosing != null && enclosing != nested)
+        {
+            enclosing.invalidateDecompilationCache();
         }
     }
 
@@ -324,7 +335,7 @@ public class ProjectModel
         resources.clear();
         if (classPool != null)
         {
-            classPool.getClasses().clear();
+            classPool.getClasses().forEach(classPool::remove);
         }
         if (xrefDatabase != null)
         {
@@ -512,6 +523,7 @@ public class ProjectModel
             classEntries.remove(name);
         }
         userClassNames.clear();
+        parsed.values().forEach(entry -> entry.setProject(this));
         classEntries.putAll(parsed);
         userClassNames.addAll(parsed.keySet());
 

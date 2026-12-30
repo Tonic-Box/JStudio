@@ -524,7 +524,7 @@ public class TransformPanel extends ThemedJPanel
                     selectedMethod.setIrCache(null);
                     if (selectedClass != null)
                     {
-                        selectedClass.setDecompilationCache(null);
+                        selectedClass.invalidateDecompilationCache();
                     }
                     statusLabel.setText("Transforms applied to " + method.getName());
                     notifyTransformComplete();
@@ -585,7 +585,7 @@ public class TransformPanel extends ThemedJPanel
                 try
                 {
                     int count = get();
-                    selectedClass.setDecompilationCache(null);
+                    selectedClass.invalidateDecompilationCache();
                     statusLabel.setText("Transforms applied to " + count + " methods in " + selectedClass.getSimpleName());
                     notifyTransformComplete();
                 }
@@ -637,7 +637,7 @@ public class TransformPanel extends ThemedJPanel
                     }
                     if (classModified)
                     {
-                        classEntry.setDecompilationCache(null);
+                        classEntry.invalidateDecompilationCache();
                         totalClasses++;
                         publish(classEntry.getSimpleName());
                     }

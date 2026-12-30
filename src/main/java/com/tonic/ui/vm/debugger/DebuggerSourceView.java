@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.debugger;
 
-import com.tonic.yabr.analysis.source.decompile.ClassDecompiler;
+import com.tonic.service.Decompilers;
 import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
@@ -358,7 +358,7 @@ public class DebuggerSourceView extends JPanel
             @Override
             protected DecompileResult doInBackground()
             {
-                return new ClassDecompiler(target.getClassFile()).decompileWithLineMap();
+                return Decompilers.of(target.getClassFile()).decompileWithLineMap();
             }
 
             @Override
@@ -371,7 +371,7 @@ public class DebuggerSourceView extends JPanel
                 try
                 {
                     DecompileResult result = get();
-                    target.setDecompilationCache(result.getSource(), result.getLineMaps(), result.getMethodSpans(), result.getFieldSpans(), result.getClassSpan());
+                    target.setDecompilationCache(result);
                     applySource(ownerName, methodKey, result.getSource(), result.getLineMaps(), result.getMethodSpans());
                     status(" ");
                     Runnable update = pendingUpdate;

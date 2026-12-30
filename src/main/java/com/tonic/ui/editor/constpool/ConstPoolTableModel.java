@@ -276,8 +276,8 @@ public class ConstPoolTableModel extends AbstractTableModel
             if (item instanceof MethodHandleItem)
             {
                 MethodHandleItem mh = (MethodHandleItem) item;
-                int kind = mh.getValue().getReferenceKind();
-                int refIdx = mh.getValue().getReferenceIndex();
+                int kind = mh.getReferenceKind();
+                int refIdx = mh.getReferenceIndex();
                 return getHandleKindName(kind) + " #" + refIdx;
             }
             if (item instanceof MethodTypeItem)
@@ -338,7 +338,7 @@ public class ConstPoolTableModel extends AbstractTableModel
                 return formatValue(item, cp);
             }
         }
-        catch (Exception e)
+        catch (Exception ignored)
         {
         }
         return formatValue(item, cp);
@@ -395,7 +395,7 @@ public class ConstPoolTableModel extends AbstractTableModel
                 return getUtf8(cp, nat.getValue().getNameIndex());
             }
         }
-        catch (Exception e)
+        catch (Exception ignored)
         {
         }
         return "#" + natIdx;
@@ -438,7 +438,7 @@ public class ConstPoolTableModel extends AbstractTableModel
                 return ((Utf8Item) item).getValue();
             }
         }
-        catch (Exception e)
+        catch (Exception ignored)
         {
         }
         return "#" + index;

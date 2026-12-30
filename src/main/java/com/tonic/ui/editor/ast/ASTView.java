@@ -4,7 +4,7 @@ import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
 import com.tonic.yabr.analysis.source.ast.ASTPrinter;
 import com.tonic.yabr.analysis.source.ast.stmt.BlockStmt;
 import com.tonic.yabr.analysis.source.recovery.MethodRecoverer;
-import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.source.recovery.RecoveryLifter;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
@@ -316,7 +316,7 @@ public class ASTView extends AbstractTextView
         }
         sb.append("\n");
 
-        SSA ssa = new SSA(classEntry.getClassFile().getConstPool());
+        RecoveryLifter lifter = new RecoveryLifter(classEntry.getClassFile().getConstPool());
 
         int methodIndex = 0;
         int totalMethods = classEntry.getMethods().size();
@@ -337,7 +337,7 @@ public class ASTView extends AbstractTextView
             {
                 try
                 {
-                    IRMethod ir = ssa.lift(method);
+                    IRMethod ir = lifter.lift(method);
                     body = MethodRecoverer.recoverMethod(ir, method);
                     if (body != null)
                     {

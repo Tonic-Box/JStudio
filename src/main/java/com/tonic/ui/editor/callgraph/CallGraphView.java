@@ -6,7 +6,6 @@ import com.tonic.yabr.analysis.callgraph.CallGraph;
 import com.tonic.yabr.analysis.callgraph.CallGraphNode;
 import com.tonic.yabr.analysis.callgraph.CallSite;
 import com.tonic.yabr.analysis.common.MethodReference;
-import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ClassPool;
 import com.tonic.ui.core.component.FilterableComboBox;
 import com.tonic.ui.editor.graph.BaseGraphView;
@@ -148,22 +147,8 @@ public class CallGraphView extends BaseGraphView
     {
         if (callGraph == null)
         {
-            ClassPool pool = new ClassPool(true);
-            if (projectModel != null && projectModel.getClassPool() != null)
-            {
-                for (ClassFile cf : projectModel.getClassPool().getClasses())
-                {
-                    if (projectModel.isUserClass(cf.getClassName()))
-                    {
-                        pool.put(cf);
-                    }
-                }
-            }
-            else
-            {
-                pool.put(classEntry.getClassFile());
-            }
-            callGraph = CallGraph.build(pool);
+            ClassPool pool = projectModel != null ? projectModel.getClassPool() : null;
+            callGraph = CallGraph.build(pool != null ? pool : classEntry.getClassFile().getClassPool());
         }
     }
 

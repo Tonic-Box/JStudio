@@ -1,5 +1,10 @@
 package com.tonic.plugin.context;
 
+import static com.tonic.yabr.type.AccessFlags.ACC_ABSTRACT;
+import static com.tonic.yabr.type.AccessFlags.ACC_FINAL;
+import static com.tonic.yabr.type.AccessFlags.ACC_INTERFACE;
+import static com.tonic.yabr.type.AccessFlags.ACC_PUBLIC;
+import static com.tonic.yabr.type.AccessFlags.ACC_STATIC;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -14,7 +19,6 @@ import com.tonic.plugin.api.AnalysisApi;
 import com.tonic.plugin.api.ProjectApi;
 import com.tonic.plugin.result.Finding;
 import com.tonic.plugin.result.ResultCollector;
-import com.tonic.yabr.type.AccessFlags;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -25,7 +29,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 @DisplayName("the plugin API answers what its documentation promises")
-class PluginApiSemanticsTest implements AccessFlags
+class PluginApiSemanticsTest
 {
 
     private ProjectModel project;
@@ -34,12 +38,12 @@ class PluginApiSemanticsTest implements AccessFlags
     void setUp()
     {
         project = new ProjectModel();
-        project.setClassPool(new ClassPool(true));
+        project.setClassPool(new ClassPool());
         project.addClass(ClassBuilder.create("a/b/Target").access(ACC_PUBLIC).interfaces("a/b/Api").addField(ACC_PUBLIC | ACC_STATIC | ACC_FINAL, "ANSWER", "I").constantValue(42).end().addField(ACC_PUBLIC | ACC_STATIC | ACC_FINAL, "NAME", "Ljava/lang/String;").constantValue("jstudio").end().addField(ACC_PUBLIC, "count", "I").end().addMethod(ACC_PUBLIC | ACC_STATIC, "foo", "(I)V").code().vreturn().end().end().addMethod(ACC_PUBLIC | ACC_STATIC, "foo", "(J)V").code().vreturn().end().end().addMethod(ACC_PUBLIC, "touch", "()I").code().aload(0).getfield("a/b/Target", "count", "I").ireturn().end().end().build());
         project.addClass(ClassBuilder.create("a/b/Api").access(ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT).interfaces("a/b/Root").build());
         project.addClass(ClassBuilder.create("a/b/Root").access(ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT).build());
         project.addClass(ClassBuilder.create("a/b/c/Deeper").access(ACC_PUBLIC).superClass("a/b/Target").build());
-        project.addClass(ClassBuilder.create("x/BarTarget").access(ACC_PUBLIC).addMethod(ACC_PUBLIC | ACC_STATIC, "callInt", "()V").code().iconst(1).invokestatic("a/b/Target", "foo", "(I)V").vreturn().end().end().addMethod(ACC_PUBLIC | ACC_STATIC, "callLong", "()V").code().lconst(1).invokestatic("a/b/Target", "foo", "(J)V").vreturn().end().end().build());
+        project.addClass(ClassBuilder.create("x/BarTarget").access(ACC_PUBLIC).addMethod(ACC_PUBLIC | ACC_STATIC, "callInt", "()V").code().iconst(1).invokestatic("a/b/Target", "foo", "(I)V").vreturn().end().end().addMethod(ACC_PUBLIC | ACC_STATIC, "callLong", "()V").code().lconst(1).invokestatic("a/b/Target", "foo", "(J)V").vreturn().end().end().build(project.getClassPool()));
     }
 
     @Test

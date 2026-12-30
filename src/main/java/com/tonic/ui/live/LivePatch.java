@@ -5,6 +5,7 @@ import com.tonic.live.LiveSession;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.FieldEntry;
 import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.type.AccessFlags;
 
 import java.io.ByteArrayInputStream;
 import java.util.LinkedHashSet;
@@ -55,6 +56,11 @@ public final class LivePatch
             {
                 missing.add(key);
             }
+        }
+        Set<String> added = minus(syntheticKeys(edited), methodKeys(running));
+        if (!added.isEmpty())
+        {
+            throw new IllegalStateException("live redefine cannot add methods, and the code of the lambdas in the changed methods needs these: " + added);
         }
         if (!missing.isEmpty())
         {
@@ -126,6 +132,14 @@ public final class LivePatch
         {
             keys.add(method.getName() + method.getDesc());
         }
+        return keys;
+    }
+
+    private static Set<String> syntheticKeys(ClassFile classFile)
+    {
+        Set<String> keys = methodKeys(classFile);
+        classFile.getMethods().stream().filter(method -> !AccessFlags.isSynthetic(method.getAccess()))
+                .forEach(method -> keys.remove(method.getName() + method.getDesc()));
         return keys;
     }
 

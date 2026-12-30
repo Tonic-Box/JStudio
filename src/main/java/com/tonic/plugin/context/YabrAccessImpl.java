@@ -8,6 +8,7 @@ import com.tonic.yabr.analysis.dataflow.DataFlowGraph;
 import com.tonic.yabr.analysis.source.ast.ASTPrinter;
 import com.tonic.yabr.analysis.source.ast.stmt.BlockStmt;
 import com.tonic.yabr.analysis.source.recovery.MethodRecoverer;
+import com.tonic.yabr.analysis.source.recovery.RecoveryLifter;
 import com.tonic.yabr.analysis.ssa.SSA;
 import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
 import com.tonic.yabr.parser.ClassFile;
@@ -173,8 +174,7 @@ public class YabrAccessImpl implements YabrAccess
         }
         try
         {
-            SSA ssa = new SSA(classEntry.getClassFile().getConstPool());
-            IRMethod ir = ssa.lift(methodModel.getMethodEntry());
+            IRMethod ir = new RecoveryLifter(classEntry.getClassFile().getConstPool()).lift(methodModel.getMethodEntry());
             BlockStmt body = MethodRecoverer.recoverMethod(ir, methodModel.getMethodEntry());
             return body != null ? Optional.of(ASTPrinter.format(body)) : Optional.empty();
         }

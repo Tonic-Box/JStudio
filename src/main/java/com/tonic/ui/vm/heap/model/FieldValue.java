@@ -1,7 +1,7 @@
 package com.tonic.ui.vm.heap.model;
 
-import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
-import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
+import com.tonic.yabr.analysis.execution.vm.ArrayInstance;
+import com.tonic.yabr.analysis.execution.vm.ObjectInstance;
 import lombok.Getter;
 
 /** A snapshot of one field's value on a heap object, with the referenced object id when the value is an object. */
@@ -46,7 +46,7 @@ public class FieldValue
         }
         if (val instanceof ObjectInstance)
         {
-            return ((ObjectInstance) val).getId();
+            return ((ObjectInstance) val).getIdentityHashCode();
         }
         return -1;
     }
@@ -96,13 +96,13 @@ public class FieldValue
         {
             ArrayInstance arr =
                     (ArrayInstance) value;
-            return arr.getComponentType() + "[" + arr.getLength() + "] #" + arr.getId();
+            return arr.getComponentType() + "[" + arr.getLength() + "] #" + arr.getIdentityHashCode();
         }
         if (value instanceof ObjectInstance)
         {
             ObjectInstance obj =
                     (ObjectInstance) value;
-            return obj.getClassName() + " #" + obj.getId();
+            return obj.getClassName() + " #" + obj.getIdentityHashCode();
         }
         return String.valueOf(value);
     }

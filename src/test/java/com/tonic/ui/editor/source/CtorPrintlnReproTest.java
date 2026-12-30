@@ -20,7 +20,7 @@ class CtorPrintlnReproTest
     @Test
     void printlnInConstructorViaChangedMethods() throws Exception
     {
-        ClassPool pool = ClassPool.getDefault();
+        ClassPool pool = new ClassPool();
         ClassFile cf = ClassFactory.createClass(pool, "con/tonic/Test", new AccessBuilder().setPublic().build());
         ClassFile base = new SourceCompiler().compile("package con.tonic;\n\npublic class Test {\n    public Test() { }\n}\n", cf, pool).getCompiledClass();
 
@@ -37,7 +37,7 @@ class CtorPrintlnReproTest
     @Test
     void printlnInConstructorViaWholeClass() throws Exception
     {
-        ClassPool pool = ClassPool.getDefault();
+        ClassPool pool = new ClassPool();
         ClassFile cf = ClassFactory.createClass(pool, "con/tonic/Fresh", new AccessBuilder().setPublic().build());
         String full = "package con.tonic;\n\npublic class Fresh {\n"
                 + "    public Fresh() { System.out.println(\"Hello World\"); }\n}\n";

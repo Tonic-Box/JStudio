@@ -1,5 +1,7 @@
 package com.tonic.simulation.listener;
 
+import static com.tonic.yabr.type.AccessFlags.ACC_PUBLIC;
+import static com.tonic.yabr.type.AccessFlags.ACC_STATIC;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,14 +12,13 @@ import com.tonic.yabr.analysis.ssa.SSA;
 import com.tonic.yabr.builder.ClassBuilder;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ClassPool;
-import com.tonic.yabr.type.AccessFlags;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 @DisplayName("simulation listeners report only what the method's values prove")
-class SimulationListenerTest implements AccessFlags
+class SimulationListenerTest
 {
 
     private static final String QUERY = "(Ljava/lang/String;)Ljava/sql/ResultSet;";
@@ -28,7 +29,7 @@ class SimulationListenerTest implements AccessFlags
     @BeforeEach
     void setUp()
     {
-        pool = new ClassPool(true);
+        pool = ClassPool.builder().withoutPlatform().build();
         cf = ClassBuilder.create("a/Sim").access(ACC_PUBLIC)
                 .addMethod(ACC_PUBLIC | ACC_STATIC, "opaque", "(I)I").code().iconst(3).iconst(2).if_icmplt("done").iload(0).ifgt("done").label("done").iconst(0).ireturn().end().end()
                 .addMethod(ACC_PUBLIC | ACC_STATIC, "safe", "(Ljava/lang/String;)V").code().aconst_null().ldc("select 1").invokeinterface("java/sql/Statement", "executeQuery", QUERY).pop().vreturn().end().end()
@@ -40,7 +41,7 @@ class SimulationListenerTest implements AccessFlags
 
     private void simulate(String name, SimulationListener listener)
     {
-        SimulationEngine engine = new SimulationEngine(SimulationContext.defaults().withClassPool(pool).withValueTracking(true).withStackOperationTracking(true));
+        SimulationEngine engine = new SimulationEngine(SimulationContext.defaults().withClassPool(pool));
         engine.addListener(listener);
         engine.simulate(new SSA(cf.getConstPool()).lift(cf.getMethods().stream().filter(m -> m.getName().equals(name)).findFirst().orElseThrow()));
     }

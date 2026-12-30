@@ -51,7 +51,7 @@ dependencies {
     implementation("com.github.javaparser:javaparser-core:3.25.5")
 
     //implementation("com.tonic:YABR:1.0.1")
-    implementation("com.github.Tonic-Box:YABR:69dbb74cc3")
+    implementation("com.github.Tonic-Box:YABR:80287e3b9d")
 
     // CLI dependencies
     implementation("info.picocli:picocli:4.7.5")

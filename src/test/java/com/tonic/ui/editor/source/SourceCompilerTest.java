@@ -1,18 +1,23 @@
 package com.tonic.ui.editor.source;
 
 import com.tonic.yabr.analysis.ClassFactory;
-
 import com.tonic.yabr.analysis.source.decompile.ClassDecompiler;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.service.Decompilers;
 import com.tonic.ui.live.MethodBodyDiff;
 import com.tonic.yabr.util.AccessBuilder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
 import java.util.Set;
+import javax.tools.ToolProvider;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -25,7 +30,7 @@ class SourceCompilerTest
     @BeforeEach
     void setUp()
     {
-        pool = ClassPool.getDefault();
+        pool = new ClassPool();
     }
 
     private static boolean hasMethod(ClassFile cf, String name)
@@ -45,6 +50,33 @@ class SourceCompilerTest
         String base = ClassDecompiler.decompile(cf);
         int lastBrace = base.lastIndexOf('}');
         return base.substring(0, lastBrace) + members + "}\n";
+    }
+
+    @Test
+    @DisplayName("an edit inside a member class changes that class alone, and a failed compile changes nothing")
+    void editsToMemberClassesArePersisted(@TempDir Path dir) throws Exception
+    {
+        Path file = dir.resolve("Outer.java");
+        Files.writeString(file, "class Outer { int a() { return 1; } static class In { int b() { return 2; } } }");
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, file.toString()));
+        ClassFile outer = pool.loadClass(Files.readAllBytes(dir.resolve("Outer.class")));
+        ClassFile in = pool.loadClass(Files.readAllBytes(dir.resolve("Outer$In.class")));
+        String baseline = Decompilers.of(outer).decompile();
+
+        String broken = baseline.replace("return 2;", "return 3;").replace("int a() {", "int c() { return missing; } int a() {");
+        assertFalse(new SourceCompiler().compile(broken, outer, pool).isSuccess());
+        assertSame(outer, pool.get("Outer"));
+        assertSame(in, pool.get("Outer$In"));
+
+        String edited = baseline.replace("return 2;", "return 3;");
+        Map<String, Set<String>> changes = MethodBodyDiff.changes(baseline, edited, pool, "Outer");
+        assertEquals(Map.of("Outer$In", Set.of("b()I")), changes);
+        CompilationResult result = new SourceCompiler().compile(edited, outer, pool, changes);
+
+        assertTrue(result.isSuccess(), "errors: " + result.getErrors());
+        assertEquals(1, result.getNestedClasses().size());
+        assertSame(result.getNestedClasses().get(0), pool.get("Outer$In"));
+        assertTrue(Decompilers.of(result.getCompiledClass()).decompile().contains("return 3;"));
     }
 
     @Test

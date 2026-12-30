@@ -19,7 +19,7 @@ class ProjectRestoreTest
 
     private static ProjectModel projectWith(String... names) throws Exception
     {
-        ClassPool pool = new ClassPool(true);
+        ClassPool pool = ClassPool.builder().withoutPlatform().build();
         ProjectModel project = new ProjectModel();
         project.setClassPool(pool);
         for (String name : names)
@@ -31,7 +31,7 @@ class ProjectRestoreTest
 
     private static byte[] bytesOf(String name) throws Exception
     {
-        ClassFile cf = ClassFactory.createClass(new ClassPool(true), name, new AccessBuilder().setPublic().build());
+        ClassFile cf = ClassFactory.createClass(ClassPool.builder().withoutPlatform().build(), name, new AccessBuilder().setPublic().build());
         return cf.write();
     }
 

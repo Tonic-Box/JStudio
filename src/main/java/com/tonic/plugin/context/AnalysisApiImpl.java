@@ -9,7 +9,7 @@ import com.tonic.yabr.analysis.query.exec.QueryBatchRunner;
 import com.tonic.yabr.analysis.query.exec.QueryService;
 import com.tonic.yabr.analysis.query.planner.QueryMatch;
 import com.tonic.yabr.analysis.query.planner.QueryTarget;
-import com.tonic.yabr.analysis.source.decompile.ClassDecompiler;
+import com.tonic.service.Decompilers;
 import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 import com.tonic.yabr.analysis.ssa.ir.FieldAccessInstruction;
 import com.tonic.yabr.analysis.ssa.ir.InvokeInstruction;
@@ -783,8 +783,8 @@ public class AnalysisApiImpl implements AnalysisApi
         {
             return cached;
         }
-        DecompileResult result = new ClassDecompiler(cls.getClassFile()).decompileWithLineMap();
-        cls.setDecompilationCache(result.getSource(), result.getLineMaps(), result.getMethodSpans(), result.getFieldSpans(), result.getClassSpan());
+        DecompileResult result = Decompilers.of(cls.getClassFile()).decompileWithLineMap();
+        cls.setDecompilationCache(result);
         return result.getSource();
     }
 

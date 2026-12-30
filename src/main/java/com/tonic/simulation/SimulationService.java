@@ -117,12 +117,7 @@ public class SimulationService
         ProjectModel project = ProjectService.getInstance().getCurrentProject();
         ClassPool pool = project != null ? project.getClassPool() : null;
 
-        SimulationContext ctx = SimulationContext.defaults()
-                .withClassPool(pool)
-                .withValueTracking(true)
-                .withStackOperationTracking(true);
-
-        SimulationEngine engine = new SimulationEngine(ctx);
+        SimulationEngine engine = new SimulationEngine(SimulationContext.defaults().withClassPool(pool));
 
         ControlFlowListener cfListener = new ControlFlowListener(true);
         OpaquePredicateListener opaqueListener = new OpaquePredicateListener();

@@ -1,13 +1,5 @@
 package com.tonic.ui.vm.heap;
 
-import com.tonic.yabr.analysis.execution.core.BytecodeContext;
-import com.tonic.yabr.analysis.execution.core.BytecodeEngine;
-import com.tonic.yabr.analysis.execution.core.BytecodeResult;
-import com.tonic.yabr.analysis.execution.core.ExecutionMode;
-import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
-import com.tonic.yabr.analysis.execution.heap.SimpleHeapManager;
-import com.tonic.yabr.analysis.execution.resolve.ClassResolver;
-import com.tonic.yabr.analysis.execution.state.ConcreteValue;
 import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.core.component.ThemedJPanel;
@@ -18,7 +10,10 @@ import com.tonic.service.ProjectService;
 import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.JStudioTheme;
 import com.tonic.ui.vm.MethodSelectorPanel;
+import com.tonic.ui.vm.VmInstance;
+import com.tonic.ui.vm.VmRun;
 import com.tonic.ui.vm.heap.model.*;
+import com.tonic.ui.vm.model.MethodCall;
 import lombok.Getter;
 
 import javax.swing.*;
@@ -268,7 +263,7 @@ public class HeapForensicsPanel extends ThemedJPanel implements HeapForensicsTra
 
     private void newTracking()
     {
-        tracker = new HeapForensicsTracker(new SimpleHeapManager());
+        tracker = new HeapForensicsTracker();
         listener = new HeapForensicsListener(tracker);
         tracker.addListener(this);
         tracker.setInstructionCounter(listener::getInstructionCount);
@@ -333,7 +328,6 @@ public class HeapForensicsPanel extends ThemedJPanel implements HeapForensicsTra
         showLoading();
 
         ClassPool classPool = project.getClassPool();
-        SimpleHeapManager heapManager = (SimpleHeapManager) tracker.getHeapManager();
         HeapForensicsListener runListener = listener;
 
         SwingWorker<ExecutionResultWrapper, String> worker = new SwingWorker<>()
@@ -343,32 +337,19 @@ public class HeapForensicsPanel extends ThemedJPanel implements HeapForensicsTra
             {
                 try
                 {
-                    publish("Building class resolver...");
-                    ClassResolver classResolver = new ClassResolver(classPool);
-                    heapManager.setClassResolver(classResolver);
-
-                    ConcreteValue[] args = arguments.toConcrete(heapManager, classResolver, 100, 1_000_000);
+                    VmInstance machine = new VmInstance(classPool, 100, 1_000_000, true);
+                    publish("Building arguments...");
+                    Object[] args = arguments.toVm(machine);
 
                     publish("Analyzing " + selectedMethod.getName() + "...");
-
-                    BytecodeContext ctx = new BytecodeContext.Builder()
-                            .heapManager(heapManager)
-                            .classResolver(classResolver)
-                            .mode(ExecutionMode.RECURSIVE)
-                            .maxCallDepth(100)
-                            .maxInstructions(1_000_000)
-                            .build();
-
-                    BytecodeEngine engine = new BytecodeEngine(ctx);
-                    engine.addListener(runListener);
-
-                    BytecodeResult result = engine.execute(method, args);
-
-                    return new ExecutionResultWrapper(result, null);
+                    runListener.onExecutionStart(machine.getVm(), method);
+                    VmRun run = machine.execute(method, runListener, args);
+                    runListener.onExecutionEnd(run);
+                    return new ExecutionResultWrapper(run, machine.getConverter().toHost(run.getReturnValue()), null);
                 }
                 catch (Exception e)
                 {
-                    return new ExecutionResultWrapper(null, e);
+                    return new ExecutionResultWrapper(null, null, e);
                 }
             }
 
@@ -398,10 +379,9 @@ public class HeapForensicsPanel extends ThemedJPanel implements HeapForensicsTra
                     if (wrapper.result != null && wrapper.result.isSuccess())
                     {
                         String resultText = "Completed successfully";
-                        ConcreteValue retVal = wrapper.result.getReturnValue();
-                        if (retVal != null && !retVal.isNull())
+                        if (wrapper.returnValue != null)
                         {
-                            resultText += " | Return: " + formatReturnValue(retVal);
+                            resultText += " | Return: " + MethodCall.formatValue(wrapper.returnValue);
                         }
                         resultText += " | Instructions: " + wrapper.result.getInstructionsExecuted();
                         statusLabel.setText(resultText + " | " + getStatsText());
@@ -413,9 +393,9 @@ public class HeapForensicsPanel extends ThemedJPanel implements HeapForensicsTra
                         {
                             error = wrapper.exception.getMessage();
                         }
-                        else if (wrapper.result != null && wrapper.result.getException() != null)
+                        else if (wrapper.result != null)
                         {
-                            error = wrapper.result.getException().toString();
+                            error = wrapper.result.getFailure();
                         }
                         statusLabel.setText("Execution failed: " + error);
                     }
@@ -431,42 +411,16 @@ public class HeapForensicsPanel extends ThemedJPanel implements HeapForensicsTra
         worker.execute();
     }
 
-    private String formatReturnValue(ConcreteValue value)
-    {
-        if (value == null || value.isNull()) return "null";
-        switch (value.getTag())
-        {
-            case INT:
-                return String.valueOf(value.asInt());
-            case LONG:
-                return String.valueOf(value.asLong());
-            case FLOAT:
-                return String.valueOf(value.asFloat());
-            case DOUBLE:
-                return String.valueOf(value.asDouble());
-            case REFERENCE:
-                ObjectInstance ref = value.asReference();
-                if (ref != null)
-                {
-                    SimpleHeapManager hm = (SimpleHeapManager) tracker.getHeapManager();
-                    String str = hm.extractString(ref);
-                    if (str != null) return "\"" + str + "\"";
-                    return ref.getClassName() + "@" + ref.getId();
-                }
-                return "ref";
-            default:
-                return value.toString();
-        }
-    }
-
     private static class ExecutionResultWrapper
     {
-        final BytecodeResult result;
+        final VmRun result;
+        final Object returnValue;
         final Exception exception;
 
-        ExecutionResultWrapper(BytecodeResult result, Exception exception)
+        ExecutionResultWrapper(VmRun result, Object returnValue, Exception exception)
         {
             this.result = result;
+            this.returnValue = returnValue;
             this.exception = exception;
         }
     }

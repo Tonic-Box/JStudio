@@ -1,20 +1,11 @@
 package com.tonic.ui.vm;
 
-import com.tonic.yabr.analysis.execution.core.BytecodeContext;
-import com.tonic.yabr.analysis.execution.core.BytecodeEngine;
-import com.tonic.yabr.analysis.execution.core.BytecodeResult;
-import com.tonic.yabr.analysis.execution.core.ExecutionMode;
-import com.tonic.yabr.analysis.execution.debug.DebugSession;
-import com.tonic.yabr.analysis.execution.frame.StackFrame;
-import com.tonic.yabr.analysis.execution.heap.SimpleHeapManager;
-import com.tonic.yabr.analysis.execution.listener.BytecodeListener;
-import com.tonic.yabr.analysis.execution.resolve.ClassResolver;
-import com.tonic.yabr.analysis.execution.state.ConcreteLocals;
-import com.tonic.yabr.analysis.execution.state.ConcreteValue;
+import com.tonic.yabr.analysis.execution.vm.FrameView;
+import com.tonic.yabr.analysis.execution.vm.ObjectInstance;
+import com.tonic.yabr.analysis.execution.vm.VmListener;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.parser.MethodEntry;
-import com.tonic.yabr.analysis.instruction.Instruction;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ProjectLoadedEvent;
 import com.tonic.event.events.StatusMessageEvent;
@@ -31,13 +22,10 @@ import lombok.Getter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Function;
 
-/** The shared bytecode VM over the current project's class pool, initialized on first use and shut down when another project loads; runs one execution at a time. */
+/** The shared bytecode VM over the current project's class pool, initialized on first use and shut down when another project loads; runs one execution at a time. Objects and static state live until the project's bytecode changes or the VM is reset. */
 public class VMExecutionService
 {
 
@@ -45,14 +33,9 @@ public class VMExecutionService
 
     @Getter
     private ClassPool classPool;
-    @Getter
-    private ClassResolver classResolver;
-    @Getter
-    private SimpleHeapManager heapManager;
-    private BytecodeContext context;
-    private BytecodeEngine currentEngine;
-    @Getter
-    private DebugSession currentDebugSession;
+    private VmInstance machine;
+    private long machineVersion;
+    private VmInstance debugMachine;
 
     private final AtomicBoolean initialized = new AtomicBoolean(false);
     private final AtomicBoolean executing = new AtomicBoolean(false);
@@ -62,8 +45,8 @@ public class VMExecutionService
     @Getter
     private int maxInstructions = 10_000_000;
 
-    private long cachedSnapshotVersion = -1;
-    private Map<String, byte[]> cachedFrozenClasses;
+    private long snapshotVersion = -1;
+    private ClassPool snapshotPool;
 
     private VMExecutionService()
     {
@@ -85,9 +68,9 @@ public class VMExecutionService
     }
 
     /**
-     * Creates the heap, resolver and context over the current project's class pool; does nothing if already initialized.
+     * Binds the VM to the current project's class pool; does nothing if already initialized.
      *
-     * @throws IllegalStateException if no project is loaded
+     * @throws IllegalStateException if no project is loaded or it was loaded without the JDK's classes
      */
     public synchronized void initialize()
     {
@@ -96,18 +79,12 @@ public class VMExecutionService
             return;
         }
 
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project == null || project.getClassPool() == null)
+        ClassPool projectPool = requireProject("Load a project before initializing the VM.").getClassPool();
+        if (projectPool.get("java/lang/Object") == null)
         {
-            throw new IllegalStateException("No project loaded. Load a project before initializing the VM.");
+            throw new IllegalStateException("The VM runs the JDK's own classes. Turn on \"Load JDK classes\" in the preferences and load the project again.");
         }
-
-        this.classPool = project.getClassPool();
-        this.heapManager = new SimpleHeapManager();
-        this.classResolver = new ClassResolver(classPool);
-        this.heapManager.setClassResolver(classResolver);
-
-        rebuildContext();
+        this.classPool = projectPool;
         initialized.set(true);
 
         EventBus.getInstance().post(new StatusMessageEvent(this, "VM initialized with " + classPool.getClasses().size() + " classes"));
@@ -121,25 +98,10 @@ public class VMExecutionService
             return;
         }
 
-        if (currentEngine != null)
-        {
-            currentEngine.interrupt();
-            currentEngine = null;
-        }
-
-        if (currentDebugSession != null)
-        {
-            if (!currentDebugSession.isStopped())
-            {
-                currentDebugSession.stop();
-            }
-            currentDebugSession = null;
-        }
-
+        interrupt();
+        machine = null;
+        debugMachine = null;
         classPool = null;
-        classResolver = null;
-        heapManager = null;
-        context = null;
         initialized.set(false);
 
         EventBus.getInstance().post(new StatusMessageEvent(this, "VM shutdown"));
@@ -188,7 +150,7 @@ public class VMExecutionService
      */
     public ExecutionResult executeStaticMethod(String className, String methodName, String descriptor, Object... args)
     {
-        return run(className, methodName, descriptor, Boolean.TRUE, null, args, false, null, null);
+        return run(className, methodName, descriptor, Boolean.TRUE, null, args, null, null);
     }
 
     /**
@@ -204,81 +166,28 @@ public class VMExecutionService
      */
     public ExecutionResult executeMethod(String className, String methodName, String descriptor, Object receiver, Object... args)
     {
-        return run(className, methodName, descriptor, Boolean.FALSE, receiver, args, false, null, null);
+        return run(className, methodName, descriptor, Boolean.FALSE, receiver, args, null, null);
     }
 
     /**
-     * Runs a static method to completion in recursive mode with a listener attached, initializing the VM first if needed.
-     *
-     * @param className the class's internal name, with slashes
-     * @param methodName the method name
-     * @param descriptor the method descriptor, or null or empty to take the first method with that name
-     * @param args the arguments, converted to VM values of the declared parameter types
-     * @param listener told about each instruction, or null for none
-     * @return the result; a failed result carrying the exception if another execution is running, the class or method is missing, the method is not static, an argument cannot be converted, or the run throws
-     * @throws IllegalStateException if the VM is not initialized and no project is loaded
-     */
-    public ExecutionResult executeStaticMethodWithListener(String className, String methodName, String descriptor, Object[] args, BytecodeListener listener)
-    {
-        return run(className, methodName, descriptor, Boolean.TRUE, null, args, true, engine -> listener, null);
-    }
-
-    /**
-     * Runs a static or instance method to completion in recursive mode with a listener attached, initializing the VM first if needed.
+     * Runs a static or instance method to completion with a listener attached, initializing the VM first if needed.
      *
      * @param className the class's internal name, with slashes
      * @param methodName the method name
      * @param descriptor the method descriptor, or null or empty to take the first method with that name
      * @param receiver null for a static method; for an instance method a VM object, or a constructor, factory or field-injection spec built in the VM first
      * @param args the arguments, converted to VM values of the declared parameter types
-     * @param listener told about each instruction, or null for none
+     * @param listener told what the run does, or null for none
      * @return the result; a failed result carrying the exception if another execution is running, the class or method is missing, the receiver does not match the method, the receiver or an argument cannot be built, or the run throws
      * @throws IllegalStateException if the VM is not initialized and no project is loaded
      */
-    public ExecutionResult executeWithListener(String className, String methodName, String descriptor, Object receiver, Object[] args, BytecodeListener listener)
+    public ExecutionResult executeWithListener(String className, String methodName, String descriptor, Object receiver, Object[] args, VmListener listener)
     {
-        return run(className, methodName, descriptor, null, receiver, args, true, engine -> listener, null);
+        return run(className, methodName, descriptor, null, receiver, args, listener, null);
     }
 
     /**
-     * Runs a method to completion in recursive mode with a listener attached, initializing the VM first if needed.
-     *
-     * @param method the method to run
-     * @param args the arguments, the receiver first for an instance method, converted to VM values of the declared types
-     * @param listener told about each instruction, or null for none
-     * @return the engine's result
-     * @throws IllegalStateException if another execution is running, or if the VM is not initialized and no project is loaded
-     * @throws IllegalArgumentException if the argument count does not match the method or an argument cannot be converted
-     */
-    public BytecodeResult executeMethodWithListener(MethodEntry method, Object[] args, BytecodeListener listener)
-    {
-        ensureInitialized();
-
-        if (!executing.compareAndSet(false, true))
-        {
-            throw new IllegalStateException("Another execution is in progress");
-        }
-
-        try
-        {
-            ConcreteValue[] vmArgs = converter().toConcreteAll(args, frameTypes(method));
-            BytecodeEngine engine = new BytecodeEngine(recursiveContext());
-            currentEngine = engine;
-            if (listener != null)
-            {
-                engine.addListener(listener);
-            }
-            return engine.execute(method, vmArgs);
-        }
-        finally
-        {
-            currentEngine = null;
-            executing.set(false);
-        }
-    }
-
-    /**
-     * Runs a static method to completion in recursive mode, recording every call it makes with its arguments, return value and timing.
+     * Runs a static method to completion, recording every call it makes with its arguments, return value and timing.
      *
      * @param className the class's internal name, with slashes
      * @param methodName the method name
@@ -290,10 +199,10 @@ public class VMExecutionService
     public ExecutionResult traceStaticMethod(String className, String methodName, String descriptor, Object... args)
     {
         List<MethodCall> methodCalls = new ArrayList<>();
-        return run(className, methodName, descriptor, Boolean.TRUE, null, args, true, engine -> new CallTraceListener(engine, methodCalls), methodCalls);
+        return run(className, methodName, descriptor, Boolean.TRUE, null, args, new CallTraceListener(methodCalls), methodCalls);
     }
 
-    private ExecutionResult run(String className, String methodName, String descriptor, Boolean wantStatic, Object receiver, Object[] args, boolean recursive, Function<BytecodeEngine, BytecodeListener> listenerFactory, List<MethodCall> methodCalls)
+    private ExecutionResult run(String className, String methodName, String descriptor, Boolean wantStatic, Object receiver, Object[] args, VmListener listener, List<MethodCall> methodCalls)
     {
         ensureInitialized();
 
@@ -305,28 +214,25 @@ public class VMExecutionService
         long startTime = System.currentTimeMillis();
         try
         {
-            MethodEntry method = requireMethod(className, methodName, descriptor);
-            boolean isStatic = (method.getAccess() & 0x0008) != 0;
+            VmInstance vm = currentMachine();
+            MethodEntry method = vm.requireMethod(className, methodName, descriptor);
+            boolean isStatic = VmSupport.isStatic(method);
             if (wantStatic != null && wantStatic != isStatic)
             {
                 throw new IllegalArgumentException(isStatic ? "Method is static, use executeStaticMethod instead" : "Method is not static: " + methodName);
             }
 
-            ConcreteValue[] vmArgs = arguments(method, receiver, args);
-            BytecodeEngine engine = new BytecodeEngine(recursive ? recursiveContext() : context);
-            currentEngine = engine;
-            BytecodeListener listener = listenerFactory != null ? listenerFactory.apply(engine) : null;
-            if (listener != null)
-            {
-                engine.addListener(listener);
-            }
-
-            BytecodeResult result = engine.execute(method, vmArgs);
+            Object[] vmArgs = arguments(vm, method, receiver, args);
             if (listener instanceof CallTraceListener)
             {
-                ((CallTraceListener) listener).finish(result);
+                ((CallTraceListener) listener).attach(vm);
             }
-            return buildExecutionResult(result, method, System.currentTimeMillis() - startTime, methodCalls);
+            VmRun run = vm.execute(method, listener, vmArgs);
+            if (listener instanceof CallTraceListener)
+            {
+                ((CallTraceListener) listener).finish();
+            }
+            return buildExecutionResult(vm, run, method, System.currentTimeMillis() - startTime, methodCalls);
         }
         catch (Exception e)
         {
@@ -334,30 +240,34 @@ public class VMExecutionService
         }
         finally
         {
-            currentEngine = null;
             executing.set(false);
         }
     }
 
-    private MethodEntry requireMethod(String className, String methodName, String descriptor)
+    private synchronized VmInstance currentMachine()
     {
-        ClassFile classFile = classPool.get(className);
-        if (classFile == null)
+        long version = requireProject("Load a project before running code.").getBytecodeVersion();
+        if (machine == null || machine.isExited() || machineVersion != version)
         {
-            throw new IllegalArgumentException("Class not found: " + className);
+            machine = new VmInstance(classPool, maxCallDepth, maxInstructions, true);
+            machineVersion = version;
         }
-        MethodEntry method = findMethod(classFile, methodName, descriptor);
-        if (method == null)
-        {
-            throw new IllegalArgumentException("Method not found: " + className + "." + methodName + (descriptor != null ? descriptor : ""));
-        }
-        return method;
+        return machine;
     }
 
-    private ConcreteValue[] arguments(MethodEntry method, Object receiver, Object[] args)
+    private static ProjectModel requireProject(String advice)
     {
-        VmValueConverter converter = converter();
-        boolean isStatic = (method.getAccess() & 0x0008) != 0;
+        ProjectModel project = ProjectService.getInstance().getCurrentProject();
+        if (project == null || project.getClassPool() == null)
+        {
+            throw new IllegalStateException("No project loaded. " + advice);
+        }
+        return project;
+    }
+
+    private static Object[] arguments(VmInstance vm, MethodEntry method, Object receiver, Object[] args)
+    {
+        boolean isStatic = VmSupport.isStatic(method);
         if (isStatic && receiver != null)
         {
             throw new IllegalArgumentException("A static method takes no receiver: " + method.getName());
@@ -366,26 +276,10 @@ public class VMExecutionService
         {
             throw new IllegalArgumentException("An instance method needs a receiver: " + method.getName());
         }
-        ConcreteValue self = isStatic ? null : converter.toConcrete(receiver, "L" + method.getOwnerName() + ";");
-        ConcreteValue[] params = converter.toConcreteAll(args, DescriptorParser.parameterDescriptors(method.getDesc()));
-        if (isStatic)
-        {
-            return params;
-        }
-        ConcreteValue[] all = new ConcreteValue[params.length + 1];
-        all[0] = self;
-        System.arraycopy(params, 0, all, 1, params.length);
-        return all;
-    }
-
-    private static List<String> frameTypes(MethodEntry method)
-    {
-        List<String> types = new ArrayList<>(DescriptorParser.parameterDescriptors(method.getDesc()));
-        if ((method.getAccess() & 0x0008) == 0)
-        {
-            types.add(0, "L" + method.getOwnerName() + ";");
-        }
-        return types;
+        VmValueConverter converter = vm.getConverter();
+        Object self = isStatic ? null : converter.toVm(receiver, "L" + method.getOwnerName() + ";");
+        Object[] params = converter.toVmAll(args, DescriptorParser.parameterDescriptors(method.getDesc()));
+        return isStatic ? params : VmValueConverter.withReceiver(self, params);
     }
 
     private ExecutionResult failure(Exception exception, long executionTimeMs, List<MethodCall> methodCalls)
@@ -398,182 +292,162 @@ public class VMExecutionService
                 .build();
     }
 
-    private BytecodeContext recursiveContext()
+    /** Records the calls the thread of the run makes, native methods left out. */
+    private static final class CallTraceListener implements VmListener
     {
-        return new BytecodeContext.Builder()
-                .heapManager(heapManager)
-                .classResolver(classResolver)
-                .mode(ExecutionMode.RECURSIVE)
-                .maxCallDepth(maxCallDepth)
-                .maxInstructions(maxInstructions)
-                .build();
-    }
+        private static final int ACC_NATIVE = 0x0100;
 
-    private VmValueConverter converter()
-    {
-        return new VmValueConverter(heapManager, classResolver, maxCallDepth, maxInstructions);
-    }
-
-    private final class CallTraceListener implements BytecodeListener
-    {
-        private final BytecodeEngine engine;
         private final List<MethodCall> methodCalls;
         private final Deque<MethodCall> open = new ArrayDeque<>();
+        private VmInstance vm;
+        private ObjectInstance thread;
 
-        CallTraceListener(BytecodeEngine engine, List<MethodCall> methodCalls)
+        CallTraceListener(List<MethodCall> methodCalls)
         {
-            this.engine = engine;
             this.methodCalls = methodCalls;
         }
 
-        @Override
-        public void beforeInstruction(StackFrame frame, Instruction instruction)
+        void attach(VmInstance vm)
         {
-            int depth = engine.getCallStack().depth();
-            if (depth <= open.size())
+            this.vm = vm;
+        }
+
+        @Override
+        public void onEnter(MethodEntry method, int depth)
+        {
+            if (open.isEmpty())
+            {
+                thread = vm.getVm().getCurrentThread();
+            }
+            if (!isTraced(method))
             {
                 return;
             }
-            StackFrame top = engine.getCallStack().peek();
-            if (top == null)
-            {
-                return;
-            }
-            MethodEntry method = top.getMethod();
-            boolean isStatic = (method.getAccess() & 0x0008) != 0;
-            MethodCall call = new MethodCall(method.getOwnerName(), method.getName(), method.getDesc(), argumentsOf(top), isStatic, depth - 1);
+            MethodCall call = new MethodCall(method.getOwnerName(), method.getName(), method.getDesc(), argumentsOf(vm.getVm().getCallStack().get(0)), VmSupport.isStatic(method), open.size());
             open.push(call);
             methodCalls.add(call);
         }
 
         @Override
-        public void afterInstruction(StackFrame frame, Instruction instruction)
+        public void onExit(MethodEntry method, int depth, Object value)
         {
-            int depth = engine.getCallStack().depth();
-            boolean innermost = true;
-            while (open.size() > depth)
+            if (isTraced(method))
             {
-                MethodCall call = open.pop();
-                call.setEndTimeNanos(System.nanoTime());
-                if (innermost && frame.getException() == null && frame.isCompleted())
-                {
-                    call.setReturnValue(returnValueOf(call.getDescriptor(), frame.getReturnValue()));
-                }
-                else
-                {
-                    call.setExceptional(true);
-                }
-                innermost = false;
+                close().setReturnValue(vm.getConverter().toHost(value));
             }
         }
 
-        void finish(BytecodeResult result)
+        @Override
+        public void onUnwind(MethodEntry method, int depth, ObjectInstance exception)
+        {
+            if (isTraced(method))
+            {
+                close().setExceptional(true);
+            }
+        }
+
+        void finish()
         {
             while (!open.isEmpty())
             {
-                MethodCall call = open.pop();
-                call.setEndTimeNanos(System.nanoTime());
-                if (open.isEmpty() && result.isSuccess())
-                {
-                    call.setReturnValue(returnValueOf(call.getDescriptor(), result.getReturnValue()));
-                }
-                else
-                {
-                    call.setExceptional(true);
-                }
+                close().setExceptional(true);
             }
         }
+
+        private boolean isTraced(MethodEntry method)
+        {
+            return (method.getAccess() & ACC_NATIVE) == 0 && vm.getVm().getCurrentThread() == thread;
+        }
+
+        private MethodCall close()
+        {
+            MethodCall call = open.pop();
+            call.setEndTimeNanos(System.nanoTime());
+            return call;
+        }
+
+        private Object[] argumentsOf(FrameView frame)
+        {
+            MethodEntry method = frame.getMethod();
+            List<String> types = DescriptorParser.parameterDescriptors(method.getDesc());
+            Object[] args = new Object[types.size()];
+            int slot = VmSupport.isStatic(method) ? 0 : 1;
+            for (int i = 0; i < types.size(); i++)
+            {
+                String type = types.get(i);
+                args[i] = vm.getConverter().toHost(frame.getLocal(slot, type));
+                slot += type.equals("J") || type.equals("D") ? 2 : 1;
+            }
+            return args;
+        }
     }
 
-    /** Interrupts the running execution and stops the debug session if either is active. */
-    public void interrupt()
+    /** Interrupts the running execution and the debug session if either is active. */
+    public synchronized void interrupt()
     {
-        if (currentEngine != null)
+        if (machine != null)
         {
-            currentEngine.interrupt();
+            machine.interrupt();
         }
-        if (currentDebugSession != null && !currentDebugSession.isStopped())
+        if (debugMachine != null)
         {
-            currentDebugSession.stop();
+            debugMachine.interrupt();
+            debugMachine.dispose();
         }
     }
 
     /**
-     * Starts a debug session on a method, stopping any session still running, initializing the VM first if needed.
+     * Creates a VM of its own for a debug session on the live project, stopping the session of the VM created before, initializing this service first if needed.
      *
-     * @param className the class's internal name, with slashes
-     * @param methodName the method name
-     * @param descriptor the method descriptor, or null or empty to take the first method with that name
-     * @param recursive true to step into callees, false to delegate calls
-     * @param args the arguments, the receiver first for an instance method, converted to VM values of the declared types
-     * @return the started session, also kept as the current session
-     * @throws IllegalArgumentException if the class or method is not found or an argument cannot be converted
-     * @throws IllegalStateException if another execution is running, or if the VM is not initialized and no project is loaded
+     * @param recursive true to step into callees, false to answer their calls with default values
+     * @return the new VM
+     * @throws IllegalStateException if this service is not initialized and no project is loaded
      */
-    public DebugSession createDebugSession(String className, String methodName, String descriptor, boolean recursive, Object... args)
+    public synchronized VmInstance createDebugMachine(boolean recursive)
     {
         ensureInitialized();
-
-        if (executing.get())
+        if (debugMachine != null)
         {
-            throw new IllegalStateException("Another execution is in progress");
+            debugMachine.dispose();
         }
-
-        MethodEntry method = requireMethod(className, methodName, descriptor);
-
-        if (currentDebugSession != null && !currentDebugSession.isStopped())
-        {
-            currentDebugSession.stop();
-        }
-
-        BytecodeContext sessionContext = new BytecodeContext.Builder()
-                .heapManager(heapManager)
-                .classResolver(classResolver)
-                .mode(recursive ? ExecutionMode.RECURSIVE : ExecutionMode.DELEGATED)
-                .maxCallDepth(maxCallDepth)
-                .maxInstructions(maxInstructions)
-                .build();
-
-        ConcreteValue[] vmArgs = converter().toConcreteAll(args, frameTypes(method));
-        currentDebugSession = new DebugSession(sessionContext);
-        currentDebugSession.start(method, vmArgs);
-
-        return currentDebugSession;
+        debugMachine = new VmInstance(classPool, maxCallDepth, maxInstructions, recursive);
+        return debugMachine;
     }
 
     /**
-     * Creates an isolated VM over a snapshot of the project's user classes, reusing the cached snapshot until the project's bytecode changes.
+     * Creates an isolated VM over a snapshot of the project's user classes, reusing the snapshot until the project's bytecode changes.
      *
+     * @param recursive true for debug sessions to step into callees, false to answer their calls with default values
      * @return the new VM
      * @throws IllegalStateException if no project is loaded
      */
-    public synchronized VmInstance createSnapshotInstance()
+    public synchronized VmInstance createSnapshotInstance(boolean recursive)
     {
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project == null || project.getClassPool() == null)
-        {
-            throw new IllegalStateException("No project loaded. Load a project before starting a VM session.");
-        }
+        ProjectModel project = requireProject("Load a project before starting a VM session.");
         long version = project.getBytecodeVersion();
-        if (cachedFrozenClasses == null || cachedSnapshotVersion != version)
+        if (snapshotPool == null || snapshotVersion != version)
         {
-            Map<String, byte[]> frozen = new HashMap<>();
-            for (ClassEntryModel entry : project.getUserClasses())
-            {
-                try
-                {
-                    frozen.put(entry.getClassName(), entry.getClassFile().write());
-                }
-                catch (Exception e)
-                {
-                    ConsoleLogService.getInstance().warn("VM snapshot: " + entry.getClassName() + " could not be serialized and is read from the live project: " + e.getMessage());
-                }
-            }
-            cachedFrozenClasses = frozen;
-            cachedSnapshotVersion = version;
+            snapshotPool = snapshotOf(project);
+            snapshotVersion = version;
         }
-        SnapshotClassPool pool = new SnapshotClassPool(cachedFrozenClasses, project.getClassPool());
-        return new VmInstance(pool, maxCallDepth, maxInstructions);
+        return new VmInstance(snapshotPool, maxCallDepth, maxInstructions, recursive);
+    }
+
+    private static ClassPool snapshotOf(ProjectModel project)
+    {
+        ClassPool snapshot = project.getClassPool().overlay();
+        for (ClassEntryModel entry : project.getUserClasses())
+        {
+            try
+            {
+                snapshot.loadClass(entry.getClassFile().write());
+            }
+            catch (Exception e)
+            {
+                ConsoleLogService.getInstance().warn("VM snapshot: " + entry.getClassName() + " could not be serialized and is read from the live project: " + e.getMessage());
+            }
+        }
+        return snapshot;
     }
 
     /**
@@ -594,39 +468,33 @@ public class VMExecutionService
         {
             return null;
         }
-        return findMethod(classFile, methodName, descriptor);
+        return VmSupport.findMethod(classFile, methodName, descriptor);
     }
 
     /**
-     * Sets the call depth limit, applying it to the shared context if the VM is initialized.
+     * Sets the call depth limit; the next run starts in a fresh VM.
      *
      * @param maxCallDepth the new limit
      */
-    public void setMaxCallDepth(int maxCallDepth)
+    public synchronized void setMaxCallDepth(int maxCallDepth)
     {
         this.maxCallDepth = maxCallDepth;
-        if (initialized.get())
-        {
-            rebuildContext();
-        }
+        this.machine = null;
     }
 
     /**
-     * Sets the instruction limit, applying it to the shared context if the VM is initialized.
+     * Sets the instruction limit; the next run starts in a fresh VM.
      *
      * @param maxInstructions the new limit
      */
-    public void setMaxInstructions(int maxInstructions)
+    public synchronized void setMaxInstructions(int maxInstructions)
     {
         this.maxInstructions = maxInstructions;
-        if (initialized.get())
-        {
-            rebuildContext();
-        }
+        this.machine = null;
     }
 
     /**
-     * Describes the VM's state: initialization, execution, class and heap counts, limits and debug session state.
+     * Describes the VM's state: initialization, execution, class count, instructions run, limits and debug session state.
      *
      * @return a multi-line status report
      */
@@ -642,17 +510,19 @@ public class VMExecutionService
             sb.append("  Classes: ").append(classPool.getClasses().size()).append("\n");
         }
 
-        if (heapManager != null)
+        VmInstance vm = machine;
+        if (vm != null)
         {
-            sb.append("  Heap Objects: ").append(heapManager.objectCount()).append("\n");
+            sb.append("  Instructions Run: ").append(vm.getVm().getInstructionCount()).append("\n");
         }
 
         sb.append("  Max Call Depth: ").append(maxCallDepth).append("\n");
         sb.append("  Max Instructions: ").append(maxInstructions).append("\n");
 
-        if (currentDebugSession != null)
+        VmInstance debugged = debugMachine;
+        if (debugged != null)
         {
-            sb.append("  Debug Session: ").append(currentDebugSession.getState()).append("\n");
+            sb.append("  Debug Session: ").append(debugged.isDebugging() ? "active" : "stopped").append("\n");
         }
 
         return sb.toString();
@@ -666,65 +536,27 @@ public class VMExecutionService
         }
     }
 
-    private void rebuildContext()
+    private static ExecutionResult buildExecutionResult(VmInstance vm, VmRun run, MethodEntry method, long executionTimeMs, List<MethodCall> methodCalls)
     {
-        this.context = new BytecodeContext.Builder()
-                .heapManager(heapManager)
-                .classResolver(classResolver)
-                .maxCallDepth(maxCallDepth)
-                .maxInstructions(maxInstructions)
-                .build();
-    }
-
-    private MethodEntry findMethod(ClassFile classFile, String methodName, String descriptor)
-    {
-        return VmSupport.findMethod(classFile, methodName, descriptor);
-    }
-
-    private Object returnValueOf(String methodDescriptor, ConcreteValue value)
-    {
-        String type = DescriptorParser.returnDescriptor(methodDescriptor);
-        return "V".equals(type) ? null : converter().toHost(value, type);
-    }
-
-    private ExecutionResult buildExecutionResult(BytecodeResult result, MethodEntry method, long executionTimeMs, List<MethodCall> methodCalls)
-    {
-        String returnType = DescriptorParser.returnDescriptor(method.getDesc());
         ExecutionResult.Builder builder = ExecutionResult.builder()
-                .success(result.isSuccess())
-                .returnType(returnType)
+                .success(run.isSuccess())
+                .returnType(DescriptorParser.returnDescriptor(method.getDesc()))
                 .executionTimeMs(executionTimeMs)
-                .instructionsExecuted(result.getInstructionsExecuted())
+                .instructionsExecuted(run.getInstructionsExecuted())
                 .methodCalls(methodCalls);
 
-        if (result.isSuccess() && !"V".equals(returnType))
+        if (run.isSuccess())
         {
-            builder.returnValue(converter().toHost(result.getReturnValue(), returnType));
+            builder.returnValue(vm.getConverter().toHost(run.getReturnValue()));
         }
-        if (result.hasException())
+        else if (run.getOutcome().getException() != null)
         {
-            builder.exception(new RuntimeException("VM Exception: " + result.getException().toString()));
+            builder.exception(new RuntimeException("VM Exception: " + run.getFailure()));
         }
-        else if (!result.isSuccess())
+        else
         {
-            builder.exception(new IllegalStateException("Execution stopped: " + result.getStatus()));
+            builder.exception(new IllegalStateException("Execution stopped: " + run.getFailure()));
         }
         return builder.build();
-    }
-
-    private Object[] argumentsOf(StackFrame frame)
-    {
-        MethodEntry method = frame.getMethod();
-        List<String> types = DescriptorParser.parameterDescriptors(method.getDesc());
-        ConcreteLocals locals = frame.getLocals();
-        Object[] args = new Object[types.size()];
-        int slot = (method.getAccess() & 0x0008) != 0 ? 0 : 1;
-        for (int i = 0; i < types.size(); i++)
-        {
-            String type = types.get(i);
-            args[i] = converter().toHost(locals.get(slot), type);
-            slot += type.equals("J") || type.equals("D") ? 2 : 1;
-        }
-        return args;
     }
 }

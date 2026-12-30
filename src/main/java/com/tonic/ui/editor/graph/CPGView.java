@@ -1,5 +1,6 @@
 package com.tonic.ui.editor.graph;
 
+import com.tonic.model.ClassPools;
 import com.tonic.yabr.analysis.cpg.CPGBuilder;
 import com.tonic.yabr.analysis.cpg.CodePropertyGraph;
 import com.tonic.yabr.analysis.cpg.edge.CPGEdge;
@@ -41,11 +42,9 @@ public class CPGView extends BaseGraphView
 
         ClassFile classFile = classEntry.getClassFile();
 
-        ClassPool pool = new ClassPool(true);
-        pool.put(classFile);
-
         try
         {
+            ClassPool pool = ClassPools.withCopyOf(classFile);
             cpg = CPGBuilder.forClassPool(pool)
                     .withCallGraph()
                     .withPDG()

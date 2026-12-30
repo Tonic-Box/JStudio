@@ -39,9 +39,10 @@ public class TaintTrackingListener extends AbstractListener
 
         if (parametersAreTainted && method != null && method.getParameters() != null)
         {
-            int slot = method.isStatic() ? 0 : 1;
+            int receiver = method.isStatic() ? 0 : 1;
+            int slot = receiver;
             int index = 0;
-            for (SSAValue param : method.getParameters())
+            for (SSAValue param : method.getParameters().subList(receiver, method.getParameters().size()))
             {
                 String origin = "Method parameter " + index + " (user-controlled input)";
                 taintedValues.put(param, origin);

@@ -1,12 +1,5 @@
 package com.tonic.deobfuscation;
 
-import com.tonic.yabr.analysis.execution.core.BytecodeContext;
-import com.tonic.yabr.analysis.execution.core.BytecodeEngine;
-import com.tonic.yabr.analysis.execution.core.BytecodeResult;
-import com.tonic.yabr.analysis.execution.core.ExecutionMode;
-import com.tonic.yabr.analysis.execution.heap.SimpleHeapManager;
-import com.tonic.yabr.analysis.execution.resolve.ClassResolver;
-import com.tonic.yabr.analysis.execution.state.ConcreteValue;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.parser.MethodEntry;
@@ -17,6 +10,8 @@ import com.tonic.deobfuscation.model.DecryptorCandidate;
 import com.tonic.deobfuscation.model.DeobfuscationResult;
 import com.tonic.model.ProjectModel;
 import com.tonic.service.ProjectService;
+import com.tonic.ui.vm.VmInstance;
+import com.tonic.ui.vm.VmRun;
 import com.tonic.ui.vm.VmValueConverter;
 import com.tonic.util.DescriptorParser;
 import lombok.Getter;
@@ -25,7 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** The shared string-decryption service: runs suspected decryptor methods in the bytecode emulator over the current project, with a fresh heap per call. */
+/** The shared string-decryption service: runs suspected decryptor methods in the bytecode emulator over the current project, each call in a fresh VM. */
 public class DeobfuscationService
 {
 
@@ -33,9 +28,6 @@ public class DeobfuscationService
 
     @Getter
     private ClassPool classPool;
-    private ClassResolver classResolver;
-    @Getter
-    private SimpleHeapManager heapManager;
 
     private final int maxInstructions = 1_000_000;
     private final int maxCallDepth = 100;
@@ -51,7 +43,7 @@ public class DeobfuscationService
     }
 
     /**
-     * Binds the service to the current project's class pool and starts a fresh heap.
+     * Binds the service to the current project's class pool.
      *
      * @throws IllegalStateException if no project with a class pool is loaded
      */
@@ -64,15 +56,6 @@ public class DeobfuscationService
         }
 
         this.classPool = project.getClassPool();
-        this.classResolver = new ClassResolver(classPool);
-        resetHeap();
-    }
-
-    /** Replaces the emulator heap with an empty one. */
-    public void resetHeap()
-    {
-        this.heapManager = new SimpleHeapManager();
-        this.heapManager.setClassResolver(classResolver);
     }
 
     /**
@@ -86,7 +69,7 @@ public class DeobfuscationService
     }
 
     /**
-     * Runs a decryptor on a fresh heap with arguments converted to its parameter types, initializing the service first if needed.
+     * Runs a decryptor in a fresh VM with arguments converted to its parameter types, initializing the service first if needed.
      *
      * @param decryptor the static decryptor method
      * @param args the arguments as host values; arrays may be Object arrays of their elements
@@ -100,25 +83,16 @@ public class DeobfuscationService
         {
             initialize();
         }
-        resetHeap();
 
-        VmValueConverter converter = new VmValueConverter(heapManager, classResolver, maxCallDepth, maxInstructions);
-        ConcreteValue[] vmArgs = converter.toConcreteAll(args, DescriptorParser.parameterDescriptors(decryptor.getDesc()));
-        BytecodeContext ctx = new BytecodeContext.Builder()
-                .heapManager(heapManager)
-                .classResolver(classResolver)
-                .mode(ExecutionMode.RECURSIVE)
-                .maxInstructions(maxInstructions)
-                .maxCallDepth(maxCallDepth)
-                .build();
-        BytecodeResult result = new BytecodeEngine(ctx).execute(decryptor, vmArgs);
-        if (!result.isSuccess())
+        VmInstance machine = new VmInstance(classPool, maxCallDepth, maxInstructions, true);
+        VmValueConverter converter = machine.getConverter();
+        VmRun run = machine.execute(decryptor, null, converter.toVmAll(args, DescriptorParser.parameterDescriptors(decryptor.getDesc())));
+        if (!run.isSuccess())
         {
-            throw new IllegalStateException("Decryptor failed: " + (result.getException() != null ? result.getException().toString() : result.getStatus().toString()));
+            throw new IllegalStateException("Decryptor failed: " + run.getFailure());
         }
 
-        String returnType = DescriptorParser.returnDescriptor(decryptor.getDesc());
-        Object returned = converter.toHost(result.getReturnValue(), returnType);
+        Object returned = converter.toHost(run.getReturnValue());
         if (returned == null || returned instanceof String)
         {
             return (String) returned;

@@ -54,22 +54,11 @@ public class StringDecryptionListener extends AbstractListener
             return;
         }
 
-        if (after.stackDepth() > 0)
+        SimValue returned = after.getResult();
+        Object constantValue = returned != null ? returned.getConstantValue() : null;
+        if (constantValue instanceof String && !((String) constantValue).isEmpty())
         {
-            SimValue topValue = after.peek(0);
-            if (topValue != null && topValue.isConstant())
-            {
-                Object constantValue = topValue.getConstantValue();
-                if (constantValue instanceof String)
-                {
-                    String decrypted = (String) constantValue;
-                    if (!decrypted.isEmpty())
-                    {
-                        DecryptionResult result = new DecryptionResult(pendingInvoke, decrypted, pendingArgsString, formatMethodRef(pendingInvoke));
-                        decryptionResults.add(result);
-                    }
-                }
-            }
+            decryptionResults.add(new DecryptionResult(pendingInvoke, (String) constantValue, pendingArgsString, formatMethodRef(pendingInvoke)));
         }
 
         pendingInvoke = null;
@@ -91,48 +80,29 @@ public class StringDecryptionListener extends AbstractListener
         }
 
         StringBuilder sb = new StringBuilder();
-        int stackBase = state.stackDepth() - args.size();
+        List<SimValue> operands = state.getOperands();
+        int firstArgument = operands.size() - args.size();
 
         for (int i = 0; i < args.size(); i++)
         {
             if (i > 0) sb.append(", ");
 
-            int stackIndex = args.size() - 1 - i;
-            if (stackBase + stackIndex >= 0 && stackBase + stackIndex < state.stackDepth())
+            Object constVal = operands.get(firstArgument + i).getConstantValue();
+            if (constVal instanceof byte[])
             {
-                SimValue val = state.peek(stackIndex);
-                if (val != null && val.isConstant())
-                {
-                    Object constVal = val.getConstantValue();
-                    if (constVal instanceof byte[])
-                    {
-                        sb.append(formatByteArray((byte[]) constVal));
-                    }
-                    else if (constVal instanceof char[])
-                    {
-                        sb.append(formatCharArray((char[]) constVal));
-                    }
-                    else if (constVal instanceof String)
-                    {
-                        sb.append("\"").append(constVal).append("\"");
-                    }
-                    else if (constVal != null)
-                    {
-                        sb.append(constVal);
-                    }
-                    else
-                    {
-                        sb.append(args.get(i));
-                    }
-                }
-                else
-                {
-                    sb.append(args.get(i));
-                }
+                sb.append(formatByteArray((byte[]) constVal));
+            }
+            else if (constVal instanceof char[])
+            {
+                sb.append(formatCharArray((char[]) constVal));
+            }
+            else if (constVal instanceof String)
+            {
+                sb.append("\"").append(constVal).append("\"");
             }
             else
             {
-                sb.append(args.get(i));
+                sb.append(constVal != null ? constVal : args.get(i));
             }
         }
 

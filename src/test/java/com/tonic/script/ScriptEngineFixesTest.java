@@ -1,5 +1,7 @@
 package com.tonic.script;
 
+import static com.tonic.yabr.type.AccessFlags.ACC_PUBLIC;
+import static com.tonic.yabr.type.AccessFlags.ACC_STATIC;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,7 +21,6 @@ import com.tonic.script.engine.ScriptInterpreter;
 import com.tonic.script.engine.ScriptLexer;
 import com.tonic.script.engine.ScriptParser;
 import com.tonic.script.engine.ScriptValue;
-import com.tonic.yabr.type.AccessFlags;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -31,7 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 @DisplayName("scripting and CLI output behave as documented")
-class ScriptEngineFixesTest implements AccessFlags
+class ScriptEngineFixesTest
 {
 
     @TempDir

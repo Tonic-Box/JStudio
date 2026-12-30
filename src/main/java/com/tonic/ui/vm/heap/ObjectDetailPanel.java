@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.heap;
 
-import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
+import com.tonic.yabr.analysis.execution.vm.ObjectInstance;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.ui.theme.JStudioTheme;
@@ -230,7 +230,7 @@ public class ObjectDetailPanel extends ThemedJPanel
         {
             ObjectInstance obj =
                     (ObjectInstance) value;
-            return obj.getClassName() + " #" + obj.getId();
+            return obj.getClassName() + " #" + obj.getIdentityHashCode();
         }
         return String.valueOf(value);
     }

@@ -1,12 +1,12 @@
 package com.tonic.ui.vm.debugger.inspector;
 
-import com.tonic.yabr.analysis.execution.heap.ArrayInstance;
-import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
-import com.tonic.yabr.analysis.execution.resolve.ClassResolver;
-import com.tonic.yabr.analysis.execution.state.ConcreteValue;
-import com.tonic.yabr.analysis.execution.state.ValueTag;
+import com.tonic.yabr.analysis.execution.vm.ArrayInstance;
+import com.tonic.yabr.analysis.execution.vm.ObjectInstance;
+import com.tonic.yabr.parser.ClassPool;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.vm.VmValueConverter;
 import com.tonic.ui.vm.debugger.edit.ValueEditDialog;
+import com.tonic.ui.vm.model.ValueKind;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -26,7 +26,7 @@ public class ObjectInspectorDialog extends JDialog
     private static final int VALUE_COLUMN = 2;
 
     private final ObjectInstance object;
-    private final ClassResolver classResolver;
+    private final ClassPool classPool;
     private final ObjectFieldEnumerator enumerator;
     private final FieldsTableModel tableModel;
     private final JTable fieldsTable;
@@ -55,20 +55,20 @@ public class ObjectInspectorDialog extends JDialog
      *
      * @param owner the window that owns the dialog
      * @param object the object to inspect
-     * @param classResolver resolves the object's classes
+     * @param classPool holds the object's classes
      * @param visitedObjectIds the ids of objects already open in parent inspectors, or null for none; the set is modified
      * @param onFieldEdit applies field edits, or null to make edits do nothing
      * @throws NullPointerException if the object is null
      */
-    public ObjectInspectorDialog(Window owner, ObjectInstance object, ClassResolver classResolver, Set<Integer> visitedObjectIds, FieldEditCallback onFieldEdit)
+    public ObjectInspectorDialog(Window owner, ObjectInstance object, ClassPool classPool, Set<Integer> visitedObjectIds, FieldEditCallback onFieldEdit)
     {
         super(owner, buildTitle(object), ModalityType.APPLICATION_MODAL);
         this.object = Objects.requireNonNull(object, "object");
-        this.classResolver = classResolver;
+        this.classPool = classPool;
         this.visitedObjectIds = visitedObjectIds != null ? visitedObjectIds : new HashSet<>();
-        this.visitedObjectIds.add(object.getId());
+        this.visitedObjectIds.add(object.getIdentityHashCode());
         this.onFieldEdit = onFieldEdit;
-        this.enumerator = new ObjectFieldEnumerator(classResolver);
+        this.enumerator = new ObjectFieldEnumerator(classPool);
 
         setLayout(new BorderLayout(10, 10));
         ((JPanel) getContentPane()).setBorder(new EmptyBorder(10, 10, 10, 10));
@@ -106,7 +106,7 @@ public class ObjectInspectorDialog extends JDialog
         int lastSlash = className.lastIndexOf('/');
         String simpleName = lastSlash >= 0 ? className.substring(lastSlash + 1) : className;
 
-        return "Object Inspector - " + simpleName + " @" + Integer.toHexString(object.getId());
+        return "Object Inspector - " + simpleName + " @" + Integer.toHexString(object.getIdentityHashCode());
     }
 
     private JPanel createHeaderPanel()
@@ -119,7 +119,7 @@ public class ObjectInspectorDialog extends JDialog
         classLabel.setFont(classLabel.getFont().deriveFont(Font.BOLD));
         panel.add(classLabel);
 
-        JLabel idLabel = new JLabel("Object ID: " + object.getId() + " (0x" + Integer.toHexString(object.getId()) + ")");
+        JLabel idLabel = new JLabel("Object ID: " + object.getIdentityHashCode() + " (0x" + Integer.toHexString(object.getIdentityHashCode()) + ")");
         idLabel.setForeground(JStudioTheme.getTextSecondary());
         panel.add(idLabel);
 
@@ -246,22 +246,22 @@ public class ObjectInspectorDialog extends JDialog
             return;
         }
 
-        ValueTag tag = field.getValueTag();
+        ValueKind kind = field.getValueKind();
 
-        if (tag == ValueTag.REFERENCE || tag == ValueTag.NULL)
+        if (kind != null && kind.isReference())
         {
             Object rawValue = field.getValue();
             if (rawValue instanceof ObjectInstance)
             {
                 ObjectInstance nestedObj = (ObjectInstance) rawValue;
-                if (visitedObjectIds.contains(nestedObj.getId()))
+                if (visitedObjectIds.contains(nestedObj.getIdentityHashCode()))
                 {
                     JOptionPane.showMessageDialog(this, "Circular reference detected.\nThis object is already being inspected.", "Circular Reference", JOptionPane.WARNING_MESSAGE);
                     return;
                 }
 
                 Set<Integer> newVisited = new HashSet<>(visitedObjectIds);
-                showDialog(this, nestedObj, classResolver, newVisited, onFieldEdit);
+                showDialog(this, nestedObj, classPool, newVisited, onFieldEdit);
             }
             else if (rawValue == null)
             {
@@ -280,44 +280,17 @@ public class ObjectInspectorDialog extends JDialog
             return;
         }
 
-        ConcreteValue newValue = ValueEditDialog.showDialog(this, "Edit Field: " + field.getName(), field.getValueString(), tag);
-
-        if (newValue != null && onFieldEdit != null)
+        if (onFieldEdit == null)
         {
-            Object converted = convertConcreteValue(newValue, field.getDescriptor());
+            return;
+        }
+
+        ValueEditDialog.showDialog(this, "Edit Field: " + field.getName(), field.getValueString(), kind, newValue ->
+        {
+            Object converted = kind.isReference() ? newValue : VmValueConverter.narrow(newValue, field.getDescriptor().charAt(0));
             onFieldEdit.onFieldEdit(object, field.getOwnerClass(), field.getName(), field.getDescriptor(), converted);
-
             loadFields();
-        }
-    }
-
-    private Object convertConcreteValue(ConcreteValue value, String descriptor)
-    {
-        if (value == null || value.isNull())
-        {
-            return null;
-        }
-        switch (descriptor.charAt(0))
-        {
-            case 'Z':
-                return value.asInt() != 0;
-            case 'B':
-                return (byte) value.asInt();
-            case 'C':
-                return (char) value.asInt();
-            case 'S':
-                return (short) value.asInt();
-            case 'I':
-                return value.asInt();
-            case 'J':
-                return value.asLong();
-            case 'F':
-                return value.asFloat();
-            case 'D':
-                return value.asDouble();
-            default:
-                return value.asReference();
-        }
+        });
     }
 
     private class FieldCellRenderer extends DefaultTableCellRenderer
@@ -345,8 +318,8 @@ public class ObjectInspectorDialog extends JDialog
 
             if (field != null && column == VALUE_COLUMN)
             {
-                ValueTag tag = field.getValueTag();
-                if ((tag == ValueTag.REFERENCE || tag == ValueTag.NULL) &&
+                ValueKind kind = field.getValueKind();
+                if (kind != null && kind.isReference() &&
                         field.getValue() instanceof ObjectInstance)
                 {
                     setForeground(JStudioTheme.getAccent());
@@ -368,12 +341,12 @@ public class ObjectInspectorDialog extends JDialog
      *
      * @param parent a component in the owning window
      * @param object the object to inspect, or null
-     * @param classResolver resolves the object's classes
+     * @param classPool holds the object's classes
      * @param onFieldEdit applies field edits, or null
      */
-    public static void showDialog(Component parent, ObjectInstance object, ClassResolver classResolver, FieldEditCallback onFieldEdit)
+    public static void showDialog(Component parent, ObjectInstance object, ClassPool classPool, FieldEditCallback onFieldEdit)
     {
-        showDialog(parent, object, classResolver, null, onFieldEdit);
+        showDialog(parent, object, classPool, null, onFieldEdit);
     }
 
     /**
@@ -381,18 +354,18 @@ public class ObjectInspectorDialog extends JDialog
      *
      * @param parent a component in the owning window
      * @param object the object to inspect, or null
-     * @param classResolver resolves the object's classes
+     * @param classPool holds the object's classes
      * @param visitedObjectIds the ids of objects already open in parent inspectors, or null for none; the set is modified
      * @param onFieldEdit applies field edits, or null
      */
-    public static void showDialog(Component parent, ObjectInstance object, ClassResolver classResolver, Set<Integer> visitedObjectIds, FieldEditCallback onFieldEdit)
+    public static void showDialog(Component parent, ObjectInstance object, ClassPool classPool, Set<Integer> visitedObjectIds, FieldEditCallback onFieldEdit)
     {
         if (object == null)
         {
             return;
         }
         Window window = SwingUtilities.getWindowAncestor(parent);
-        ObjectInspectorDialog dialog = new ObjectInspectorDialog(window, object, classResolver, visitedObjectIds, onFieldEdit);
+        ObjectInspectorDialog dialog = new ObjectInspectorDialog(window, object, classPool, visitedObjectIds, onFieldEdit);
         dialog.setVisible(true);
     }
 }

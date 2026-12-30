@@ -1,9 +1,11 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.yabr.analysis.source.decompile.ClassDecompiler;
+import com.tonic.service.Decompilers;
 import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ClassPool;
+import com.tonic.event.EventBus;
+import com.tonic.event.events.ProjectUpdatedEvent;
 import com.tonic.ui.core.component.LoadingOverlay;
 import com.tonic.ui.editor.SearchPanel;
 import com.tonic.ui.editor.view.EditorView;
@@ -52,6 +54,7 @@ import java.awt.event.InputEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.*;
+import java.util.List;
 import java.util.function.IntConsumer;
 import javax.swing.SwingUtilities;
 
@@ -318,8 +321,9 @@ public class SourceCodeView extends JPanel implements ThemeChangeListener, Edito
             protected CompilationResult doInBackground()
             {
                 ClassPool pool = projectModel != null ? projectModel.getClassPool() : null;
-                Set<String> changed = MethodBodyDiff.changedMethods(baselineSource, source, pool, classEntry.getClassName());
-                return compilerParser.compile(source, pool, changed.isEmpty() ? null : changed);
+                Map<String, Set<String>> changed = MethodBodyDiff.changes(baselineSource, source, pool, classEntry.getClassName());
+                boolean detected = !changed.isEmpty() || !MethodBodyDiff.addedOrRemovedMethods(baselineSource, source, pool, classEntry.getClassName()).isEmpty();
+                return compilerParser.compile(source, pool, detected ? changed : null);
             }
 
             @Override
@@ -330,6 +334,7 @@ public class SourceCodeView extends JPanel implements ThemeChangeListener, Edito
                     CompilationResult result = get();
                     if (result.isSuccess())
                     {
+                        updateNestedClasses(result);
                         classEntry.updateClassFile(result.getCompiledClass());
                         classEntry.setDecompilationCache(source);
                         compilerParser.setOriginalClass(result.getCompiledClass());
@@ -355,7 +360,7 @@ public class SourceCodeView extends JPanel implements ThemeChangeListener, Edito
 
                         if (LiveAttachService.getInstance().isAttached())
                         {
-                            livePatch(baselineSource, source);
+                            livePatch(baselineSource, source, result);
                         }
                         else
                         {
@@ -377,7 +382,29 @@ public class SourceCodeView extends JPanel implements ThemeChangeListener, Edito
         worker.execute();
     }
 
-    private void livePatch(String baselineSource, String editedSource)
+    private void updateNestedClasses(CompilationResult result)
+    {
+        int added = 0;
+        for (ClassFile nested : projectModel != null ? result.getNestedClasses() : List.<ClassFile>of())
+        {
+            ClassEntryModel entry = projectModel.getClass(nested.getClassName());
+            if (entry != null)
+            {
+                entry.updateClassFile(nested);
+            }
+            else
+            {
+                projectModel.addClass(nested);
+                added++;
+            }
+        }
+        if (added > 0)
+        {
+            EventBus.getInstance().post(new ProjectUpdatedEvent(this, projectModel, added));
+        }
+    }
+
+    private void livePatch(String baselineSource, String editedSource, CompilationResult result)
     {
         LiveAttachService svc = LiveAttachService.getInstance();
         if (!svc.isAttached())
@@ -395,28 +422,47 @@ public class SourceCodeView extends JPanel implements ThemeChangeListener, Edito
             compileToolbar.showPatchFailed("Live patch can only change method bodies; these methods were added or removed: " + memberChanges);
             return;
         }
-        final Set<String> changedMethods = MethodBodyDiff.changedMethods(baselineSource, editedSource, classPool, internalName);
+        final Map<String, Set<String>> changedMethods = MethodBodyDiff.changes(baselineSource, editedSource, classPool, internalName);
+        if (changedMethods.values().stream().anyMatch(members -> members.contains("<clinit>()V")))
+        {
+            compileToolbar.showPatchFailed("Live patch cannot run a changed static initializer again");
+            return;
+        }
+        final List<ClassFile> patched = new ArrayList<>(projectModel != null ? result.getNestedClasses() : List.of());
+        if (patched.isEmpty() || changedMethods.containsKey(internalName))
+        {
+            patched.add(edited);
+        }
         compileToolbar.showPatching();
         SwingWorkers.run(() ->
         {
-            byte[] bytes = changedMethods.isEmpty()
-                    ? LivePatch.buildRedefineBytes(session, internalName, edited)
-                    : LivePatch.buildGraftedRedefineBytes(session, internalName, edited, changedMethods);
-            session.redefineClass(internalName, bytes);
+            Map<ClassEntryModel, byte[]> bytes = new LinkedHashMap<>();
+            for (ClassFile file : patched)
+            {
+                String name = file.getClassName();
+                Set<String> members = changedMethods.get(name);
+                bytes.put(file == edited ? classEntry : projectModel.getClass(name), members == null
+                        ? LivePatch.buildRedefineBytes(session, name, file)
+                        : LivePatch.buildGraftedRedefineBytes(session, name, file, members));
+            }
+            for (Map.Entry<ClassEntryModel, byte[]> entry : bytes.entrySet())
+            {
+                session.redefineClass(entry.getKey().getClassName(), entry.getValue());
+            }
             return bytes;
         }, runningBytes ->
         {
-            syncModelToRunningClass(runningBytes);
+            runningBytes.forEach(this::syncModelToRunningClass);
             compileToolbar.showPatched();
             scheduleToolbarHide(2000);
         }, err -> compileToolbar.showPatchFailed(err.getMessage()));
     }
 
-    private void syncModelToRunningClass(byte[] runningBytes)
+    private void syncModelToRunningClass(ClassEntryModel entry, byte[] runningBytes)
     {
         try
         {
-            classEntry.updateClassFile(new ClassFile(new ByteArrayInputStream(runningBytes)));
+            entry.updateClassFile(new ClassFile(new ByteArrayInputStream(runningBytes)));
         }
         catch (Exception ignored)
         {
@@ -933,7 +979,7 @@ public class SourceCodeView extends JPanel implements ThemeChangeListener, Edito
             {
                 try
                 {
-                    DecompileResult result = new ClassDecompiler(classEntry.getClassFile()).decompileWithLineMap();
+                    DecompileResult result = Decompilers.of(classEntry.getClassFile()).decompileWithLineMap();
                     decompileResult = result;
                     return result.getSource();
                 }
@@ -958,7 +1004,7 @@ public class SourceCodeView extends JPanel implements ThemeChangeListener, Edito
                     String source = get();
                     if (decompileResult != null)
                     {
-                        classEntry.setDecompilationCache(source, decompileResult.getLineMaps(), decompileResult.getMethodSpans(), decompileResult.getFieldSpans(), decompileResult.getClassSpan());
+                        classEntry.setDecompilationCache(decompileResult);
                     }
                     else
                     {

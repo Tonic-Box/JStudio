@@ -1,6 +1,6 @@
 package com.tonic.ui.vm.debugger.inspector;
 
-import com.tonic.yabr.analysis.execution.state.ValueTag;
+import com.tonic.ui.vm.model.ValueKind;
 import lombok.Getter;
 
 /** One field of an inspected object: its declaration, current value and value kind. */
@@ -16,9 +16,8 @@ public class FieldInfo
     @Getter
     private final Object value;
     @Getter
-    private final ValueTag valueTag;
+    private final ValueKind valueKind;
     private final boolean isFinal;
-    private final boolean isStatic;
 
     /**
      * Creates the field description.
@@ -27,31 +26,23 @@ public class FieldInfo
      * @param descriptor the field's descriptor
      * @param ownerClass the internal name of the declaring class
      * @param value the field's current value
-     * @param valueTag the kind of value, or null if unknown
+     * @param valueKind the kind of value, or null if unknown
      * @param isFinal whether the field is final
-     * @param isStatic whether the field is static
      */
-    public FieldInfo(String name, String descriptor, String ownerClass, Object value, ValueTag valueTag, boolean isFinal, boolean isStatic)
+    public FieldInfo(String name, String descriptor, String ownerClass, Object value, ValueKind valueKind, boolean isFinal)
     {
         this.name = name;
         this.descriptor = descriptor;
         this.ownerClass = ownerClass;
         this.value = value;
-        this.valueTag = valueTag;
+        this.valueKind = valueKind;
         this.isFinal = isFinal;
-        this.isStatic = isStatic;
     }
 
     /** @return whether the field is final */
     public boolean isFinal()
     {
         return isFinal;
-    }
-
-    /** @return whether the field is static */
-    public boolean isStatic()
-    {
-        return isStatic;
     }
 
     /**
@@ -61,7 +52,7 @@ public class FieldInfo
      */
     public boolean isEditable()
     {
-        return !isFinal && valueTag != null;
+        return !isFinal && valueKind != null;
     }
 
     /**

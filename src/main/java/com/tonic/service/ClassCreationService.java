@@ -1,16 +1,24 @@
 package com.tonic.service;
 
+import static com.tonic.yabr.type.AccessFlags.ACC_ABSTRACT;
+import static com.tonic.yabr.type.AccessFlags.ACC_ANNOTATION;
+import static com.tonic.yabr.type.AccessFlags.ACC_ENUM;
+import static com.tonic.yabr.type.AccessFlags.ACC_FINAL;
+import static com.tonic.yabr.type.AccessFlags.ACC_INTERFACE;
+import static com.tonic.yabr.type.AccessFlags.ACC_PRIVATE;
+import static com.tonic.yabr.type.AccessFlags.ACC_PUBLIC;
+import static com.tonic.yabr.type.AccessFlags.ACC_STATIC;
+import static com.tonic.yabr.type.AccessFlags.ACC_SYNTHETIC;
+
 import com.tonic.yabr.builder.ClassBuilder;
 import com.tonic.yabr.parser.ClassFile;
-import com.tonic.yabr.parser.MethodEntry;
-import com.tonic.yabr.type.AccessFlags;
+import com.tonic.yabr.type.ClassVersion;
 import lombok.Getter;
 
-import java.util.Iterator;
 import java.util.List;
 
 /** Builds new empty class files (class, interface, enum or annotation) for adding to a project. */
-public class ClassCreationService implements AccessFlags
+public class ClassCreationService
 {
 
     private static final ClassCreationService INSTANCE = new ClassCreationService();
@@ -58,9 +66,7 @@ public class ClassCreationService implements AccessFlags
 
         addInterfaces(builder, params.getInterfaces());
 
-        ClassFile cf = builder.build();
-        removeMethod(cf, "<clinit>", "()V");
-        return cf;
+        return builder.build();
     }
 
     private ClassFile createInterface(ClassCreationParams params)
@@ -72,10 +78,7 @@ public class ClassCreationService implements AccessFlags
 
         addInterfaces(builder, params.getInterfaces());
 
-        ClassFile cf = builder.build();
-        removeMethod(cf, "<init>", "()V");
-        removeMethod(cf, "<clinit>", "()V");
-        return cf;
+        return builder.build();
     }
 
     private ClassFile createEnum(ClassCreationParams params)
@@ -132,10 +135,7 @@ public class ClassCreationService implements AccessFlags
                 .end()
                 .end();
 
-        ClassFile cf = builder.build();
-        removeMethod(cf, "<init>", "()V");
-        removeMethod(cf, "<clinit>", "()V");
-        return cf;
+        return builder.build();
     }
 
     private ClassFile createAnnotation(ClassCreationParams params)
@@ -146,10 +146,7 @@ public class ClassCreationService implements AccessFlags
                 .superClass("java/lang/Object")
                 .interfaces("java/lang/annotation/Annotation");
 
-        ClassFile cf = builder.build();
-        removeMethod(cf, "<init>", "()V");
-        removeMethod(cf, "<clinit>", "()V");
-        return cf;
+        return builder.build();
     }
 
     private int computeClassAccessFlags(ClassCreationParams params)
@@ -181,21 +178,6 @@ public class ClassCreationService implements AccessFlags
             builder.interfaces(interfaces.toArray(new String[0]));
         }
     }
-
-    private void removeMethod(ClassFile cf, String name, String desc)
-    {
-        Iterator<MethodEntry> it = cf.getMethods().iterator();
-        while (it.hasNext())
-        {
-            MethodEntry method = it.next();
-            if (name.equals(method.getName()) && desc.equals(method.getDesc()))
-            {
-                it.remove();
-                break;
-            }
-        }
-    }
-
 
     /** The kinds of class the service can create, each with its display name. */
     @Getter
@@ -278,7 +260,7 @@ public class ClassCreationService implements AccessFlags
             private boolean isFinal = false;
             private String superClass;
             private List<String> interfaces;
-            private int majorVersion = V1_8;
+            private int majorVersion = ClassVersion.V1_8;
 
             private Builder(String fullClassName)
             {

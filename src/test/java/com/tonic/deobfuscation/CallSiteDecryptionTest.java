@@ -1,5 +1,8 @@
 package com.tonic.deobfuscation;
 
+import static com.tonic.yabr.type.AccessFlags.ACC_PRIVATE;
+import static com.tonic.yabr.type.AccessFlags.ACC_PUBLIC;
+import static com.tonic.yabr.type.AccessFlags.ACC_STATIC;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -14,7 +17,6 @@ import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.service.ProjectService;
-import com.tonic.yabr.type.AccessFlags;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,7 +24,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 @DisplayName("decryptors run with the arguments each call site passes")
-class CallSiteDecryptionTest implements AccessFlags
+class CallSiteDecryptionTest
 {
 
     private static final int T_BYTE = 8;
@@ -32,7 +34,7 @@ class CallSiteDecryptionTest implements AccessFlags
     @BeforeEach
     void setUp()
     {
-        ClassPool pool = new ClassPool(true);
+        ClassPool pool = new ClassPool();
         ProjectModel project = ProjectService.getInstance().createProject("decryption");
         project.setClassPool(pool);
         cf = ClassBuilder.create("a/Enc").access(ACC_PUBLIC)
@@ -101,7 +103,7 @@ class CallSiteDecryptionTest implements AccessFlags
     void detectorIndicators()
     {
         ClassFile detect = ClassBuilder.create("a/Detect").access(ACC_PUBLIC)
-                .addMethod(ACC_PRIVATE | ACC_STATIC, "decrypt", "(Ljava/lang/String;)Ljava/lang/String;").code().label("top").iinc(0, 0).iconst(0).ifeq("top").aload(0).invokevirtual("java/lang/String", "intern", "()Ljava/lang/String;").areturn().end().end()
+                .addMethod(ACC_PRIVATE | ACC_STATIC, "decrypt", "(Ljava/lang/String;)Ljava/lang/String;").code().label("top").iconst(0).ifeq("top").aload(0).invokevirtual("java/lang/String", "intern", "()Ljava/lang/String;").areturn().end().end()
                 .addMethod(ACC_PRIVATE | ACC_STATIC, "decode", "(Ljava/lang/String;)Ljava/lang/String;").code().iconst(1).invokestatic("java/lang/Math", "abs", "(I)I").pop().aload(0).areturn().end().end()
                 .build();
 

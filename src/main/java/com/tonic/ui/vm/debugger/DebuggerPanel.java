@@ -8,8 +8,8 @@ import com.tonic.model.MethodEntryModel;
 import com.tonic.ui.theme.JStudioTheme;
 import com.tonic.ui.vm.MethodSelectorPanel;
 import com.tonic.ui.vm.VMExecutionService;
+import com.tonic.ui.vm.VmInstance;
 import com.tonic.ui.vm.heap.ArgumentConfigPanel;
-import com.tonic.yabr.analysis.execution.state.ConcreteValue;
 
 import javax.swing.*;
 import java.awt.*;
@@ -91,7 +91,7 @@ public class DebuggerPanel extends ThemedJPanel implements VMDebugSession.DebugL
         {
             if (session.setLocalValue(slot, value))
             {
-                appendOutput("Local at slot " + slot + " updated to: " + formatValue(value));
+                appendOutput("Local at slot " + slot + " updated to: " + session.getMachine().describe(value));
             }
         });
 
@@ -99,7 +99,7 @@ public class DebuggerPanel extends ThemedJPanel implements VMDebugSession.DebugL
         {
             if (session.setStackValue(index, value))
             {
-                appendOutput("Stack at index " + index + " updated to: " + formatValue(value));
+                appendOutput("Stack at index " + index + " updated to: " + session.getMachine().describe(value));
             }
         });
 
@@ -107,7 +107,7 @@ public class DebuggerPanel extends ThemedJPanel implements VMDebugSession.DebugL
         {
             if (session.setObjectFieldValue(obj, owner, name, desc, value))
             {
-                appendOutput("Field " + name + " updated on object @" + Integer.toHexString(obj.getId()));
+                appendOutput("Field " + name + " updated on object @" + Integer.toHexString(obj.getIdentityHashCode()));
             }
         });
 
@@ -115,7 +115,7 @@ public class DebuggerPanel extends ThemedJPanel implements VMDebugSession.DebugL
         {
             if (session.setObjectFieldValue(obj, owner, name, desc, value))
             {
-                appendOutput("Field " + name + " updated on object @" + Integer.toHexString(obj.getId()));
+                appendOutput("Field " + name + " updated on object @" + Integer.toHexString(obj.getIdentityHashCode()));
             }
         });
 
@@ -308,7 +308,7 @@ public class DebuggerPanel extends ThemedJPanel implements VMDebugSession.DebugL
     }
 
     /**
-     * Starts a debug session on the loaded method, initializing the VM if needed; failures are shown in the output and a dialog.
+     * Starts a debug session on the loaded method in a fresh VM; failures are shown in the output and a dialog.
      *
      * @param args the arguments to pass, or none to use those configured in the arguments panel
      */
@@ -348,17 +348,12 @@ public class DebuggerPanel extends ThemedJPanel implements VMDebugSession.DebugL
 
     private void startSession(Object[] args)
     {
-        VMExecutionService vmService = VMExecutionService.getInstance();
-        if (!vmService.isInitialized())
-        {
-            vmService.initialize();
-        }
+        VmInstance machine = VMExecutionService.getInstance().createDebugMachine(recursiveExecution);
+        localsPanel.setClassPool(machine.getClassPool());
+        stackPanel.setClassPool(machine.getClassPool());
 
-        localsPanel.setClassResolver(vmService.getClassResolver());
-        stackPanel.setClassResolver(vmService.getClassResolver());
-
-        Object[] vmArgs = args != null ? args : argumentConfigPanel.captureArguments().toConcrete(vmService.getHeapManager(), vmService.getClassResolver(), vmService.getMaxCallDepth(), vmService.getMaxInstructions());
-        session.start(currentMethod, recursiveExecution, vmArgs);
+        Object[] vmArgs = args != null ? args : argumentConfigPanel.captureArguments().toVm(machine);
+        session.start(machine, currentMethod, vmArgs);
 
         toolbar.updateButtonStates();
         String modeStr = recursiveExecution ? " (recursive mode)" : " (stub mode)";
@@ -415,32 +410,6 @@ public class DebuggerPanel extends ThemedJPanel implements VMDebugSession.DebugL
             outputArea.append(text + "\n");
             outputArea.setCaretPosition(outputArea.getDocument().getLength());
         });
-    }
-
-    private String formatValue(ConcreteValue value)
-    {
-        if (value == null)
-        {
-            return "null";
-        }
-        switch (value.getTag())
-        {
-            case INT:
-                return String.valueOf(value.asInt());
-            case LONG:
-                return value.asLong() + "L";
-            case FLOAT:
-                return value.asFloat() + "f";
-            case DOUBLE:
-                return String.valueOf(value.asDouble());
-            case NULL:
-                return "null";
-            case REFERENCE:
-                var ref = value.asReference();
-                return ref != null ? ref.toString() : "null";
-            default:
-                return value.toString();
-        }
     }
 
     @Override

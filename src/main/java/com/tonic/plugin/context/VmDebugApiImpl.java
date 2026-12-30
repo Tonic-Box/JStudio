@@ -1,8 +1,6 @@
 package com.tonic.plugin.context;
 
-import com.tonic.yabr.analysis.execution.core.BytecodeResult;
-import com.tonic.yabr.analysis.execution.debug.DebugSession;
-import com.tonic.yabr.analysis.execution.state.ConcreteValue;
+import com.tonic.yabr.analysis.execution.vm.Outcome;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.plugin.api.VmDebugApi;
 import com.tonic.ui.vm.VMExecutionService;
@@ -44,17 +42,17 @@ public class VmDebugApiImpl implements VmDebugApi
     @Override
     public synchronized DebugState start(String className, String methodName, String descriptor, List<ArgSpec> args, boolean recursive)
     {
-        VmInstance instance = VMExecutionService.getInstance().createSnapshotInstance();
+        VmInstance instance = VMExecutionService.getInstance().createSnapshotInstance(recursive);
         MethodEntry method = instance.findMethod(className, methodName, descriptor);
         if (method == null)
         {
             instance.dispose();
             throw new IllegalArgumentException("Method not found: " + className + "." + methodName + descriptor);
         }
-        VMDebugSession debug = new VMDebugSession(instance);
+        VMDebugSession debug = new VMDebugSession();
         try
         {
-            debug.start(method, recursive, VmValueBuilder.build(instance, args));
+            debug.start(instance, method, VmValueBuilder.build(instance, args));
         }
         catch (RuntimeException e)
         {
@@ -169,49 +167,12 @@ public class VmDebugApiImpl implements VmDebugApi
 
     private static DebugResult terminalResult(VMDebugSession s)
     {
-        DebugSession yabr = s.getYabrSession();
-        if (yabr == null)
+        Outcome outcome = s.getResult();
+        if (outcome == null)
         {
             return null;
         }
-        BytecodeResult result = yabr.getResult();
-        if (result == null)
-        {
-            return null;
-        }
-        String returnValue = null;
-        String exception = null;
-        if (result.hasException())
-        {
-            exception = String.valueOf(result.getException());
-        }
-        else if (result.getReturnValue() != null)
-        {
-            returnValue = formatValue(result.getReturnValue());
-        }
-        return new DebugResult(result.isSuccess(), returnValue, exception, result.getInstructionsExecuted());
-    }
-
-    private static String formatValue(ConcreteValue v)
-    {
-        if (v == null || v.isNull())
-        {
-            return "null";
-        }
-        switch (v.getTag())
-        {
-            case INT:
-                return String.valueOf(v.asInt());
-            case LONG:
-                return v.asLong() + "L";
-            case FLOAT:
-                return v.asFloat() + "f";
-            case DOUBLE:
-                return String.valueOf(v.asDouble());
-            case REFERENCE:
-                return v.asReference() != null ? v.asReference().toString() : "null";
-            default:
-                return v.toString();
-        }
+        String failure = s.getMachine().failureOf(outcome);
+        return new DebugResult(failure == null, s.describeReturnValue(), failure, s.getInstructionsExecuted());
     }
 }

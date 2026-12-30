@@ -1,15 +1,17 @@
 package com.tonic.ui.debug;
 
+import java.util.Set;
+
 /** Maps one editor view's 1-based lines to and from bytecode-offset breakpoints, so a breakpoint set in the source view shows in the bytecode view and back. */
 public interface BreakpointMapper
 {
 
     /**
-     * Names the class this view shows.
+     * Names the classes this view shows.
      *
-     * @return the dotted name of the class whose breakpoints this view draws
+     * @return the dotted names of the classes whose breakpoints this view draws
      */
-    String className();
+    Set<String> classNames();
 
     /**
      * Finds the breakpoint a click on a line would toggle.

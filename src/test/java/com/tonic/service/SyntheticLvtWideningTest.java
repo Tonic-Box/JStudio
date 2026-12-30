@@ -22,7 +22,7 @@ class SyntheticLvtWideningTest
     @BeforeEach
     void setUp() throws Exception
     {
-        cp = ClassFactory.createClass(new ClassPool(true), "a/Loops", new AccessBuilder().setPublic().build()).getConstPool();
+        cp = ClassFactory.createClass(ClassPool.builder().withoutPlatform().build(), "a/Loops", new AccessBuilder().setPublic().build()).getConstPool();
         intType = cp.utf8Index("I");
     }
 

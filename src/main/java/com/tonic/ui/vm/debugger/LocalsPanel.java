@@ -1,9 +1,8 @@
 package com.tonic.ui.vm.debugger;
 
-import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
-import com.tonic.yabr.analysis.execution.resolve.ClassResolver;
-import com.tonic.yabr.analysis.execution.state.ConcreteValue;
-import com.tonic.yabr.analysis.execution.state.ValueTag;
+import com.tonic.yabr.analysis.execution.vm.ObjectInstance;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.ui.vm.model.ValueKind;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.ui.theme.JStudioTheme;
@@ -29,9 +28,9 @@ public class LocalsPanel extends ThemedJPanel
 
     private final JTable localsTable;
     private final LocalsTableModel tableModel;
-    private BiConsumer<Integer, ConcreteValue> onValueEdit;
+    private BiConsumer<Integer, Object> onValueEdit;
     private ObjectInspectorDialog.FieldEditCallback onObjectFieldEdit;
-    private ClassResolver classResolver;
+    private ClassPool classPool;
 
     /** Builds the empty, themed locals table. */
     public LocalsPanel()
@@ -82,7 +81,7 @@ public class LocalsPanel extends ThemedJPanel
      *
      * @param callback receives the slot and the new value
      */
-    public void setOnValueEdit(BiConsumer<Integer, ConcreteValue> callback)
+    public void setOnValueEdit(BiConsumer<Integer, Object> callback)
     {
         this.onValueEdit = callback;
     }
@@ -98,13 +97,13 @@ public class LocalsPanel extends ThemedJPanel
     }
 
     /**
-     * Sets the resolver the object inspector uses; without one, objects cannot be inspected.
+     * Sets the class pool the object inspector reads; without one, objects cannot be inspected.
      *
-     * @param classResolver the resolver, or null
+     * @param classPool the class pool, or null
      */
-    public void setClassResolver(ClassResolver classResolver)
+    public void setClassPool(ClassPool classPool)
     {
-        this.classResolver = classResolver;
+        this.classPool = classPool;
     }
 
     private void handleDoubleClick(Point point)
@@ -129,14 +128,14 @@ public class LocalsPanel extends ThemedJPanel
         }
 
         EditableLocalEntry editable = (EditableLocalEntry) entry;
-        ValueTag tag = editable.getValueTag();
+        ValueKind kind = editable.getValueKind();
 
-        if ((tag == ValueTag.REFERENCE || tag == ValueTag.NULL) && editable.getRawValue() != null)
+        if (kind != null && kind.isReference() && editable.getRawValue() != null)
         {
             Object raw = editable.getRawValue();
-            if (raw instanceof ObjectInstance && classResolver != null)
+            if (raw instanceof ObjectInstance && classPool != null)
             {
-                ObjectInspectorDialog.showDialog(this, (ObjectInstance) raw, classResolver, onObjectFieldEdit);
+                ObjectInspectorDialog.showDialog(this, (ObjectInstance) raw, classPool, onObjectFieldEdit);
                 return;
             }
         }
@@ -146,13 +145,14 @@ public class LocalsPanel extends ThemedJPanel
             return;
         }
 
-        ConcreteValue newValue = ValueEditDialog.showDialog(this, "Edit Local Variable: " + entry.getName(), entry.getValue(), tag);
-
-        if (newValue != null && onValueEdit != null)
+        ValueEditDialog.showDialog(this, "Edit Local Variable: " + entry.getName(), entry.getValue(), kind, newValue ->
         {
-            editable.setUserModified(true);
-            onValueEdit.accept(entry.getSlot(), newValue);
-        }
+            if (onValueEdit != null)
+            {
+                editable.setUserModified(true);
+                onValueEdit.accept(entry.getSlot(), newValue);
+            }
+        });
     }
 
     /**
@@ -202,9 +202,9 @@ public class LocalsPanel extends ThemedJPanel
             if (column == VALUE_COLUMN && entry instanceof EditableLocalEntry)
             {
                 EditableLocalEntry editable = (EditableLocalEntry) entry;
-                ValueTag tag = editable.getValueTag();
+                ValueKind kind = editable.getValueKind();
 
-                if ((tag == ValueTag.REFERENCE || tag == ValueTag.NULL) &&
+                if (kind != null && kind.isReference() &&
                         editable.getRawValue() instanceof ObjectInstance)
                 {
                     setForeground(JStudioTheme.getAccent());

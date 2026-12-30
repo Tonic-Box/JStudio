@@ -1,6 +1,5 @@
 package com.tonic.service;
 
-import com.tonic.yabr.analysis.source.decompile.ClassDecompiler;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.yabr.parser.ClassFile;
@@ -77,7 +76,7 @@ public final class LocalVariableRenamer
         LocalVariableTableAttribute lvt = localVariableTable(code);
         if (lvt == null)
         {
-            lvt = new ClassDecompiler(cf).localVariableTableFor(method);
+            lvt = Decompilers.of(cf).localVariableTableFor(method);
         }
         if (lvt == null)
         {
@@ -111,7 +110,7 @@ public final class LocalVariableRenamer
         LocalVariableTableAttribute lvt = localVariableTable(code);
         if (lvt == null)
         {
-            lvt = new ClassDecompiler(cf).localVariableTableFor(method);
+            lvt = Decompilers.of(cf).localVariableTableFor(method);
         }
         if (lvt == null)
         {
@@ -160,7 +159,7 @@ public final class LocalVariableRenamer
             LocalVariableTableAttribute lvt = localVariableTable(code);
             if (lvt == null)
             {
-                lvt = new ClassDecompiler(cf).localVariableTableFor(method);
+                lvt = Decompilers.of(cf).localVariableTableFor(method);
                 if (lvt == null)
                 {
                     return false;
@@ -181,8 +180,6 @@ public final class LocalVariableRenamer
                 }
             }
             lvt.setLocalVariableTable(rebuilt);
-            lvt.updateLength();
-            code.updateLength();
             classEntry.updateClassFile(cf);
             return true;
         }

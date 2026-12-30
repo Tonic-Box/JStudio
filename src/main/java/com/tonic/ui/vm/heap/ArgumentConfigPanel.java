@@ -1,14 +1,12 @@
 package com.tonic.ui.vm.heap;
 
-import com.tonic.yabr.analysis.execution.heap.ObjectInstance;
-import com.tonic.yabr.analysis.execution.heap.SimpleHeapManager;
-import com.tonic.yabr.analysis.execution.resolve.ClassResolver;
-import com.tonic.yabr.analysis.execution.state.ConcreteValue;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.vm.VmInstance;
+import com.tonic.ui.vm.VmSupport;
 import com.tonic.ui.vm.VmValueConverter;
 import com.tonic.ui.vm.testgen.MethodFuzzer;
 import com.tonic.util.DescriptorParser;
@@ -657,19 +655,16 @@ public class ArgumentConfigPanel extends ThemedJPanel
         /**
          * Converts the captured values to VM values of the declared parameter types; for an instance method a receiver is allocated and its selected constructor run first.
          *
-         * @param heap the heap values are allocated in
-         * @param resolver the resolver the constructor is found and run with
-         * @param maxCallDepth the call depth limit for the constructor run
-         * @param maxInstructions the instruction limit for the constructor run
+         * @param machine the VM the values are made in
          * @return the values in call order, the receiver first for an instance method
          * @throws IllegalArgumentException if a value cannot be passed as its type, or an instance method's class has no constructor to build the receiver with
          * @throws IllegalStateException if the constructor throws
          */
-        public ConcreteValue[] toConcrete(SimpleHeapManager heap, ClassResolver resolver, int maxCallDepth, int maxInstructions)
+        public Object[] toVm(VmInstance machine)
         {
-            VmValueConverter converter = new VmValueConverter(heap, resolver, maxCallDepth, maxInstructions);
-            ConcreteValue[] params = converter.toConcreteAll(values, DescriptorParser.parameterDescriptors(method.getDesc()));
-            if ((method.getAccess() & 0x0008) != 0)
+            VmValueConverter converter = machine.getConverter();
+            Object[] params = converter.toVmAll(values, DescriptorParser.parameterDescriptors(method.getDesc()));
+            if (VmSupport.isStatic(method))
             {
                 return params;
             }
@@ -677,11 +672,7 @@ public class ArgumentConfigPanel extends ThemedJPanel
             {
                 throw new IllegalArgumentException(method.getOwnerName() + " has no constructor to build the receiver with");
             }
-            ObjectInstance receiver = converter.construct(method.getOwnerName(), constructor.getDesc(), constructorArgs);
-            ConcreteValue[] all = new ConcreteValue[params.length + 1];
-            all[0] = ConcreteValue.reference(receiver);
-            System.arraycopy(params, 0, all, 1, params.length);
-            return all;
+            return VmValueConverter.withReceiver(converter.construct(method.getOwnerName(), constructor.getDesc(), constructorArgs), params);
         }
     }
 

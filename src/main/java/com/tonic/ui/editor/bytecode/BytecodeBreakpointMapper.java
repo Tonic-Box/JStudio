@@ -5,6 +5,8 @@ import com.tonic.ui.debug.Breakpoint;
 import com.tonic.ui.debug.BreakpointMapper;
 import com.tonic.ui.editor.dual.BcLocation;
 
+import java.util.Set;
+
 final class BytecodeBreakpointMapper implements BreakpointMapper
 {
 
@@ -18,7 +20,12 @@ final class BytecodeBreakpointMapper implements BreakpointMapper
     }
 
     @Override
-    public String className()
+    public Set<String> classNames()
+    {
+        return Set.of(className());
+    }
+
+    private String className()
     {
         return classEntry.getClassName().replace('/', '.');
     }

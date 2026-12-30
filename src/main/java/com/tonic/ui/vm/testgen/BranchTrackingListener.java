@@ -1,12 +1,7 @@
 package com.tonic.ui.vm.testgen;
 
-import com.tonic.yabr.analysis.execution.frame.StackFrame;
-import com.tonic.yabr.analysis.execution.listener.BytecodeListener;
-import com.tonic.yabr.analysis.instruction.ConditionalBranchInstruction;
-import com.tonic.yabr.analysis.instruction.GotoInstruction;
-import com.tonic.yabr.analysis.instruction.Instruction;
-import com.tonic.yabr.analysis.instruction.LookupSwitchInstruction;
-import com.tonic.yabr.analysis.instruction.TableSwitchInstruction;
+import com.tonic.yabr.analysis.execution.vm.VmListener;
+import com.tonic.yabr.parser.MethodEntry;
 import lombok.Getter;
 
 import java.nio.charset.StandardCharsets;
@@ -16,17 +11,27 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** A bytecode listener that records the branch decisions taken during one execution, capping each branch site at 100 recorded visits so loops do not flood the path. */
-public class BranchTrackingListener implements BytecodeListener
+/** A VM listener that records the branch decisions taken during one execution, capping each branch site at 100 recorded visits so loops do not flood the path. */
+public class BranchTrackingListener implements VmListener
 {
 
     private static final int MAX_LOOP_ITERATIONS = 100;
 
+    private static final int FIRST_COMPARE_BRANCH = 0x99;
+    private static final int GOTO = 0xA7;
+    private static final int TABLESWITCH = 0xAA;
+    private static final int LOOKUPSWITCH = 0xAB;
+    private static final int IFNULL = 0xC6;
+    private static final int IFNONNULL = 0xC7;
+    private static final int GOTO_W = 0xC8;
+
     private final List<BranchDecision> branchPath = new ArrayList<>();
     private final Map<String, Integer> branchVisitCounts = new HashMap<>();
 
-    private int pendingBranchPC = -1;
-    private String pendingMethodKey = null;
+    private MethodEntry pendingMethod;
+    private int pendingBranchPC;
+    private MethodEntry lastMethod;
+    private byte[] lastCode;
 
     /** One branch decision: the method, the branch instruction's pc, and the pc execution actually continued at. */
     @Getter
@@ -58,52 +63,42 @@ public class BranchTrackingListener implements BytecodeListener
     }
 
     @Override
-    public void beforeInstruction(StackFrame frame, Instruction instr)
+    public boolean observesInstructions()
     {
-        boolean isBranchInstruction = isBranchInstruction(instr);
-
-        if (isBranchInstruction)
-        {
-            String methodKey = frame.getMethod().getOwnerName() + "." +
-                    frame.getMethod().getName() +
-                    frame.getMethod().getDesc();
-            int pc = frame.getPC();
-
-            String globalKey = methodKey + "@" + pc;
-            int visitCount = branchVisitCounts.getOrDefault(globalKey, 0);
-
-            if (visitCount < MAX_LOOP_ITERATIONS)
-            {
-                pendingBranchPC = pc;
-                pendingMethodKey = methodKey;
-                branchVisitCounts.put(globalKey, visitCount + 1);
-            }
-            else
-            {
-                pendingBranchPC = -1;
-                pendingMethodKey = null;
-            }
-        }
+        return true;
     }
 
     @Override
-    public void afterInstruction(StackFrame frame, Instruction instr)
+    public void onInstruction(MethodEntry method, int offset, int depth)
     {
-        if (pendingBranchPC >= 0 && pendingMethodKey != null)
+        if (pendingMethod == method)
         {
-            int actualTarget = frame.getPC();
-            branchPath.add(new BranchDecision(pendingMethodKey, pendingBranchPC, actualTarget));
-            pendingBranchPC = -1;
-            pendingMethodKey = null;
+            branchPath.add(new BranchDecision(keyOf(method), pendingBranchPC, offset));
+        }
+        pendingMethod = null;
+
+        if (method != lastMethod)
+        {
+            lastMethod = method;
+            lastCode = method.getCodeAttribute().getCode();
+        }
+        if (isBranch(lastCode[offset] & 0xFF) && branchVisitCounts.merge(keyOf(method) + "@" + offset, 1, Integer::sum) <= MAX_LOOP_ITERATIONS)
+        {
+            pendingMethod = method;
+            pendingBranchPC = offset;
         }
     }
 
-    private boolean isBranchInstruction(Instruction instr)
+    private static String keyOf(MethodEntry method)
     {
-        return instr instanceof ConditionalBranchInstruction ||
-                instr instanceof GotoInstruction ||
-                instr instanceof TableSwitchInstruction ||
-                instr instanceof LookupSwitchInstruction;
+        return method.getOwnerName() + "." + method.getName() + method.getDesc();
+    }
+
+    private static boolean isBranch(int opcode)
+    {
+        return opcode >= FIRST_COMPARE_BRANCH && opcode <= GOTO
+                || opcode == TABLESWITCH || opcode == LOOKUPSWITCH
+                || opcode == IFNULL || opcode == IFNONNULL || opcode == GOTO_W;
     }
 
     /**
@@ -200,8 +195,9 @@ public class BranchTrackingListener implements BytecodeListener
     {
         branchPath.clear();
         branchVisitCounts.clear();
-        pendingBranchPC = -1;
-        pendingMethodKey = null;
+        pendingMethod = null;
+        lastMethod = null;
+        lastCode = null;
     }
 
     /**

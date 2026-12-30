@@ -7,14 +7,17 @@ import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.yabr.parser.constpool.ClassRefItem;
 import com.tonic.yabr.parser.constpool.Utf8Item;
 import com.tonic.util.AccessFlags;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Set;
 
 /** The UI-side model of one class: its parsed class file, member models keyed by name plus descriptor, display data, and the cached decompiled source. */
 @Getter
@@ -45,6 +48,13 @@ public class ClassEntryModel
     private Map<String, DecompileResult.MethodSpan> methodSpans;
     private Map<String, DecompileResult.MemberSpan> fieldSpans;
     private DecompileResult.MemberSpan classSpan;
+
+    /** Where the cached source shows the classes declared directly inside this one, by internal name. */
+    private Map<String, DecompileResult> nestedDecompilations = Map.of();
+
+    @Setter(AccessLevel.PACKAGE)
+    @Getter(AccessLevel.NONE)
+    private ProjectModel project;
 
     /**
      * Wraps a parsed class, building its display data and member models.
@@ -320,34 +330,37 @@ public class ClassEntryModel
      */
     public void setDecompilationCache(String decompilationCache)
     {
+        clearDecompilationCache();
         this.decompilationCache = decompilationCache;
         this.decompilationTimestamp = System.currentTimeMillis();
-        this.sourceLineMaps = null;
-        this.methodSpans = null;
-        this.fieldSpans = null;
-        this.classSpan = null;
     }
 
     /**
      * Caches decompiled source with its line maps and member spans, which are invalidated together with it.
      *
-     * @param decompilationCache the decompiled source
-     * @param sourceLineMaps per method key, the map from bytecode offset to source line
-     * @param methodSpans per method key, the method's line span in the source
-     * @param fieldSpans per field key, the field's line span in the source
-     * @param classSpan the class declaration's line span in the source
+     * @param result what the decompiler wrote for the class
      */
-    public void setDecompilationCache(String decompilationCache, Map<String, NavigableMap<Integer, Integer>> sourceLineMaps, Map<String, DecompileResult.MethodSpan> methodSpans, Map<String, DecompileResult.MemberSpan> fieldSpans, DecompileResult.MemberSpan classSpan)
+    public void setDecompilationCache(DecompileResult result)
     {
-        setDecompilationCache(decompilationCache);
-        this.sourceLineMaps = sourceLineMaps;
-        this.methodSpans = methodSpans;
-        this.fieldSpans = fieldSpans;
-        this.classSpan = classSpan;
+        setDecompilationCache(result.getSource());
+        this.sourceLineMaps = result.getLineMaps();
+        this.methodSpans = result.getMethodSpans();
+        this.fieldSpans = result.getFieldSpans();
+        this.classSpan = result.getClassSpan();
+        this.nestedDecompilations = result.getNested();
     }
 
-    /** Drops the cached source, line maps and spans. */
+    /** Drops the cached source, line maps and spans, and those of the classes whose source shows this one. */
     public void invalidateDecompilationCache()
+    {
+        clearDecompilationCache();
+        if (project != null)
+        {
+            project.invalidateEnclosingDecompilation(this);
+        }
+    }
+
+    private void clearDecompilationCache()
     {
         this.decompilationCache = null;
         this.decompilationTimestamp = 0;
@@ -355,6 +368,35 @@ public class ClassEntryModel
         this.methodSpans = null;
         this.fieldSpans = null;
         this.classSpan = null;
+        this.nestedDecompilations = Map.of();
+    }
+
+    /**
+     * Names the classes the cached source shows inside this one, at any depth.
+     *
+     * @return their internal names, none while no source is cached
+     */
+    public Set<String> getNestedClassNamesShown()
+    {
+        Set<String> names = new HashSet<>();
+        addNames(nestedDecompilations, names);
+        return names;
+    }
+
+    private static void addNames(Map<String, DecompileResult> nested, Set<String> names)
+    {
+        names.addAll(nested.keySet());
+        nested.values().forEach(result -> addNames(result.getNested(), names));
+    }
+
+    /**
+     * Names the class whose source shows this one.
+     *
+     * @return the internal name of the class this one is declared in, as a member or in its code, or null for a top-level class
+     */
+    public String getEnclosingClassName()
+    {
+        return classFile.getEnclosingMethod() != null ? classFile.getEnclosingMethod().getEnclosingClassName() : classFile.getDeclaringClassName();
     }
 
     /**

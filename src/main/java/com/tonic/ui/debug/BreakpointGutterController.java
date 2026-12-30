@@ -200,7 +200,9 @@ public final class BreakpointGutterController
         }
         icons.clear();
         int pausedLine = pausedLineInView();
-        for (Breakpoint bp : BreakpointService.getInstance().forClass(mapper.className()))
+        List<Breakpoint> breakpoints = new ArrayList<>();
+        mapper.classNames().forEach(name -> breakpoints.addAll(BreakpointService.getInstance().forClass(name)));
+        for (Breakpoint bp : breakpoints)
         {
             int line = mapper.lineForBreakpoint(bp);
             if (line <= 0 || line == pausedLine)
@@ -230,7 +232,7 @@ public final class BreakpointGutterController
     private int pausedLineInView()
     {
         DebugLocation loc = DebugManager.getInstance().getPausedLocation();
-        if (loc == null || !mapper.className().equals(loc.getClassName()))
+        if (loc == null || !mapper.classNames().contains(loc.getClassName()))
         {
             return -1;
         }

@@ -17,6 +17,9 @@ public class CompilationResult
     @Builder.Default
     List<CompilationError> errors = Collections.emptyList();
     ClassFile compiledClass;
+    /** The classes declared inside the compiled one that the source changed or added, with their new code. */
+    @Builder.Default
+    List<ClassFile> nestedClasses = Collections.emptyList();
     String sourceCode;
     long compilationTimeMs;
 
