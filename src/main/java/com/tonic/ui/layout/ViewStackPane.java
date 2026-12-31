@@ -142,7 +142,6 @@ public final class ViewStackPane extends ThemedJPanel
         this.id = id;
 
         tabs = new JTabbedPane(JTabbedPane.TOP);
-        tabs.setBorder(null);
         for (String taken : new String[]{"ctrl PAGE_UP", "ctrl PAGE_DOWN"})
         {
             tabs.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
@@ -234,10 +233,18 @@ public final class ViewStackPane extends ThemedJPanel
      */
     public void insert(ViewId view, TabLook look, JComponent body, int index)
     {
+        put(view, look, body, index);
+        select(view);
+    }
+
+    void put(ViewId view, TabLook look, JComponent body, int index)
+    {
         if (holds(view))
         {
-            relook(view, look);
-            select(view);
+            if (!look.equals(looks.get(view)))
+            {
+                relook(view, look);
+            }
             return;
         }
         final int at = Math.max(0, Math.min(index, count()));
@@ -246,7 +253,6 @@ public final class ViewStackPane extends ThemedJPanel
         looks.put(view, look);
         tabs.insertTab(look.title(), null, body, look.tooltip(), at);
         tabs.setTabComponentAt(at, header(view, look));
-        select(view);
     }
 
     /**
@@ -302,23 +308,6 @@ public final class ViewStackPane extends ThemedJPanel
         tabs.setTitleAt(at, look.title());
         tabs.setToolTipTextAt(at, look.tooltip());
         tabs.setTabComponentAt(at, header(view, look));
-    }
-
-    /**
-     * Finds what a view's tab says.
-     *
-     * @param view the view
-     * @return its title, or empty where the view is not here
-     */
-    public Optional<String> titleOf(ViewId view)
-    {
-        final JComponent body = bodies.get(view);
-        if (body == null)
-        {
-            return Optional.empty();
-        }
-        final int at = tabs.indexOfComponent(body);
-        return at < 0 ? Optional.empty() : Optional.ofNullable(tabs.getTitleAt(at));
     }
 
     /**
@@ -495,7 +484,7 @@ public final class ViewStackPane extends ThemedJPanel
             panel.add(icon);
         }
         final JLabel title = new JLabel(look.title());
-        panel.follow(title);
+        title.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_CODE));
         panel.add(title);
 
         if (look.closable())
@@ -755,24 +744,8 @@ public final class ViewStackPane extends ThemedJPanel
         return header instanceof Header && ((Header) header).movable;
     }
 
-    @Override
-    protected void applyChildThemes()
-    {
-        styleTabbedPane();
-        for (int at = 0; at < tabs.getTabCount(); at++)
-        {
-            final Component header = tabs.getTabComponentAt(at);
-            if (header instanceof Header)
-            {
-                ((Header) header).applyChildThemes();
-            }
-        }
-    }
-
     private void styleTabbedPane()
     {
-        tabs.setBackground(JStudioTheme.getBgSecondary());
-        tabs.setForeground(JStudioTheme.getTextPrimary());
         tabs.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_CODE));
     }
 
@@ -829,8 +802,6 @@ public final class ViewStackPane extends ThemedJPanel
 
         private static final long serialVersionUID = 1L;
 
-        private final List<JLabel> following = new ArrayList<>(2);
-
         private final boolean movable;
 
         Header(boolean movable)
@@ -838,25 +809,6 @@ public final class ViewStackPane extends ThemedJPanel
             super(BackgroundStyle.SECONDARY, new FlowLayout(FlowLayout.LEFT, UIConstants.SPACING_SMALL, 0));
             this.movable = movable;
             setOpaque(false);
-        }
-
-        void follow(JLabel label)
-        {
-            following.add(label);
-            style(label);
-        }
-
-        @Override
-        protected void applyChildThemes()
-        {
-            setOpaque(false);
-            following.forEach(Header::style);
-        }
-
-        private static void style(JLabel label)
-        {
-            label.setForeground(JStudioTheme.getTextPrimary());
-            label.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_CODE));
         }
     }
 }

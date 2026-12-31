@@ -1,43 +1,56 @@
 package com.tonic.ui.dialog;
 
-import com.tonic.service.Decompilers;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ClassSelectedEvent;
 import com.tonic.model.ClassEntryModel;
+import com.tonic.model.ClassSource;
 import com.tonic.model.ProjectModel;
-import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.service.ClassSources;
+import com.tonic.ui.core.component.ResultsColumn;
+import com.tonic.ui.core.component.ResultsSearch;
+import com.tonic.ui.core.component.ResultsTable;
+import com.tonic.ui.core.component.SearchRun;
+import com.tonic.ui.core.component.ThemedJPanel;
+import com.tonic.ui.core.component.ThemedJScrollPane;
+import com.tonic.ui.core.constants.ColumnWidths;
+import com.tonic.ui.core.constants.UIConstants;
 
-import javax.swing.*;
-import javax.swing.table.AbstractTableModel;
-import javax.swing.table.TableRowSorter;
-import java.awt.*;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
-import java.util.ArrayList;
+import javax.swing.JDialog;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JTextField;
+import java.awt.BorderLayout;
+import java.awt.FlowLayout;
+import java.awt.Frame;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
+import java.util.stream.Collectors;
 
 /** Non-modal dialog that searches the decompiled source of every project class by plain text, whole word or regex, and opens a match on double-click. */
 public class FindInFilesDialog extends JDialog
 {
 
-    private final ProjectModel project;
-    private final JTextField searchField;
-    private final JCheckBox caseSensitiveBox;
-    private final JCheckBox regexBox;
-    private final JCheckBox wholeWordBox;
-    private final JTable resultsTable;
-    private final ResultsTableModel tableModel;
-    private final JLabel statusLabel;
-    private final JButton searchButton;
+    private static final int MATCH_LIMIT = 50_000;
+    private static final int EXCERPT_LENGTH = 300;
+    private static final Comparator<SearchMatch> BY_PLACE = Comparator.comparing((SearchMatch match) -> match.className).thenComparing(match -> match.lineNumber);
 
-    private List<SearchMatch> allMatches = new ArrayList<>();
-    private SwingWorker<List<SearchMatch>, SearchMatch> currentWorker;
+    private final ProjectModel project;
+    private final JTextField searchField = new JTextField(30);
+    private final JCheckBox caseSensitiveBox = new JCheckBox("Case sensitive");
+    private final JCheckBox wholeWordBox = new JCheckBox("Whole word");
+    private final JCheckBox regexBox = new JCheckBox("Regex");
+    private final ResultsTable<SearchMatch> table = new ResultsTable<>(List.of(ResultsColumn.text("Class", ColumnWidths.CLASS_NAME, match -> match.className), ResultsColumn.number("Line", 50, match -> match.lineNumber), ResultsColumn.text("Match", ColumnWidths.STRING_VALUE, match -> match.lineText)));
+    private final ResultsSearch<SearchMatch> search = new ResultsSearch<>(table, MATCH_LIMIT, "classes", "matches", "Enter search text and click Search.");
 
     /**
      * Creates the non-modal dialog.
@@ -47,235 +60,94 @@ public class FindInFilesDialog extends JDialog
      */
     public FindInFilesDialog(Frame owner, ProjectModel project)
     {
-        super(owner, "Find in Files", false);
+        super(owner, "Find in Project", false);
         this.project = project;
 
-        setLayout(new BorderLayout());
-        getContentPane().setBackground(JStudioTheme.getBgSecondary());
+        JButton searchButton = new JButton("Search");
+        searchButton.addActionListener(e -> search());
+        searchField.addActionListener(e -> search());
+        table.onOpened(match -> EventBus.getInstance().post(new ClassSelectedEvent(this, match.classEntry, match.lineNumber)));
 
-        JPanel searchPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 8));
-        searchPanel.setBackground(JStudioTheme.getBgSecondary());
-
-        JLabel searchLabel = new JLabel("Search:");
-        searchLabel.setForeground(JStudioTheme.getTextPrimary());
-        searchPanel.add(searchLabel);
-
-        searchField = new JTextField(30);
-        searchField.setBackground(JStudioTheme.getBgTertiary());
-        searchField.setForeground(JStudioTheme.getTextPrimary());
-        searchField.setCaretColor(JStudioTheme.getTextPrimary());
-        searchField.addActionListener(e -> performSearch());
-        searchPanel.add(searchField);
-
-        searchButton = new JButton("Search");
-        searchButton.setBackground(JStudioTheme.getBgTertiary());
-        searchButton.setForeground(JStudioTheme.getTextPrimary());
-        searchButton.addActionListener(e -> performSearch());
-        searchPanel.add(searchButton);
-
-        JPanel optionsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-        optionsPanel.setBackground(JStudioTheme.getBgSecondary());
-
-        caseSensitiveBox = new JCheckBox("Case sensitive");
-        caseSensitiveBox.setBackground(JStudioTheme.getBgSecondary());
-        caseSensitiveBox.setForeground(JStudioTheme.getTextPrimary());
-        optionsPanel.add(caseSensitiveBox);
-
-        wholeWordBox = new JCheckBox("Whole word");
-        wholeWordBox.setBackground(JStudioTheme.getBgSecondary());
-        wholeWordBox.setForeground(JStudioTheme.getTextPrimary());
-        optionsPanel.add(wholeWordBox);
-
-        regexBox = new JCheckBox("Regex");
-        regexBox.setBackground(JStudioTheme.getBgSecondary());
-        regexBox.setForeground(JStudioTheme.getTextPrimary());
-        optionsPanel.add(regexBox);
-
-        JPanel topPanel = new JPanel(new BorderLayout());
-        topPanel.setBackground(JStudioTheme.getBgSecondary());
-        topPanel.add(searchPanel, BorderLayout.NORTH);
-        topPanel.add(optionsPanel, BorderLayout.CENTER);
-        add(topPanel, BorderLayout.NORTH);
-
-        tableModel = new ResultsTableModel();
-        resultsTable = new JTable(tableModel);
-        TableRowSorter<ResultsTableModel> sorter = new TableRowSorter<>(tableModel);
-        resultsTable.setRowSorter(sorter);
-
-        resultsTable.setBackground(JStudioTheme.getBgTertiary());
-        resultsTable.setForeground(JStudioTheme.getTextPrimary());
-        resultsTable.setSelectionBackground(JStudioTheme.getSelection());
-        resultsTable.setSelectionForeground(JStudioTheme.getTextPrimary());
-        resultsTable.setGridColor(JStudioTheme.getBorder());
-        resultsTable.setFont(JStudioTheme.getCodeFont(11));
-        resultsTable.setRowHeight(20);
-        resultsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-
-        resultsTable.getColumnModel().getColumn(0).setPreferredWidth(200);
-        resultsTable.getColumnModel().getColumn(1).setPreferredWidth(50);
-        resultsTable.getColumnModel().getColumn(2).setPreferredWidth(400);
-
-        resultsTable.getTableHeader().setBackground(JStudioTheme.getBgSecondary());
-        resultsTable.getTableHeader().setForeground(JStudioTheme.getTextPrimary());
-        resultsTable.getTableHeader().setFont(JStudioTheme.getUIFont(11));
-
-        resultsTable.addMouseListener(new MouseAdapter()
-        {
-            @Override
-            public void mouseClicked(MouseEvent e)
-            {
-                if (e.getClickCount() == 2)
-                {
-                    navigateToSelectedMatch();
-                }
-            }
-        });
-
-        JScrollPane scrollPane = new JScrollPane(resultsTable);
-        scrollPane.setBorder(BorderFactory.createMatteBorder(1, 0, 1, 0, JStudioTheme.getBorder()));
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgTertiary());
-        add(scrollPane, BorderLayout.CENTER);
-
-        JPanel bottomPanel = new JPanel(new BorderLayout());
-        bottomPanel.setBackground(JStudioTheme.getBgSecondary());
-        bottomPanel.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
-
-        statusLabel = new JLabel("Enter search text and click Search.");
-        statusLabel.setForeground(JStudioTheme.getTextSecondary());
-        bottomPanel.add(statusLabel, BorderLayout.WEST);
-
-        JButton closeButton = new JButton("Close");
-        closeButton.setBackground(JStudioTheme.getBgTertiary());
-        closeButton.setForeground(JStudioTheme.getTextPrimary());
-        closeButton.addActionListener(e -> dispose());
-        bottomPanel.add(closeButton, BorderLayout.EAST);
-
-        add(bottomPanel, BorderLayout.SOUTH);
+        ThemedJPanel content = new ThemedJPanel(ThemedJPanel.BackgroundStyle.SECONDARY, new BorderLayout());
+        JPanel controls = new JPanel(new BorderLayout());
+        controls.setOpaque(false);
+        controls.add(row(new JLabel("Search:"), searchField, searchButton), BorderLayout.NORTH);
+        controls.add(row(caseSensitiveBox, wholeWordBox, regexBox), BorderLayout.SOUTH);
+        content.add(controls, BorderLayout.NORTH);
+        content.add(new ThemedJScrollPane(table), BorderLayout.CENTER);
+        content.add(search, BorderLayout.SOUTH);
+        setContentPane(content);
 
         setSize(700, 500);
         setLocationRelativeTo(owner);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
     }
 
-    private void performSearch()
+    private static JPanel row(JComponent... controls)
     {
-        String searchText = searchField.getText();
-        if (searchText.isEmpty())
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, UIConstants.SPACING_MEDIUM, UIConstants.SPACING_SMALL));
+        row.setOpaque(false);
+        for (JComponent control : controls)
         {
-            statusLabel.setText("Enter search text.");
+            row.add(control);
+        }
+        return row;
+    }
+
+    private void search()
+    {
+        if (searchField.getText().isEmpty())
+        {
+            search.tell("Enter search text.");
             return;
         }
-
-        if (project.getClassPool() == null)
-        {
-            statusLabel.setText("No project loaded.");
-            return;
-        }
-
-        if (currentWorker != null && !currentWorker.isDone())
-        {
-            currentWorker.cancel(true);
-        }
-
-        searchButton.setEnabled(false);
-        statusLabel.setText("Searching...");
-        allMatches.clear();
-        tableModel.setMatches(allMatches);
-
-        Pattern pattern;
         try
         {
-            pattern = buildPattern(searchText);
+            Pattern pattern = buildPattern(searchField.getText());
+            search.start(project.getAllClasses().size(), BY_PLACE, run -> find(pattern, run));
         }
         catch (PatternSyntaxException e)
         {
-            statusLabel.setText("Invalid regex: " + e.getMessage());
-            searchButton.setEnabled(true);
-            return;
+            search.tell("Invalid regex: " + e.getDescription());
         }
+    }
 
-        currentWorker = new SwingWorker<>()
+    private void find(Pattern pattern, SearchRun<SearchMatch> run)
+    {
+        Map<Integer, List<ClassEntryModel>> byDepth = project.getAllClasses().stream().collect(Collectors.groupingBy(project::nestingDepthOf, TreeMap::new, Collectors.toList()));
+        Set<String> shownInAnother = ConcurrentHashMap.newKeySet();
+        for (List<ClassEntryModel> classes : byDepth.values())
         {
-            @Override
-            protected List<SearchMatch> doInBackground()
+            run.forEach(classes, entry ->
             {
-                List<SearchMatch> matches = new ArrayList<>();
-                List<ClassEntryModel> classes = new ArrayList<>(project.getAllClasses());
-                classes.sort(Comparator.comparingInt(project::nestingDepthOf));
-                Set<String> shown = new HashSet<>();
-                int processed = 0;
-
-                for (ClassEntryModel classEntry : classes)
+                if (!shownInAnother.contains(entry.getClassName()))
                 {
-                    if (isCancelled()) break;
-                    if (shown.contains(classEntry.getClassName())) continue;
-
-                    try
-                    {
-                        String source = classEntry.getDecompilationCache();
-                        if (source == null)
-                        {
-                            classEntry.setDecompilationCache(Decompilers.of(classEntry.getClassFile()).decompileWithLineMap());
-                            source = classEntry.getDecompilationCache();
-                        }
-                        shown.addAll(classEntry.getNestedClassNamesShown());
-
-                        String[] lines = source.split("\n");
-                        for (int lineNum = 0; lineNum < lines.length; lineNum++)
-                        {
-                            String line = lines[lineNum];
-                            Matcher matcher = pattern.matcher(line);
-                            if (matcher.find())
-                            {
-                                SearchMatch match = new SearchMatch(classEntry, lineNum + 1, line.trim());
-                                matches.add(match);
-                                publish(match);
-                            }
-                        }
-                    }
-                    catch (Exception ignored)
-                    {
-                    }
-
-                    processed++;
-                    if (processed % 10 == 0)
-                    {
-                        setProgress((processed * 100) / classes.size());
-                    }
+                    find(pattern, entry, shownInAnother, run);
                 }
+            });
+        }
+    }
 
-                return matches;
-            }
-
-            @Override
-            protected void process(List<SearchMatch> chunks)
+    private static void find(Pattern pattern, ClassEntryModel entry, Set<String> shownInAnother, SearchRun<SearchMatch> run)
+    {
+        ClassSource source = ClassSources.of(entry, run::isStopped);
+        shownInAnother.addAll(source.getLines().getNestedClassNames());
+        String[] lines = source.getText().split("\n");
+        for (int i = 0; i < lines.length; i++)
+        {
+            Matcher matcher = pattern.matcher(lines[i]);
+            if (matcher.find())
             {
-                allMatches.addAll(chunks);
-                tableModel.setMatches(allMatches);
-                statusLabel.setText("Found " + allMatches.size() + " matches...");
+                run.add(new SearchMatch(entry, i + 1, excerpt(lines[i], matcher.start())));
             }
+        }
+    }
 
-            @Override
-            protected void done()
-            {
-                try
-                {
-                    if (!isCancelled())
-                    {
-                        allMatches = get();
-                        tableModel.setMatches(allMatches);
-                        statusLabel.setText("Found " + allMatches.size() + " matches. Double-click to navigate.");
-                    }
-                }
-                catch (Exception e)
-                {
-                    statusLabel.setText("Search error: " + e.getMessage());
-                }
-                searchButton.setEnabled(true);
-            }
-        };
-
-        currentWorker.execute();
+    private static String excerpt(String line, int match)
+    {
+        int from = line.length() <= EXCERPT_LENGTH ? 0 : Math.max(0, match - EXCERPT_LENGTH / 2);
+        int to = Math.min(line.length(), from + EXCERPT_LENGTH);
+        return (from > 0 ? "..." : "") + line.substring(from, to).trim() + (to < line.length() ? "..." : "");
     }
 
     private Pattern buildPattern(String searchText)
@@ -294,19 +166,6 @@ public class FindInFilesDialog extends JDialog
 
         int flags = caseSensitiveBox.isSelected() ? 0 : Pattern.CASE_INSENSITIVE;
         return Pattern.compile(patternText, flags);
-    }
-
-    private void navigateToSelectedMatch()
-    {
-        int viewRow = resultsTable.getSelectedRow();
-        if (viewRow < 0) return;
-
-        int modelRow = resultsTable.convertRowIndexToModel(viewRow);
-        SearchMatch match = tableModel.getMatchAt(modelRow);
-        if (match != null && match.classEntry != null)
-        {
-            EventBus.getInstance().post(new ClassSelectedEvent(this, match.classEntry, null, match.lineNumber));
-        }
     }
 
     /** Shows the dialog and focuses the search field. */
@@ -328,73 +187,19 @@ public class FindInFilesDialog extends JDialog
         showDialog();
     }
 
-    private static class SearchMatch
+    private static final class SearchMatch
     {
-        final ClassEntryModel classEntry;
-        final int lineNumber;
-        final String lineText;
+        private final ClassEntryModel classEntry;
+        private final String className;
+        private final int lineNumber;
+        private final String lineText;
 
-        SearchMatch(ClassEntryModel classEntry, int lineNumber, String lineText)
+        private SearchMatch(ClassEntryModel classEntry, int lineNumber, String lineText)
         {
             this.classEntry = classEntry;
+            this.className = classEntry.getClassName().replace('/', '.');
             this.lineNumber = lineNumber;
             this.lineText = lineText;
-        }
-    }
-
-    private static class ResultsTableModel extends AbstractTableModel
-    {
-        private final String[] COLUMNS = {"Class", "Line", "Match"};
-        private List<SearchMatch> matches = new ArrayList<>();
-
-        void setMatches(List<SearchMatch> matches)
-        {
-            this.matches = new ArrayList<>(matches);
-            fireTableDataChanged();
-        }
-
-        SearchMatch getMatchAt(int row)
-        {
-            if (row >= 0 && row < matches.size())
-            {
-                return matches.get(row);
-            }
-            return null;
-        }
-
-        @Override
-        public int getRowCount()
-        {
-            return matches.size();
-        }
-
-        @Override
-        public int getColumnCount()
-        {
-            return COLUMNS.length;
-        }
-
-        @Override
-        public String getColumnName(int column)
-        {
-            return COLUMNS[column];
-        }
-
-        @Override
-        public Object getValueAt(int rowIndex, int columnIndex)
-        {
-            SearchMatch match = matches.get(rowIndex);
-            switch (columnIndex)
-            {
-                case 0:
-                    return match.classEntry.getClassName().replace('/', '.');
-                case 1:
-                    return match.lineNumber;
-                case 2:
-                    return match.lineText;
-                default:
-                    return "";
-            }
         }
     }
 }

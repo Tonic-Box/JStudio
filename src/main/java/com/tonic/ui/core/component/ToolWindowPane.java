@@ -5,6 +5,7 @@ import com.tonic.ui.layout.TabLook;
 import com.tonic.ui.layout.ViewHost;
 import com.tonic.ui.layout.ViewId;
 import com.tonic.ui.layout.ViewSpec;
+import com.tonic.ui.theme.ThemeManager;
 
 import java.awt.event.MouseEvent;
 import java.util.LinkedHashMap;
@@ -87,6 +88,7 @@ public class ToolWindowPane
     {
         removeTool(name);
         tools.put(name, component);
+        ThemeManager.getInstance().keepStyled(component);
         place(name);
     }
 
@@ -124,22 +126,13 @@ public class ToolWindowPane
     }
 
     /**
-     * Brings a tool forward, or puts the tools away where it is already in front or the name is null.
+     * Brings a tool forward; an unknown title is ignored.
      *
-     * @param name the tool's title, or null to put the tools away
+     * @param name the tool's title
      */
     public void select(String name)
     {
-        if (host == null)
-        {
-            return;
-        }
-        if (name == null)
-        {
-            host.putAway(Stacks.TOOLS, true);
-            return;
-        }
-        if (!tools.containsKey(name))
+        if (host == null || !tools.containsKey(name))
         {
             return;
         }
@@ -147,28 +140,8 @@ public class ToolWindowPane
         {
             place(name);
         }
-        host.reveal(view(name));
-    }
-
-    /**
-     * Puts the tools away, or lets them out again where any are registered.
-     *
-     * @param value true to put them away
-     */
-    public void setCollapsed(boolean value)
-    {
-        if (host == null)
-        {
-            return;
-        }
-        if (value)
-        {
-            host.putAway(Stacks.TOOLS, true);
-        }
-        else if (!tools.isEmpty())
-        {
-            host.putAway(Stacks.TOOLS, false);
-        }
+        host.stackOf(view(name)).ifPresent(stack -> host.putAway(stack, false));
+        host.select(view(name));
     }
 
     /**
@@ -181,17 +154,6 @@ public class ToolWindowPane
         this.moveListener = listener == null ? (title, target) ->
         {
         } : listener;
-    }
-
-    /**
-     * Tells whether the tools are put away or off the window.
-     *
-     * @return true where the tools are not open
-     */
-    public boolean isCollapsed()
-    {
-        return host == null || !host.showsStack(Stacks.TOOLS)
-                || host.isPutAway(Stacks.TOOLS);
     }
 
     private void showMenuOn(MouseEvent event, String title)

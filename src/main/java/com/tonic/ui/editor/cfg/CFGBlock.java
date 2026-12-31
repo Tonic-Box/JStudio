@@ -68,14 +68,4 @@ public class CFGBlock
     {
         return instructions.isEmpty() ? null : instructions.get(instructions.size() - 1);
     }
-
-    /**
-     * Tells whether the block has no instructions.
-     *
-     * @return true when empty
-     */
-    public boolean isEmpty()
-    {
-        return instructions.isEmpty();
-    }
 }

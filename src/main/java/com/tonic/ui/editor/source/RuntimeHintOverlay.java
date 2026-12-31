@@ -4,6 +4,7 @@ import com.tonic.ui.theme.JStudioTheme;
 
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 
+import javax.swing.text.BadLocationException;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
@@ -11,12 +12,11 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.geom.Rectangle2D;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/** Lays the hints of a line out one after another behind its text and paints them. */
 final class RuntimeHintOverlay
 {
 
@@ -24,144 +24,76 @@ final class RuntimeHintOverlay
     private static final int END_OF_LINE_GAP = 24;
     private static final int SEPARATOR = 14;
 
-    private List<RuntimeHint.HintEntry> entries = Collections.emptyList();
+    private List<RuntimeHint> hints = List.of();
 
-    void setEntries(List<RuntimeHint.HintEntry> entries)
+    void setHints(List<RuntimeHint> hints)
     {
-        this.entries = entries != null ? entries : Collections.emptyList();
+        this.hints = hints;
     }
 
-    void clear()
+    RuntimeHint hintAt(Point point)
     {
-        entries = Collections.emptyList();
+        return hints.stream().filter(hint -> hint.bounds != null && hint.bounds.contains(point)).findFirst().orElse(null);
     }
 
-    boolean isEmpty()
+    void paint(Graphics2D graphics, RSyntaxTextArea textArea)
     {
-        return entries.isEmpty();
-    }
-
-    RuntimeHint.HintEntry hitTest(Point p)
-    {
-        for (RuntimeHint.HintEntry e : entries)
-        {
-            if (e.refHandle > 0 && e.hitBox != null && e.hitBox.contains(p))
-            {
-                return e;
-            }
-        }
-        return null;
-    }
-
-    RuntimeHint.HintEntry hitTestAny(Point p)
-    {
-        for (RuntimeHint.HintEntry e : entries)
-        {
-            if (e.hitBox != null && e.hitBox.contains(p))
-            {
-                return e;
-            }
-        }
-        return null;
-    }
-
-    List<RuntimeHint.HintEntry> entries()
-    {
-        return new ArrayList<>(entries);
-    }
-
-    void paint(Graphics2D g, RSyntaxTextArea textArea)
-    {
-        if (entries.isEmpty())
+        if (hints.isEmpty())
         {
             return;
         }
-        Font hintFont = JStudioTheme.getCodeFont(HINT_FONT_SIZE);
-        FontMetrics hintMetrics = textArea.getFontMetrics(hintFont);
-        FontMetrics textMetrics = textArea.getFontMetrics(textArea.getFont());
-
-        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        g.setFont(hintFont);
-
-        Map<Integer, Double> nextX = new HashMap<>();
-        for (RuntimeHint.HintEntry entry : new ArrayList<>(entries))
+        layOut(textArea);
+        Font font = JStudioTheme.getCodeFont(HINT_FONT_SIZE);
+        int ascent = textArea.getFontMetrics(textArea.getFont()).getAscent();
+        graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        graphics.setFont(font);
+        for (RuntimeHint hint : hints)
         {
-            try
+            if (hint.bounds != null)
             {
-                paintEntry(g, textArea, entry, hintMetrics, textMetrics, nextX);
-            }
-            catch (Exception e)
-            {
-                entry.hitBox = null;
+                graphics.setColor(hint.variable.hasParts() ? JStudioTheme.getAccent() : JStudioTheme.getTextSecondary());
+                graphics.drawString(hint.text, hint.bounds.x, hint.bounds.y + ascent);
             }
         }
-    }
-
-    private void paintEntry(Graphics2D g, RSyntaxTextArea textArea, RuntimeHint.HintEntry entry, FontMetrics hintMetrics, FontMetrics textMetrics, Map<Integer, Double> nextX)
-            throws Exception
-    {
-        int line0 = entry.line - 1;
-        if (line0 < 0 || line0 >= textArea.getLineCount())
-        {
-            entry.hitBox = null;
-            return;
-        }
-        int start = textArea.getLineStartOffset(line0);
-        Rectangle2D rowRect = textArea.modelToView2D(start);
-        if (rowRect == null)
-        {
-            entry.hitBox = null;
-            return;
-        }
-
-        double x = advanceX(textArea, line0, start, entry, hintMetrics, nextX);
-        int baseline = (int) Math.round(rowRect.getY()) + textMetrics.getAscent();
-        g.setColor(entry.refHandle > 0 ? JStudioTheme.getAccent() : JStudioTheme.getTextSecondary());
-        g.drawString(entry.text, (float) x, baseline);
-
-        entry.hitBox = new Rectangle((int) Math.round(x), (int) Math.round(rowRect.getY()), hintMetrics.stringWidth(entry.text), (int) Math.round(rowRect.getHeight()));
-    }
-
-    private double advanceX(RSyntaxTextArea textArea, int line0, int start, RuntimeHint.HintEntry entry, FontMetrics hintMetrics, Map<Integer, Double> nextX) throws Exception
-    {
-        double x = nextX.containsKey(line0) ? nextX.get(line0) : endX(textArea, line0, start) + END_OF_LINE_GAP;
-        nextX.put(line0, x + hintMetrics.stringWidth(entry.text) + SEPARATOR);
-        return x;
     }
 
     int requiredWidth(RSyntaxTextArea textArea)
     {
-        if (entries.isEmpty())
-        {
-            return 0;
-        }
-        FontMetrics hintMetrics = textArea.getFontMetrics(JStudioTheme.getCodeFont(HINT_FONT_SIZE));
-        Map<Integer, Double> nextX = new HashMap<>();
-        double max = 0;
-        for (RuntimeHint.HintEntry entry : new ArrayList<>(entries))
-        {
-            try
-            {
-                int line0 = entry.line - 1;
-                if (line0 < 0 || line0 >= textArea.getLineCount())
-                {
-                    continue;
-                }
-                int start = textArea.getLineStartOffset(line0);
-                double x = advanceX(textArea, line0, start, entry, hintMetrics, nextX);
-                max = Math.max(max, x + hintMetrics.stringWidth(entry.text));
-            }
-            catch (Exception ignored)
-            {
-            }
-        }
-        return (int) Math.ceil(max);
+        layOut(textArea);
+        return hints.stream().filter(hint -> hint.bounds != null).mapToInt(hint -> hint.bounds.x + hint.bounds.width).max().orElse(0);
     }
 
-    private double endX(RSyntaxTextArea textArea, int line0, int start) throws Exception
+    private void layOut(RSyntaxTextArea textArea)
     {
-        int lineEnd = Math.max(textArea.getLineEndOffset(line0) - 1, start);
-        Rectangle2D endRect = textArea.modelToView2D(lineEnd);
-        return endRect != null ? endRect.getMaxX() : 0;
+        FontMetrics metrics = textArea.getFontMetrics(JStudioTheme.getCodeFont(HINT_FONT_SIZE));
+        Map<Integer, Integer> ends = new HashMap<>();
+        for (RuntimeHint hint : hints)
+        {
+            Rectangle text = boundsOfLine(textArea, hint.line - 1);
+            hint.bounds = null;
+            if (text != null)
+            {
+                int start = ends.containsKey(hint.line) ? ends.get(hint.line) + SEPARATOR : text.x + END_OF_LINE_GAP;
+                hint.bounds = new Rectangle(start, text.y, metrics.stringWidth(hint.text), text.height);
+                ends.put(hint.line, start + hint.bounds.width);
+            }
+        }
+    }
+
+    private static Rectangle boundsOfLine(RSyntaxTextArea textArea, int line)
+    {
+        if (line >= textArea.getLineCount())
+        {
+            return null;
+        }
+        try
+        {
+            Rectangle2D end = textArea.modelToView2D(Math.max(textArea.getLineEndOffset(line) - 1, textArea.getLineStartOffset(line)));
+            return end == null ? null : end.getBounds();
+        }
+        catch (BadLocationException e)
+        {
+            throw new IllegalStateException(e);
+        }
     }
 }

@@ -1,44 +1,54 @@
-# Scripting engine
+# Scripting
 
-Design notes for `com.tonic.script`. The code carries no comments; the reasons behind its less obvious choices
-are recorded here.
+What scripts can use is described in the reference, one page per helper, in
+[`src/main/resources/com/tonic/script/reference`](../src/main/resources/com/tonic/script/reference/overview.md). The Help button
+of the Script Editor shows these pages and `ScriptApi.getReference()` gives them to plugins. A test runs every example in them
+and compares every list of functions with what the helper has, so a new function needs a line there.
 
-## Bridges
+These are the reasons behind the less obvious choices in `com.tonic.script`.
 
-- `ast`, `ir` and `annotations` handlers delete only when they return the explicit `ast.remove()`, `ir.remove()`
-  or `annotations.remove()` sentinel. Returning null, nothing, or the original keeps it, so a handler that forgets
-  to return never deletes anything.
-- `AnnotationBridge` reads a class's attributes through reflection on `ClassFile.classAttributes`, because YABR
-  has no getter for them.
-- The `intLiteral`-style names on the AST factory are aliases kept so older scripts keep working.
+## Languages
 
-## Running scripts (ScriptRunner)
+- `ScriptLanguage` compiles a source to a `ScriptProgram`. Both programs get the same `ScriptHelpers`; the packages `engine` and
+  `groovy` only translate values between the helpers and their language.
+- The helpers are built from `ScriptObject`s and work with `ScriptValue`s. `GroovyObjectView` shows such an object to Groovy as a
+  map whose functions can be called.
+- Groovy scripts have two things called `project` and `results`: the plugin interface, which scripts of the command line always
+  had, and the helper. The plain name is the interface, and `helpers` holds every helper.
+- In the JStudio language `+` concatenates when either side is a text, otherwise it adds numbers. Objects, functions and arrays are
+  truthy. A missing member is null.
 
-- Every pass defines inert `ast`, `ir` and `annotations` bindings for the bridges it does not apply, so the whole
-  script runs in any pass without failing on an undefined bridge ("Cannot call non-function"). Only the pass's
-  own bridge has its handlers applied.
-- An edited AST is lowered back to bytecode (AST to IR to bytecode). YABR's decompiler cannot round-trip every
-  method losslessly (complex control flow, lambdas), so the result is verified: the method is decompiled again and
-  its sorted multiset of `owner#name` call signatures must be exactly what the edit intended. If calls were lost
-  or changed beyond the edit, the original bytecode is restored (the IR lift and lower round trip is faithful) and
-  the method is skipped rather than cemented in a corrupt state.
-- After a class is modified its stack-map frames are recomputed, then its decompiled-source and per-method IR
-  caches are invalidated so every view regenerates from the new bytecode. A frame computation failure is
-  reported and does not stop the run.
+## A run
 
-- `ScriptRunner` was extracted from the Script Editor so the editor and the AI assistant share one implementation
-  with no UI code: the editor's output sink appends to its console on the EDT, the assistant's streams to the Script
-  Console tab. Each sink call receives one newline-terminated line, and runs are synchronous.
-- `live` bridge operations are synchronous protocol calls on the script thread.
+- The script itself runs once and registers its handlers. Then the handlers are called class by class, for annotations, then for
+  the source of each method, then for its instructions, and at last the functions given to `onEnd`.
+- Changes are made to copies of the classes. The copies replace the classes together at the end, inside one `ProjectEdits` edit, so
+  a script that fails or is stopped leaves no trace and a finished one is a single step in the history.
+- `ast` handlers get the body `BodyNormalizer.recover` gives, which is the source as it is shown. A lambda's body is part of the method
+  that creates it there, so its synthetic method is not visited by itself. The `ir` handlers visit it, since instructions show only
+  the call that makes the lambda.
+- A changed method is compiled into the copy of its class. It is refused, and the method stays as it was, when it does not compile, when
+  the verifier finds a fault it did not find before, or when calls are missing after decompiling it again. More calls than
+  before are fine: closing a resource, for example, is written out by the compiler.
+- `remove()` gives a value of its own for removing things. A handler that returns null or nothing keeps what it was called for, so
+  one that forgets to return never deletes anything.
+- Scripts run on a thread with a large stack, because the interpreter is recursive. Stopping sets a flag, which the
+  interpreter looks at in every loop and call, and interrupts the thread, which compiled Groovy looks at in the same places and
+  which ends the waiting of helpers.
 
-## Language
+## Who may do what
 
-- Semicolons are optional wherever a statement can end.
-- `+` concatenates when either side is a string, otherwise it adds numbers.
-- Objects, functions and arrays are truthy.
-- `?.` short-circuits to null when the receiver is null; `&&` and `||` short-circuit.
+- Scripts of the editor and the command line can write files anywhere. Those a plugin runs may write only into the export folder,
+  `~/.yabr/scripts/export`.
+- The JStudio language reaches nothing but the helpers. Groovy can do anything a program can, so `ScriptApi.run` shows the source of
+  a Groovy script to the user first and refuses it when there is no window to ask in.
+- All runs report to a Script Console through `ScriptConsoleEvent`s, which carry the way to stop them. Those of plugins can be stopped
+  in the console at the bottom of the window.
 
-## Script store
+## Files
 
-- Scripts are stored as JSON, and plain `.js` files in the scripts directory are loaded as well. The JSON is read
-  with a small hand-written extractor (quoted values with escaped quotes), so the store needs no JSON library.
+- The user's scripts are JSON files with the name, language, description and source. The file name is made of the script's name and a
+  hash, since names can differ in characters file names cannot have. `.js` and `.groovy` files hold only the source and are
+  read as well.
+- Files of earlier versions have a transform mode instead of a language and are read as scripts of the JStudio language, in
+  which both kinds of handlers now work together.

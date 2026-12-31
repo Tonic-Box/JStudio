@@ -9,8 +9,10 @@ import com.tonic.ui.bottom.BottomToolbar;
 import java.awt.GraphicsEnvironment;
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.event.HierarchyEvent;
 import java.util.ArrayList;
 import java.util.List;
+import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -41,7 +43,7 @@ class WindowViewsTest
             layout = new LayoutController(new JLabel("navigator"), new BottomToolbar());
             layout.show(Presets.asLaunched(Presets.shipped()));
             window = new JFrame("views under test");
-            window.setContentPane((JPanel) wrap(layout.buildCenter()));
+            window.setContentPane(wrap(layout.buildCenter()));
             window.setSize(1000, 800);
             window.pack();
             window.setSize(1000, 800);
@@ -104,6 +106,47 @@ class WindowViewsTest
         assertTrue(layout.showsStack(Stacks.NAVIGATOR));
         assertEquals(List.of(Views.NAVIGATOR), layout.viewsIn(Stacks.NAVIGATOR));
         assertEquals(Stacks.NAVIGATOR, layout.stackOf(Views.NAVIGATOR).orElse(null));
+    }
+
+    @Test
+    @DisplayName("a view the layout only keeps a place for is not open, and goes to that place when it is opened")
+    void aKeptPlaceIsNotAnOpenView() throws Exception
+    {
+        assertTrue(layout.viewsIn(Stacks.BOTTOM).contains(Views.LOCAL_HISTORY));
+        assertFalse(layout.isOpen(Views.LOCAL_HISTORY));
+
+        openUtility(Views.LOCAL_HISTORY.key(), Stacks.BOTTOM);
+
+        assertTrue(layout.isOpen(Views.LOCAL_HISTORY));
+        assertTrue(layout.stripFor(Stacks.BOTTOM).holds(Views.LOCAL_HISTORY));
+    }
+
+    @Test
+    @DisplayName("opening, moving and closing a view never takes another one off the window")
+    void theOtherViewsStayInPlace() throws Exception
+    {
+        openDocument("Welcome");
+        final ViewId tool = openUtility("tool:Recorder", Stacks.TOOLS);
+        final JComponent body = layout.bodyOf(tool).orElseThrow();
+        final List<HierarchyEvent> moved = new ArrayList<>();
+        SwingUtilities.invokeAndWait(() -> body.addHierarchyListener(event ->
+        {
+            if ((event.getChangeFlags() & HierarchyEvent.PARENT_CHANGED) != 0)
+            {
+                moved.add(event);
+            }
+        }));
+
+        final ViewId document = openDocument("class:A");
+        SwingUtilities.invokeAndWait(() ->
+        {
+            layout.setCollapsed(Stacks.TOOLS, false);
+            layout.moveTo(document, Stacks.BOTTOM);
+            layout.close(document);
+        });
+
+        assertEquals(List.of(), moved);
+        assertFalse(layout.isOpen(document));
     }
 
     @Test

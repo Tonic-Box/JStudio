@@ -20,8 +20,12 @@ publishing {
     }
 }
 
+// The debugger reads the local variables of another JVM by their slots, which only this package of the JDK can do.
+val debuggerAccess = "jdk.jdi/com.sun.tools.jdi"
+
 application {
     mainClass.set("com.tonic.ui.JStudio")
+    applicationDefaultJvmArgs = listOf("--add-opens", "$debuggerAccess=ALL-UNNAMED")
 }
 
 repositories {
@@ -51,7 +55,7 @@ dependencies {
     implementation("com.github.javaparser:javaparser-core:3.25.5")
 
     //implementation("com.tonic:YABR:1.0.1")
-    implementation("com.github.Tonic-Box:YABR:80287e3b9d")
+    implementation("com.github.Tonic-Box:YABR:83ad805e15")
 
     // CLI dependencies
     implementation("info.picocli:picocli:4.7.5")
@@ -75,8 +79,17 @@ java {
     }
 }
 
+allprojects {
+    tasks.withType<JavaCompile>().configureEach {
+        options.encoding = "UTF-8"
+    }
+}
+
 tasks.test {
     useJUnitPlatform()
+    jvmArgs("--add-opens", "$debuggerAccess=ALL-UNNAMED")
+    systemProperty("java.util.prefs.PreferencesFactory", "com.tonic.util.MemoryPreferencesFactory")
+    systemProperty("user.home", temporaryDir.resolve("home").path)
 }
 
 
@@ -107,6 +120,7 @@ tasks.jar {
     manifest {
         attributes["Main-Class"] = "com.tonic.ui.JStudio"
         attributes["Implementation-Version"] = project.version.toString()
+        attributes["Add-Opens"] = debuggerAccess
     }
 }
 
@@ -117,6 +131,7 @@ tasks.shadowJar {
     manifest {
         attributes["Main-Class"] = "com.tonic.ui.JStudio"
         attributes["Implementation-Version"] = project.version.toString()
+        attributes["Add-Opens"] = debuggerAccess
     }
 }
 

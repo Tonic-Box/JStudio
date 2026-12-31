@@ -1,10 +1,16 @@
 package com.tonic.cli.repl;
 
-import com.tonic.plugin.context.PluginContextImpl;
+import com.tonic.cli.output.ErrorLog;
+import com.tonic.cli.output.ProjectInfo;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
+import com.tonic.plugin.context.MapPluginConfig;
+import com.tonic.plugin.context.PluginContextImpl;
+import com.tonic.plugin.context.PluginLoggerImpl;
+import com.tonic.plugin.context.ScriptVariables;
 import com.tonic.service.ProjectService;
+import com.tonic.util.Failures;
 import groovy.lang.Binding;
 import groovy.lang.GroovyShell;
 import org.jline.reader.EndOfFileException;
@@ -17,16 +23,42 @@ import org.jline.terminal.TerminalBuilder;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Locale;
+import java.util.Map;
 
 /** The interactive Groovy REPL over a loaded project, with colon-prefixed commands and project objects bound as script variables. */
 public class REPLMode
 {
 
+    private static final String NAME = "repl";
+    private static final String HELP = String.join("\n",
+            "Commands:",
+            "  :load <path>      Load JAR/class file/directory",
+            "  :classes [part]   List classes, all or those whose name contains the part",
+            "  :methods <class>  List methods of a class",
+            "  :info <class>     Show class details",
+            "  :run <script>     Execute script file",
+            "  :stats            Show project statistics",
+            "  :clear            Clear screen",
+            "  :help             Show this help",
+            "  :quit             Exit REPL",
+            "",
+            "Available variables:",
+            "  project   - ProjectApi for class/method access",
+            "  analysis  - AnalysisApi for call graph, patterns, etc.",
+            "  yabr      - YabrAccess for raw bytecode access",
+            "  results   - ResultCollector for findings",
+            "  log       - PluginLogger, which writes to standard error",
+            "  context   - PluginContext, which holds all of these",
+            "",
+            "Example:",
+            "  project.classes.each { println it.name }");
+
     private ProjectModel project;
-    private PluginContextImpl context;
-    private final GroovyShell shell;
-    private final Binding binding;
+    private final Binding binding = new Binding();
+    private final GroovyShell shell = new GroovyShell(binding);
     private final LineReader reader;
     private boolean running;
 
@@ -42,13 +74,7 @@ public class REPLMode
 
     REPLMode(Terminal terminal)
     {
-        reader = LineReaderBuilder.builder()
-                .terminal(terminal)
-                .history(new DefaultHistory())
-                .build();
-
-        binding = new Binding();
-        shell = new GroovyShell(binding);
+        reader = LineReaderBuilder.builder().terminal(terminal).history(new DefaultHistory()).build();
     }
 
     /** Prints the startup banner to standard output. */
@@ -67,101 +93,42 @@ public class REPLMode
      * Loads a jar, zip, class file or directory as the current project and rebinds the script variables to it.
      *
      * @param file the target to load
-     * @throws IllegalArgumentException if the file type is not supported
-     * @throws Exception if loading the project fails
+     * @throws IOException if the file is of another kind or cannot be read
      */
-    public void loadTarget(File file) throws Exception
+    public void loadTarget(File file) throws IOException
     {
-        project = loadProjectFromFile(file);
-        context = new PluginContextImpl(project, "repl", "repl");
-        updateBindings();
+        ProjectModel loaded = ProjectService.getInstance().load(file, ProjectService.ProgressCallback.NONE);
+        project = loaded;
+        ScriptVariables.bind(binding, new PluginContextImpl(NAME, () -> loaded, new PluginLoggerImpl(NAME, ErrorLog::write, false), MapPluginConfig.load(NAME, Map.of()), null));
         System.out.println("Loaded: " + file.getName() + " (" + project.getClassCount() + " classes)");
     }
 
-    private ProjectModel loadProjectFromFile(File file) throws Exception
-    {
-        ProjectService service = ProjectService.getInstance();
-        String name = file.getName().toLowerCase();
-
-        if (file.isDirectory())
-        {
-            return service.loadDirectory(file, null);
-        }
-        else if (name.endsWith(".jar") || name.endsWith(".zip"))
-        {
-            return service.loadJar(file, null);
-        }
-        else if (name.endsWith(".class"))
-        {
-            return service.loadClassFile(file);
-        }
-        else
-        {
-            throw new IllegalArgumentException("Unsupported file type: " + name);
-        }
-    }
-
     /**
-     * Evaluates a Groovy script file in the REPL shell and prints its result when non-null.
+     * Reads and runs lines until quit or end of input (Ctrl-D), then closes the terminal. Ctrl-C discards the current line, lines starting with a colon are commands, the rest are Groovy, and whatever fails is reported without ending the loop.
      *
-     * @param scriptFile the script to run
-     * @throws Exception if the file cannot be read or the script fails
+     * @param initScript a Groovy script to run before the first prompt, or null
      */
-    public void executeScript(File scriptFile) throws Exception
-    {
-        String script = new String(Files.readAllBytes(scriptFile.toPath()));
-        Object result = shell.evaluate(script);
-        if (result != null)
-        {
-            System.out.println("=> " + result);
-        }
-    }
-
-    /** Reads and runs lines until quit or end of input (Ctrl-D), then closes the terminal; Ctrl-C discards the current line, lines starting with a colon are commands, the rest are Groovy, and errors are printed without stopping the loop. */
-    public void run()
+    public void run(File initScript)
     {
         running = true;
-
+        if (initScript != null)
+        {
+            attempt(() -> evaluate(Files.readString(initScript.toPath(), StandardCharsets.UTF_8)));
+        }
         while (running)
         {
             try
             {
-                String line;
-                try
-                {
-                    line = reader.readLine("jstudio> ");
-                }
-                catch (UserInterruptException e)
-                {
-                    continue;
-                }
-                catch (EndOfFileException e)
-                {
-                    break;
-                }
-                if (line == null)
-                {
-                    break;
-                }
-
-                line = line.trim();
-                if (line.isEmpty())
-                {
-                    continue;
-                }
-
-                if (line.startsWith(":"))
-                {
-                    handleCommand(line);
-                }
-                else
-                {
-                    executeGroovy(line);
-                }
+                String line = reader.readLine("jstudio> ").trim();
+                attempt(() -> execute(line));
             }
-            catch (Exception e)
+            catch (UserInterruptException e)
             {
-                System.err.println("Error: " + e.getMessage());
+                continue;
+            }
+            catch (EndOfFileException e)
+            {
+                break;
             }
         }
 
@@ -176,17 +143,49 @@ public class REPLMode
         }
     }
 
-    private void handleCommand(String line) throws Exception
+    private static void attempt(Step step)
+    {
+        try
+        {
+            step.run();
+        }
+        catch (Throwable failure)
+        {
+            System.err.println("Error: " + Failures.describe(failure));
+        }
+    }
+
+    private void execute(String line) throws IOException
+    {
+        if (line.startsWith(":"))
+        {
+            handleCommand(line);
+        }
+        else if (!line.isEmpty())
+        {
+            evaluate(line);
+        }
+    }
+
+    private void evaluate(String code)
+    {
+        Object result = shell.evaluate(code);
+        if (result != null)
+        {
+            System.out.println("=> " + result);
+        }
+    }
+
+    private void handleCommand(String line) throws IOException
     {
         String[] parts = line.substring(1).split("\\s+", 2);
-        String cmd = parts[0].toLowerCase();
-        String arg = parts.length > 1 ? parts[1] : "";
+        String argument = parts.length > 1 ? parts[1] : "";
 
-        switch (cmd)
+        switch (parts[0].toLowerCase(Locale.ROOT))
         {
             case "help":
             case "h":
-                printHelp();
+                System.out.println(HELP);
                 break;
             case "quit":
             case "q":
@@ -195,182 +194,62 @@ public class REPLMode
                 break;
             case "load":
             case "l":
-                loadTarget(new File(arg));
+                loadTarget(new File(argument));
                 break;
             case "classes":
             case "cls":
-                listClasses(arg);
+                System.out.print(info().classNames(argument));
                 break;
             case "methods":
             case "m":
-                listMethods(arg);
+                for (MethodEntryModel method : findClass(argument).getMethods())
+                {
+                    System.out.println("  " + method.getDisplaySignature());
+                }
                 break;
             case "info":
             case "i":
-                showInfo(arg);
+                System.out.print(info().describe(findClass(argument), true, true, false));
                 break;
             case "run":
             case "r":
-                executeScript(new File(arg));
+                evaluate(Files.readString(new File(argument).toPath(), StandardCharsets.UTF_8));
                 break;
             case "stats":
-                showStats();
+                System.out.print(info().statistics(false));
                 break;
             case "clear":
                 System.out.print("\033[H\033[2J");
                 System.out.flush();
                 break;
             default:
-                System.out.println("Unknown command: " + cmd + ". Type :help for available commands.");
+                throw new IllegalArgumentException("Unknown command: " + parts[0] + ". Type :help for available commands.");
         }
     }
 
-    private void executeGroovy(String code)
-    {
-        try
-        {
-            Object result = shell.evaluate(code);
-            if (result != null)
-            {
-                System.out.println("=> " + result);
-            }
-        }
-        catch (Exception e)
-        {
-            System.err.println("Error: " + e.getMessage());
-        }
-    }
-
-    private void printHelp()
-    {
-        System.out.println("Commands:");
-        System.out.println("  :load <path>      Load JAR/class file/directory");
-        System.out.println("  :classes [pat]    List classes (optional pattern filter)");
-        System.out.println("  :methods <class>  List methods of a class");
-        System.out.println("  :info <class>     Show class details");
-        System.out.println("  :run <script>     Execute script file");
-        System.out.println("  :stats            Show project statistics");
-        System.out.println("  :clear            Clear screen");
-        System.out.println("  :help             Show this help");
-        System.out.println("  :quit             Exit REPL");
-        System.out.println();
-        System.out.println("Available variables:");
-        System.out.println("  project   - ProjectApi for class/method access");
-        System.out.println("  analysis  - AnalysisApi for call graph, patterns, etc.");
-        System.out.println("  yabr      - YabrAccess for raw bytecode access");
-        System.out.println("  results   - ResultCollector for findings");
-        System.out.println();
-        System.out.println("Example:");
-        System.out.println("  project.classes.each { println it.name }");
-    }
-
-    private void listClasses(String pattern)
+    private ProjectInfo info()
     {
         if (project == null)
         {
-            System.out.println("No project loaded. Use :load <path>");
-            return;
+            throw new IllegalStateException("No project loaded. Use :load <path>");
         }
-
-        for (ClassEntryModel entry : project.getAllClasses())
-        {
-            String name = entry.getClassName().replace('/', '.');
-            if (pattern.isEmpty() || name.contains(pattern))
-            {
-                System.out.println("  " + name);
-            }
-        }
+        return new ProjectInfo(project);
     }
 
-    private void listMethods(String className)
+    private ClassEntryModel findClass(String name)
     {
-        if (project == null)
-        {
-            System.out.println("No project loaded. Use :load <path>");
-            return;
-        }
-
-        String normalized = className.replace('.', '/');
-        ClassEntryModel entry = project.findClassByName(normalized);
-
+        info();
+        ClassEntryModel entry = project.findClassByName(name);
         if (entry == null)
         {
-            System.out.println("Class not found: " + className);
-            return;
+            throw new IllegalArgumentException("Class not found: " + name);
         }
-
-        System.out.println("Methods in " + className + ":");
-        for (MethodEntryModel method : entry.getMethods())
-        {
-            System.out.println("  " + method.getDisplaySignature());
-        }
+        return entry;
     }
 
-    private void showInfo(String className)
+    @FunctionalInterface
+    private interface Step
     {
-        if (project == null)
-        {
-            System.out.println("No project loaded. Use :load <path>");
-            return;
-        }
-
-        String normalized = className.replace('.', '/');
-        ClassEntryModel entry = project.findClassByName(normalized);
-
-        if (entry == null)
-        {
-            System.out.println("Class not found: " + className);
-            return;
-        }
-
-        System.out.println("Class: " + entry.getClassName().replace('/', '.'));
-        System.out.println("Superclass: " + (entry.getSuperClassName() != null ? entry.getSuperClassName().replace('/', '.') : "none"));
-
-        if (!entry.getInterfaceNames().isEmpty())
-        {
-            System.out.println("Interfaces:");
-            for (String iface : entry.getInterfaceNames())
-            {
-                System.out.println("  " + iface.replace('/', '.'));
-            }
-        }
-
-        System.out.println("Methods: " + entry.getMethods().size());
-        System.out.println("Fields: " + entry.getFields().size());
-    }
-
-    private void showStats()
-    {
-        if (project == null)
-        {
-            System.out.println("No project loaded. Use :load <path>");
-            return;
-        }
-
-        int methodCount = 0;
-        int fieldCount = 0;
-        for (ClassEntryModel entry : project.getAllClasses())
-        {
-            methodCount += entry.getMethods().size();
-            fieldCount += entry.getFields().size();
-        }
-
-        System.out.println("Project Statistics:");
-        System.out.println("  Classes: " + project.getClassCount());
-        System.out.println("  Methods: " + methodCount);
-        System.out.println("  Fields: " + fieldCount);
-        System.out.println("  Packages: " + project.getPackages().size());
-    }
-
-    private void updateBindings()
-    {
-        if (context != null)
-        {
-            binding.setVariable("project", context.getProject());
-            binding.setVariable("analysis", context.getAnalysis());
-            binding.setVariable("yabr", context.getYabr());
-            binding.setVariable("results", context.getResults());
-            binding.setVariable("log", context.getLogger());
-        }
+        void run() throws IOException;
     }
 }

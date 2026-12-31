@@ -2,252 +2,210 @@ package com.tonic.ui.debug;
 
 import com.tonic.event.EventBus;
 import com.tonic.event.events.BreakpointsChangedEvent;
-import com.tonic.event.events.DebugPausedEvent;
-import com.tonic.event.events.DebugResumedEvent;
 import com.tonic.event.events.DebugSessionEvent;
-import com.tonic.live.debug.DebugLocation;
+import com.tonic.model.Breakpoint;
+import com.tonic.model.CodePlace;
+import com.tonic.service.debug.BreakpointService;
+import com.tonic.service.debug.DebugFrame;
+import com.tonic.service.debug.DebugService;
+import com.tonic.service.debug.DebugSession;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.Gutter;
 import org.fife.ui.rtextarea.GutterIconInfo;
 import org.fife.ui.rtextarea.RTextScrollPane;
 
-import javax.swing.Icon;
+import javax.swing.JMenuItem;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
-import java.awt.Color;
 import java.awt.Component;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
 import java.awt.Point;
-import java.awt.RenderingHints;
+import java.awt.event.ActionListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
-/** Draws breakpoint dots in one editor view's gutter and toggles them on left-click; the paused line shows a pause badge that resumes when clicked. */
+/** Shows the breakpoints and the place a program is paused at beside the lines of an editor view. A click sets or removes a breakpoint, one on the paused line resumes the program. */
 public final class BreakpointGutterController
 {
-
-    private static final Icon BREAKPOINT_ICON = new Icon()
-    {
-        @Override
-        public void paintIcon(Component c, Graphics g, int x, int y)
-        {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setColor(new Color(0xE0, 0x4A, 0x40));
-            g2.fillOval(x, y, getIconWidth(), getIconHeight());
-            g2.dispose();
-        }
-
-        @Override
-        public int getIconWidth()
-        {
-            return 11;
-        }
-
-        @Override
-        public int getIconHeight()
-        {
-            return 11;
-        }
-    };
-
-    private static final Icon PAUSE_ICON = new Icon()
-    {
-        @Override
-        public void paintIcon(Component c, Graphics g, int x, int y)
-        {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            int w = getIconWidth();
-            int h = getIconHeight();
-            g2.setColor(new Color(0xF2, 0xB8, 0x0C));
-            g2.fillOval(x, y, w, h);
-            g2.setColor(new Color(0x2A, 0x22, 0x00));
-            int barH = h - 5;
-            int barY = y + (h - barH) / 2;
-            g2.fillRect(x + w / 2 - 3, barY, 2, barH);
-            g2.fillRect(x + w / 2 + 1, barY, 2, barH);
-            g2.dispose();
-        }
-
-        @Override
-        public int getIconWidth()
-        {
-            return 11;
-        }
-
-        @Override
-        public int getIconHeight()
-        {
-            return 11;
-        }
-    };
-
     private final RSyntaxTextArea textArea;
     private final RTextScrollPane scrollPane;
-    private final BreakpointMapper mapper;
+    private final CodeLines lines;
 
     private final List<GutterIconInfo> icons = new ArrayList<>();
     private final MouseAdapter mouse;
-    private final EventBus.EventHandler<BreakpointsChangedEvent> bpHandler = e -> refresh();
-    private final EventBus.EventHandler<DebugSessionEvent> sessionHandler = e -> refresh();
-    private final EventBus.EventHandler<DebugPausedEvent> pausedHandler = e -> refresh();
-    private final EventBus.EventHandler<DebugResumedEvent> resumedHandler = e -> refresh();
+    private final EventBus.EventHandler<BreakpointsChangedEvent> breakpointHandler = event -> updateIcons();
+    private final EventBus.EventHandler<DebugSessionEvent> sessionHandler = event -> updateIcons();
 
     /**
-     * Creates the controller and hooks its click handler into the gutter's icon strip.
+     * Creates the controller and listens for clicks beside the lines.
      *
-     * @param textArea the editor whose lines the gutter follows
-     * @param scrollPane the scroll pane that owns the gutter
-     * @param mapper the view's line-to-breakpoint mapping
+     * @param textArea the text the lines are of
+     * @param scrollPane the scroll pane that shows the marks
+     * @param lines tells which code the lines stand for
      */
-    public BreakpointGutterController(RSyntaxTextArea textArea, RTextScrollPane scrollPane, BreakpointMapper mapper)
+    public BreakpointGutterController(RSyntaxTextArea textArea, RTextScrollPane scrollPane, CodeLines lines)
     {
         this.textArea = textArea;
         this.scrollPane = scrollPane;
-        this.mapper = mapper;
+        this.lines = lines;
         this.mouse = new MouseAdapter()
         {
             @Override
-            public void mouseClicked(MouseEvent e)
+            public void mouseClicked(MouseEvent event)
             {
-                if (e.getButton() != MouseEvent.BUTTON1)
+                if (event.getButton() == MouseEvent.BUTTON1)
                 {
-                    return;
-                }
-                int line = lineAt(e);
-                if (line <= 0)
-                {
-                    return;
-                }
-                if (line == pausedLineInView())
-                {
-                    DebugManager.getInstance().resume();
-                    return;
-                }
-                Breakpoint bp = mapper.breakpointAtLine(line);
-                if (bp != null)
-                {
-                    BreakpointService.getInstance().toggle(bp);
+                    clicked(lineAt(event));
                 }
             }
         };
-        wireGutter();
+        listenToGutter();
+    }
+
+    private void clicked(int line)
+    {
+        if (line > 0 && line == pausedLine())
+        {
+            DebugService.getInstance().getCurrent().resume();
+        }
+        else if (line > 0)
+        {
+            toggle(line);
+        }
+    }
+
+    private void toggle(int line)
+    {
+        List<Breakpoint> present = breakpointsAt(line);
+        if (present.isEmpty())
+        {
+            lines.placesAt(line).forEach(BreakpointService.getInstance()::toggle);
+        }
+        else
+        {
+            present.forEach(breakpoint -> BreakpointService.getInstance().remove(breakpoint.getPlace()));
+        }
+    }
+
+    private List<Breakpoint> breakpointsAt(int line)
+    {
+        List<Breakpoint> found = new ArrayList<>();
+        for (Breakpoint breakpoint : BreakpointService.getInstance().getAll())
+        {
+            if (lines.lineOf(breakpoint.getPlace()) == line)
+            {
+                found.add(breakpoint);
+            }
+        }
+        return found;
     }
 
     /**
-     * Finds the breakpoint a line would toggle.
+     * Makes the menu items for the breakpoints of a line.
      *
-     * @param line the 1-based line in the view
-     * @return the breakpoint, or null if the line is not executable
+     * @param line the line, counted from 1
+     * @return the items, or none for a line without code
      */
-    public Breakpoint breakpointAt(int line)
+    public List<JMenuItem> createMenuItems(int line)
     {
-        return mapper.breakpointAtLine(line);
+        List<JMenuItem> items = new ArrayList<>();
+        List<Breakpoint> present = breakpointsAt(line);
+        List<CodePlace> places = lines.placesAt(line);
+        if (present.isEmpty() && places.isEmpty())
+        {
+            return items;
+        }
+        items.add(item(present.isEmpty() ? "Add Breakpoint" : "Remove Breakpoint", event -> toggle(line)));
+        if (!present.isEmpty())
+        {
+            boolean enabled = present.stream().anyMatch(Breakpoint::isEnabled);
+            items.add(item(enabled ? "Disable Breakpoint" : "Enable Breakpoint", event -> present.forEach(breakpoint -> BreakpointService.getInstance().setEnabled(breakpoint.getPlace(), !enabled))));
+        }
+        DebugSession paused = DebugService.getInstance().getPaused();
+        if (paused != null && !places.isEmpty())
+        {
+            items.add(item("Run to Here", event -> paused.runTo(places)));
+        }
+        return items;
     }
 
-    /**
-     * Tells whether a breakpoint is set.
-     *
-     * @param bp the breakpoint
-     * @return true if it is in the shared registry
-     */
-    public boolean isSet(Breakpoint bp)
+    private static JMenuItem item(String text, ActionListener action)
     {
-        return BreakpointService.getInstance().contains(bp);
+        JMenuItem item = new JMenuItem(text);
+        item.addActionListener(action);
+        return item;
     }
 
-    /**
-     * Toggles a breakpoint in the shared registry.
-     *
-     * @param bp the breakpoint
-     */
-    public void toggle(Breakpoint bp)
-    {
-        BreakpointService.getInstance().toggle(bp);
-    }
-
-    /** Subscribes to breakpoint/session changes and renders existing dots; call from the host view's addNotify. */
+    /** Follows the breakpoints and the debugger; call when the view is added to a window. */
     public void attach()
     {
-        EventBus.getInstance().register(BreakpointsChangedEvent.class, bpHandler);
+        EventBus.getInstance().register(BreakpointsChangedEvent.class, breakpointHandler);
         EventBus.getInstance().register(DebugSessionEvent.class, sessionHandler);
-        EventBus.getInstance().register(DebugPausedEvent.class, pausedHandler);
-        EventBus.getInstance().register(DebugResumedEvent.class, resumedHandler);
         updateIcons();
     }
 
-    /** Unsubscribes from breakpoint and debug events; call from the host view's removeNotify. */
+    /** Stops following them; call when the view is removed from its window. */
     public void detach()
     {
-        EventBus.getInstance().unregister(BreakpointsChangedEvent.class, bpHandler);
+        EventBus.getInstance().unregister(BreakpointsChangedEvent.class, breakpointHandler);
         EventBus.getInstance().unregister(DebugSessionEvent.class, sessionHandler);
-        EventBus.getInstance().unregister(DebugPausedEvent.class, pausedHandler);
-        EventBus.getInstance().unregister(DebugResumedEvent.class, resumedHandler);
     }
 
-    /** Redraws the gutter icons for this view's class, placing the pause badge on the paused line in place of its dot. */
+    /** Draws the marks again, as when the text has changed. */
     public void updateIcons()
     {
-        wireGutter();
+        listenToGutter();
         Gutter gutter = scrollPane.getGutter();
-        for (GutterIconInfo info : icons)
-        {
-            gutter.removeTrackingIcon(info);
-        }
+        icons.forEach(gutter::removeTrackingIcon);
         icons.clear();
-        int pausedLine = pausedLineInView();
-        List<Breakpoint> breakpoints = new ArrayList<>();
-        mapper.classNames().forEach(name -> breakpoints.addAll(BreakpointService.getInstance().forClass(name)));
-        for (Breakpoint bp : breakpoints)
+
+        Map<Integer, DebugMarker> markers = new TreeMap<>();
+        for (Breakpoint breakpoint : BreakpointService.getInstance().getAll())
         {
-            int line = mapper.lineForBreakpoint(bp);
-            if (line <= 0 || line == pausedLine)
+            int line = lines.lineOf(breakpoint.getPlace());
+            if (line > 0)
             {
-                continue;
-            }
-            try
-            {
-                icons.add(gutter.addLineTrackingIcon(line - 1, BREAKPOINT_ICON, "Breakpoint"));
-            }
-            catch (BadLocationException ignored)
-            {
+                boolean active = breakpoint.isEnabled() && !BreakpointService.getInstance().isMuted();
+                markers.merge(line, active ? DebugMarker.BREAKPOINT : DebugMarker.IDLE_BREAKPOINT, (one, other) -> one == DebugMarker.BREAKPOINT ? one : other);
             }
         }
-        if (pausedLine > 0)
+        int paused = pausedLine();
+        if (paused > 0)
         {
-            try
-            {
-                icons.add(gutter.addLineTrackingIcon(pausedLine - 1, PAUSE_ICON, "Paused here - click to resume"));
-            }
-            catch (BadLocationException ignored)
-            {
-            }
+            markers.put(paused, DebugMarker.PAUSED);
+        }
+        markers.forEach((line, marker) -> mark(gutter, line, marker));
+    }
+
+    private void mark(Gutter gutter, int line, DebugMarker marker)
+    {
+        if (line > textArea.getLineCount())
+        {
+            return;
+        }
+        try
+        {
+            icons.add(gutter.addLineTrackingIcon(line - 1, marker, marker == DebugMarker.PAUSED ? "Paused here, click to resume" : "Breakpoint"));
+        }
+        catch (BadLocationException e)
+        {
+            throw new IllegalStateException(e);
         }
     }
 
-    private int pausedLineInView()
+    private int pausedLine()
     {
-        DebugLocation loc = DebugManager.getInstance().getPausedLocation();
-        if (loc == null || !mapper.classNames().contains(loc.getClassName()))
-        {
-            return -1;
-        }
-        return mapper.lineForBreakpoint(new Breakpoint(loc.getClassName(), loc.getMethodName(), loc.getMethodDescriptor(), loc.getCodeIndex()));
+        DebugSession paused = DebugService.getInstance().getPaused();
+        List<DebugFrame> frames = paused == null ? List.of() : paused.getFrames();
+        return frames.isEmpty() ? -1 : lines.lineOf(frames.get(0));
     }
 
-    private void refresh()
+    private void listenToGutter()
     {
-        SwingUtilities.invokeLater(this::updateIcons);
-    }
-
-    private void wireGutter()
-    {
-        Gutter gutter = scrollPane.getGutter();
-        for (Component child : gutter.getComponents())
+        for (Component child : scrollPane.getGutter().getComponents())
         {
             if (child.getClass().getSimpleName().contains("IconRowHeader"))
             {
@@ -257,19 +215,15 @@ public final class BreakpointGutterController
         }
     }
 
-    private int lineAt(MouseEvent e)
+    private int lineAt(MouseEvent event)
     {
-        Point inText = SwingUtilities.convertPoint((Component) e.getSource(), e.getPoint(), textArea);
+        Point inText = SwingUtilities.convertPoint((Component) event.getSource(), event.getPoint(), textArea);
         int offset = textArea.viewToModel2D(inText);
-        if (offset < 0)
-        {
-            return -1;
-        }
         try
         {
-            return textArea.getLineOfOffset(offset) + 1;
+            return offset < 0 ? -1 : textArea.getLineOfOffset(offset) + 1;
         }
-        catch (BadLocationException ex)
+        catch (BadLocationException e)
         {
             return -1;
         }

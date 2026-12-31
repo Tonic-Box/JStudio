@@ -1,7 +1,9 @@
 package com.tonic.service;
 
 import com.tonic.model.ClassEntryModel;
+import com.tonic.model.MemberLines;
 import com.tonic.model.MethodEntryModel;
+import com.tonic.model.ProjectModel;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ConstPool;
 import com.tonic.yabr.parser.MethodEntry;
@@ -13,6 +15,7 @@ import com.tonic.yabr.parser.attribute.table.LvtSupport;
 import com.tonic.yabr.parser.constpool.Utf8Item;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -26,22 +29,22 @@ public final class LocalVariableRenamer
     {
     }
 
-    /** A located rename target: the method, local slot, current name, descriptor and the exact LVT scope of the clicked occurrence, so only that entry is renamed. */
+    /** A located rename target: the class, method, local slot, current name and the exact LVT scope of the clicked occurrence, so only that entry is renamed. */
     public static final class Target
     {
+        public final ClassEntryModel owner;
         public final String methodKey;
         public final int slot;
         public final String oldName;
-        public final String descriptor;
         public final int startPc;
         public final int lengthPc;
 
-        Target(String methodKey, int slot, String oldName, String descriptor, int startPc, int lengthPc)
+        Target(ClassEntryModel owner, String methodKey, int slot, String oldName, int startPc, int lengthPc)
         {
+            this.owner = owner;
             this.methodKey = methodKey;
             this.slot = slot;
             this.oldName = oldName;
-            this.descriptor = descriptor;
             this.startPc = startPc;
             this.lengthPc = lengthPc;
         }
@@ -50,18 +53,25 @@ public final class LocalVariableRenamer
     /**
      * Finds the local variable a word on a decompiled source line refers to, using a recovered table in memory for a method with no LVT.
      *
+     * @param project the project the class is in
      * @param classEntry the class shown in the source view
+     * @param lines where the source has what of the class
      * @param line the 1-based source line
      * @param word the clicked identifier
-     * @return the target, preferring the entry in scope at the line, or null when the word is empty or this, the line maps to no method with code, or no entry has that name
+     * @return the target, preferring the entry in scope at the line, or null when the line maps to no method with code or no entry has that name
      */
-    public static Target locate(ClassEntryModel classEntry, int line, String word)
+    public static Target locate(ProjectModel project, ClassEntryModel classEntry, MemberLines lines, int line, String word)
     {
-        if (word == null || word.isEmpty() || "this".equals(word))
+        for (Map.Entry<String, MemberLines> nested : lines.getNested().entrySet())
         {
-            return null;
+            ClassEntryModel nestedClass = project == null ? null : project.getClass(nested.getKey());
+            Target target = nestedClass == null ? null : locate(project, nestedClass, nested.getValue(), line, word);
+            if (target != null)
+            {
+                return target;
+            }
         }
-        LineLoc loc = lineLoc(classEntry, line);
+        LineLoc loc = "this".equals(word) ? null : lineLoc(lines.getCode(), line);
         if (loc == null)
         {
             return null;
@@ -87,26 +97,25 @@ public final class LocalVariableRenamer
         {
             return null;
         }
-        return new Target(loc.methodKey, match.getIndex(), word, utf8(cf, match.getDescriptorIndex()), match.getStartPc(), match.getLengthPc());
+        return new Target(classEntry, loc.methodKey, match.getIndex(), word, match.getStartPc(), match.getLengthPc());
     }
 
     /**
      * Checks whether a new name is already used by a local in another slot whose scope overlaps the target's.
      *
-     * @param classEntry the class holding the method
      * @param target the variable being renamed
      * @param newName the proposed name
      * @return true if the rename would collide; false when it would not, or the method or its table cannot be resolved
      */
-    public static boolean wouldConflict(ClassEntryModel classEntry, Target target, String newName)
+    public static boolean wouldConflict(Target target, String newName)
     {
-        MethodEntry method = methodEntry(classEntry, target.methodKey);
+        MethodEntry method = methodEntry(target.owner, target.methodKey);
         CodeAttribute code = method != null ? method.getCodeAttribute() : null;
         if (code == null)
         {
             return false;
         }
-        ClassFile cf = classEntry.getClassFile();
+        ClassFile cf = target.owner.getClassFile();
         LocalVariableTableAttribute lvt = localVariableTable(code);
         if (lvt == null)
         {
@@ -138,55 +147,49 @@ public final class LocalVariableRenamer
     }
 
     /**
-     * Renames the target's LVT entry in a re-parsed copy of the class, adding a recovered table first if the method has none, and installs the copy on the class entry.
+     * Renames a local variable by giving the class new bytecode, which gets a recovered variable table where it had none.
      *
-     * @param classEntry the class holding the method
-     * @param target the variable to rename
+     * @param classEntry the class
+     * @param target the variable, from {@code locate}
      * @param newName the new name
-     * @return true if renamed; false if the method or its table cannot be resolved or the class fails to rebuild
+     * @throws IOException if the class cannot be written and read back
+     * @throws IllegalStateException if the method has no variable table and none can be recovered
      */
-    public static boolean rename(ClassEntryModel classEntry, Target target, String newName)
+    public static void rename(ClassEntryModel classEntry, Target target, String newName) throws IOException
     {
-        try
+        ClassFile cf = new ClassFile(new ByteArrayInputStream(classEntry.getClassFile().write()));
+        MethodEntry method = methodEntry(cf, target.methodKey);
+        LocalVariableTableAttribute lvt = tableToEdit(cf, method);
+
+        ConstPool cp = cf.getConstPool();
+        List<LocalVariableTableEntry> rebuilt = new ArrayList<>();
+        for (LocalVariableTableEntry e : lvt.getLocalVariableTable())
         {
-            ClassFile cf = new ClassFile(new ByteArrayInputStream(classEntry.getClassFile().write()));
-            MethodEntry method = methodEntry(cf, target.methodKey);
-            CodeAttribute code = method != null ? method.getCodeAttribute() : null;
-            if (code == null)
-            {
-                return false;
-            }
-            LocalVariableTableAttribute lvt = localVariableTable(code);
-            if (lvt == null)
-            {
-                lvt = Decompilers.of(cf).localVariableTableFor(method);
-                if (lvt == null)
-                {
-                    return false;
-                }
-                code.getAttributes().add(lvt);
-            }
-            ConstPool cp = cf.getConstPool();
-            List<LocalVariableTableEntry> rebuilt = new ArrayList<>();
-            for (LocalVariableTableEntry e : lvt.getLocalVariableTable())
-            {
-                if (isTargetEntry(e, target, cf))
-                {
-                    rebuilt.add(LvtSupport.entry(cp, e.getIndex(), newName, utf8(cf, e.getDescriptorIndex()), e.getStartPc(), e.getLengthPc()));
-                }
-                else
-                {
-                    rebuilt.add(e);
-                }
-            }
-            lvt.setLocalVariableTable(rebuilt);
-            classEntry.updateClassFile(cf);
-            return true;
+            rebuilt.add(isTargetEntry(e, target, cf) ? LvtSupport.entry(cp, e.getIndex(), newName, utf8(cf, e.getDescriptorIndex()), e.getStartPc(), e.getLengthPc()) : e);
         }
-        catch (Exception e)
+        lvt.setLocalVariableTable(rebuilt);
+        classEntry.updateClassFile(cf);
+    }
+
+    private static LocalVariableTableAttribute tableToEdit(ClassFile cf, MethodEntry method)
+    {
+        CodeAttribute code = method != null ? method.getCodeAttribute() : null;
+        if (code == null)
         {
-            return false;
+            throw new IllegalStateException("The method has no code");
         }
+        LocalVariableTableAttribute present = localVariableTable(code);
+        if (present != null)
+        {
+            return present;
+        }
+        LocalVariableTableAttribute recovered = Decompilers.of(cf).localVariableTableFor(method);
+        if (recovered == null)
+        {
+            throw new IllegalStateException("The method's local variables cannot be recovered");
+        }
+        code.getAttributes().add(recovered);
+        return recovered;
     }
 
     private static LocalVariableTableEntry bestEntry(LocalVariableTableAttribute lvt, ClassFile cf, String word, int offset)
@@ -249,13 +252,8 @@ public final class LocalVariableRenamer
         return null;
     }
 
-    private static LineLoc lineLoc(ClassEntryModel classEntry, int line)
+    private static LineLoc lineLoc(Map<String, NavigableMap<Integer, Integer>> maps, int line)
     {
-        Map<String, NavigableMap<Integer, Integer>> maps = classEntry.getSourceLineMaps();
-        if (maps == null)
-        {
-            return null;
-        }
         String bestKey = null;
         int bestOffset = Integer.MAX_VALUE;
         for (Map.Entry<String, NavigableMap<Integer, Integer>> m : maps.entrySet())

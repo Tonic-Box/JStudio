@@ -10,5 +10,7 @@ public final class ColumnWidths
 
     public static final int CLASS_NAME = 250;
 
+    public static final int METHOD_NAME = 200;
+
     public static final int STRING_VALUE = 400;
 }

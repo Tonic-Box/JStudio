@@ -4,6 +4,7 @@ import com.tonic.ui.theme.JStudioTheme;
 
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 
+import javax.swing.text.BadLocationException;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
@@ -11,7 +12,6 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.geom.Rectangle2D;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -41,16 +41,6 @@ public final class UsageLensOverlay
     }
 
     /**
-     * Tells whether there are no lenses to paint.
-     *
-     * @return true when there are no lenses
-     */
-    public boolean isEmpty()
-    {
-        return entries.isEmpty();
-    }
-
-    /**
      * Finds the lens under a point.
      *
      * @param p the point in text area coordinates
@@ -69,7 +59,7 @@ public final class UsageLensOverlay
     }
 
     /**
-     * Paints all lenses and records their bounds for hit-testing; call after the text area's own painting.
+     * Paints the lenses in sight and records their bounds for hit-testing; call after the text area's own painting.
      *
      * @param g the graphics to paint with
      * @param textArea the text area the lenses sit over
@@ -88,9 +78,16 @@ public final class UsageLensOverlay
         g.setFont(lensFont);
         g.setColor(JStudioTheme.getTextSecondary());
 
-        List<UsageLens.LensEntry> snapshot = new ArrayList<>(entries);
-        for (UsageLens.LensEntry entry : snapshot)
+        Rectangle visible = textArea.getVisibleRect();
+        int firstLine = lineAt(textArea, visible.y) - 1;
+        int lastLine = lineAt(textArea, visible.y + visible.height) + 1;
+        for (UsageLens.LensEntry entry : entries)
         {
+            entry.hitBox = null;
+            if (entry.anchorLine < firstLine || entry.anchorLine > lastLine)
+            {
+                continue;
+            }
             try
             {
                 paintEntry(g, textArea, entry, lensMetrics, textMetrics);
@@ -99,6 +96,18 @@ public final class UsageLensOverlay
             {
                 entry.hitBox = null;
             }
+        }
+    }
+
+    private static int lineAt(RSyntaxTextArea textArea, int y)
+    {
+        try
+        {
+            return textArea.getLineOfOffset(textArea.viewToModel2D(new Point(0, y)));
+        }
+        catch (BadLocationException e)
+        {
+            throw new IllegalStateException(e);
         }
     }
 

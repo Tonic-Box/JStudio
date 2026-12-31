@@ -14,6 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tonic.yabr.builder.ClassBuilder;
 import com.tonic.model.ProjectModel;
+import com.tonic.plugin.analyses.AnalysisApiImpl;
+import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ClassPool;
 import com.tonic.plugin.api.AnalysisApi;
 import com.tonic.plugin.api.ProjectApi;
@@ -43,7 +45,8 @@ class PluginApiSemanticsTest
         project.addClass(ClassBuilder.create("a/b/Api").access(ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT).interfaces("a/b/Root").build());
         project.addClass(ClassBuilder.create("a/b/Root").access(ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT).build());
         project.addClass(ClassBuilder.create("a/b/c/Deeper").access(ACC_PUBLIC).superClass("a/b/Target").build());
-        project.addClass(ClassBuilder.create("x/BarTarget").access(ACC_PUBLIC).addMethod(ACC_PUBLIC | ACC_STATIC, "callInt", "()V").code().iconst(1).invokestatic("a/b/Target", "foo", "(I)V").vreturn().end().end().addMethod(ACC_PUBLIC | ACC_STATIC, "callLong", "()V").code().lconst(1).invokestatic("a/b/Target", "foo", "(J)V").vreturn().end().end().build(project.getClassPool()));
+        project.addClass(ClassBuilder.create("a/b/Target$Inner").access(ACC_PUBLIC).addMethod(ACC_PUBLIC | ACC_STATIC, "make", "()V").code().vreturn().end().end().build());
+        project.addClass(ClassBuilder.create("x/BarTarget").access(ACC_PUBLIC).addMethod(ACC_PUBLIC | ACC_STATIC, "callInt", "()V").code().iconst(1).invokestatic("a/b/Target", "foo", "(I)V").vreturn().end().end().addMethod(ACC_PUBLIC | ACC_STATIC, "callLong", "()V").code().lconst(1).invokestatic("a/b/Target", "foo", "(J)V").vreturn().end().end().addMethod(ACC_PUBLIC | ACC_STATIC, "outer", "()V").code().invokestatic("x/BarTarget", "callInt", "()V").invokestatic("a/b/Target$Inner", "make", "()V").vreturn().end().end().build(project.getClassPool()));
     }
 
     @Test
@@ -54,7 +57,7 @@ class PluginApiSemanticsTest
 
         List<String> dotted = api.getClassesInPackage("a.b").stream().map(ProjectApi.ClassInfo::getName).sorted().collect(Collectors.toList());
 
-        assertEquals(List.of("a/b/Api", "a/b/Root", "a/b/Target"), dotted);
+        assertEquals(List.of("a/b/Api", "a/b/Root", "a/b/Target", "a/b/Target$Inner"), dotted);
         assertEquals(dotted.size(), api.getClassesInPackage("a/b").size());
     }
 
@@ -114,7 +117,43 @@ class PluginApiSemanticsTest
 
         assertEquals(1, patterns.findFieldAccess("a/b/*", "cou*").size());
         assertEquals(0, patterns.findFieldAccess("x/*", "count").size());
-        assertEquals(2, patterns.findMethodCalls("a/b/Tar*", "foo").size());
+        assertEquals(2, patterns.findMethodCalls("a.b.Tar*", "foo").size());
+        assertEquals(1, patterns.findMethodCalls("a/b/Target$In*", "make").size());
+        assertEquals(0, patterns.findMethodCalls("a/b/Target.In*", "make").size());
+    }
+
+    @Test
+    @DisplayName("a call chain leads from one method to the other")
+    void callChain()
+    {
+        AnalysisApi.CallGraphApi calls = new AnalysisApiImpl(project).getCallGraph();
+
+        assertEquals(List.of("x/BarTarget.outer", "x/BarTarget.callInt", "a/b/Target.foo"), calls.getCallChain("x.BarTarget", "outer", "a.b.Target", "foo"));
+        assertTrue(calls.getCallChain("a.b.Target", "foo", "x.BarTarget", "outer").isEmpty());
+    }
+
+    @Test
+    @DisplayName("a value from outside is followed to where it leaves the method")
+    void taint()
+    {
+        AnalysisApi.DataFlowApi flows = new AnalysisApiImpl(project).getDataFlow();
+
+        List<AnalysisApi.TaintFlow> found = flows.trackTaint("a/b/Target", "touch", "()I");
+
+        assertTrue(found.stream().anyMatch(flow -> flow.getSource().getType().equals("FIELD_LOAD") && flow.getSink().getType().equals("RETURN")));
+        assertTrue(flows.analyze("a/b/Target", "missing", "()I").isEmpty());
+    }
+
+    @Test
+    @DisplayName("annotations are found on classes and members, visible at run time or not")
+    void annotations() throws Exception
+    {
+        project.addClass(new ClassFile(PluginApiSemanticsTest.class.getResourceAsStream("PluginApiSemanticsTest.class")));
+
+        List<AnalysisApi.PatternMatch> found = new AnalysisApiImpl(project).getPatterns().findAnnotations("org.junit.jupiter.api.Display*");
+
+        assertTrue(found.stream().anyMatch(match -> match.getMetadata().get("target").equals("class")));
+        assertTrue(found.stream().anyMatch(match -> match.getMethodName().equals("annotations")));
     }
 
     @Test

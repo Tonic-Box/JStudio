@@ -5,6 +5,7 @@ import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.theme.Icons;
 import lombok.Getter;
 
+import java.lang.reflect.Modifier;
 import javax.swing.Icon;
 import javax.swing.tree.DefaultMutableTreeNode;
 
@@ -64,16 +65,8 @@ public class MethodRootNode extends DefaultMutableTreeNode
 
     private String formatAccessFlags()
     {
-        StringBuilder sb = new StringBuilder();
-        if ((accessFlags & 0x0001) != 0) sb.append("public ");
-        if ((accessFlags & 0x0002) != 0) sb.append("private ");
-        if ((accessFlags & 0x0004) != 0) sb.append("protected ");
-        if ((accessFlags & 0x0008) != 0) sb.append("static ");
-        if ((accessFlags & 0x0010) != 0) sb.append("final ");
-        if ((accessFlags & 0x0020) != 0) sb.append("synchronized ");
-        if ((accessFlags & 0x0100) != 0) sb.append("native ");
-        if ((accessFlags & 0x0400) != 0) sb.append("abstract ");
-        return sb.toString();
+        String modifiers = Modifier.toString(accessFlags & Modifier.methodModifiers());
+        return modifiers.isEmpty() ? "" : modifiers + " ";
     }
 
     private String formatMethodDesc()

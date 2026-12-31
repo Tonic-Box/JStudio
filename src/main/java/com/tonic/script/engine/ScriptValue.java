@@ -1,19 +1,19 @@
 package com.tonic.script.engine;
 
-import lombok.Getter;
-
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
+import lombok.Getter;
 
-/** An immutable runtime value of the script interpreter: a type tag and the Java value behind it; objects and arrays wrap mutable Java collections. */
-@Getter
-public class ScriptValue
+/** A value of a running script. */
+public final class ScriptValue
 {
 
-    /** The script value types. */
+    /** The kinds of values. */
     public enum Type
     {
         NULL,
@@ -26,6 +26,13 @@ public class ScriptValue
         NATIVE
     }
 
+    public static final ScriptValue NULL = new ScriptValue(Type.NULL, null);
+    public static final ScriptValue TRUE = new ScriptValue(Type.BOOLEAN, true);
+    public static final ScriptValue FALSE = new ScriptValue(Type.BOOLEAN, false);
+
+    private static final int TEXT_DEPTH = 3;
+
+    @Getter
     private final Type type;
     private final Object value;
 
@@ -35,50 +42,71 @@ public class ScriptValue
         this.value = value;
     }
 
-    public static final ScriptValue NULL = new ScriptValue(Type.NULL, null);
-    public static final ScriptValue TRUE = new ScriptValue(Type.BOOLEAN, true);
-    public static final ScriptValue FALSE = new ScriptValue(Type.BOOLEAN, false);
-
     /**
-     * Converts a Java value to the matching script value: null, booleans, numbers, strings, functions, and lists and maps with their elements converted the same way, with anything else wrapped as native.
+     * Turns a Java value into a script value.
      *
-     * @param value the Java value, or null
-     * @return the script value; a script value is returned as is, lists and maps are copied
+     * @param value the value; collections and maps are copied, and what scripts have no type for is kept as it is
+     * @return the script value
      */
     public static ScriptValue of(Object value)
     {
-        if (value == null) return NULL;
-        if (value instanceof ScriptValue) return (ScriptValue) value;
-        if (value instanceof Boolean) return (Boolean) value ? TRUE : FALSE;
-        if (value instanceof Number) return number(((Number) value).doubleValue());
-        if (value instanceof String) return string((String) value);
-        if (value instanceof ScriptFunction) return function((ScriptFunction) value);
-        if (value instanceof List)
+        if (value == null)
         {
-            List<ScriptValue> items = new ArrayList<>();
-            for (Object item : (List<?>) value)
-            {
-                items.add(of(item));
-            }
-            return array(items);
+            return NULL;
+        }
+        if (value instanceof ScriptValue)
+        {
+            return (ScriptValue) value;
+        }
+        if (value instanceof Boolean)
+        {
+            return bool((Boolean) value);
+        }
+        if (value instanceof Number)
+        {
+            return number((Number) value);
+        }
+        if (value instanceof CharSequence || value instanceof Character)
+        {
+            return string(value.toString());
+        }
+        if (value instanceof ScriptFunction)
+        {
+            return new ScriptValue(Type.FUNCTION, value);
+        }
+        if (value instanceof ScriptObject)
+        {
+            return new ScriptValue(Type.OBJECT, value);
+        }
+        if (value instanceof Collection)
+        {
+            return new ScriptValue(Type.ARRAY, listOf((Collection<?>) value));
         }
         if (value instanceof Map)
         {
-            Map<String, ScriptValue> props = new LinkedHashMap<>();
-            for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet())
-            {
-                props.put(String.valueOf(entry.getKey()), of(entry.getValue()));
-            }
-            return object(props);
+            ScriptObject object = new ScriptObject();
+            ((Map<?, ?>) value).forEach((name, member) -> object.value(String.valueOf(name), member));
+            return of(object);
         }
-        return native_(value);
+        return new ScriptValue(Type.NATIVE, value);
     }
 
     /**
-     * Gets the shared boolean value.
+     * Turns Java values into script values.
+     *
+     * @param values the values
+     * @return a new list that can be changed
+     */
+    public static List<ScriptValue> listOf(Collection<?> values)
+    {
+        return values.stream().map(ScriptValue::of).collect(Collectors.toCollection(ArrayList::new));
+    }
+
+    /**
+     * Gives a boolean value.
      *
      * @param value the boolean
-     * @return TRUE or FALSE
+     * @return the script value
      */
     public static ScriptValue bool(boolean value)
     {
@@ -86,21 +114,27 @@ public class ScriptValue
     }
 
     /**
-     * Creates a number value.
+     * Gives a number value.
      *
      * @param value the number
-     * @return the value
+     * @return the script value
      */
     public static ScriptValue number(double value)
     {
         return new ScriptValue(Type.NUMBER, value);
     }
 
+    private static ScriptValue number(Number value)
+    {
+        boolean exact = !(value instanceof Long) || (long) value.doubleValue() == value.longValue();
+        return exact ? number(value.doubleValue()) : new ScriptValue(Type.NUMBER, value);
+    }
+
     /**
-     * Creates a string value.
+     * Gives a string value.
      *
-     * @param value the text
-     * @return the value
+     * @param value the string
+     * @return the script value
      */
     public static ScriptValue string(String value)
     {
@@ -108,401 +142,252 @@ public class ScriptValue
     }
 
     /**
-     * Creates a function value.
+     * Makes an array value over a list.
      *
-     * @param func the function
-     * @return the value
+     * @param elements the elements, which the script can change
+     * @return the script value
      */
-    public static ScriptValue function(ScriptFunction func)
+    public static ScriptValue array(List<ScriptValue> elements)
     {
-        return new ScriptValue(Type.FUNCTION, func);
+        return new ScriptValue(Type.ARRAY, elements);
     }
 
-    /**
-     * Creates an object value backed by the given map, not a copy.
-     *
-     * @param props the properties by name
-     * @return the value
-     */
-    public static ScriptValue object(Map<String, ScriptValue> props)
-    {
-        return new ScriptValue(Type.OBJECT, props);
-    }
-
-    /**
-     * Creates an array value backed by the given list, not a copy.
-     *
-     * @param items the elements
-     * @return the value
-     */
-    public static ScriptValue array(List<ScriptValue> items)
-    {
-        return new ScriptValue(Type.ARRAY, items);
-    }
-
-    /**
-     * Wraps a Java object as a native value.
-     *
-     * @param obj the object
-     * @return the value
-     */
-    public static ScriptValue native_(Object obj)
-    {
-        return new ScriptValue(Type.NATIVE, obj);
-    }
-
-    /**
-     * Tells whether the value is null.
-     *
-     * @return true for that type
-     */
+    /** @return whether this is the null value */
     public boolean isNull()
     {
         return type == Type.NULL;
     }
 
-    /**
-     * Tells whether the value is a boolean.
-     *
-     * @return true for that type
-     */
+    /** @return whether this is a boolean */
     public boolean isBoolean()
     {
         return type == Type.BOOLEAN;
     }
 
-    /**
-     * Tells whether the value is a number.
-     *
-     * @return true for that type
-     */
+    /** @return whether this is a number */
     public boolean isNumber()
     {
         return type == Type.NUMBER;
     }
 
-    /**
-     * Tells whether the value is a string.
-     *
-     * @return true for that type
-     */
+    /** @return whether this is a string */
     public boolean isString()
     {
         return type == Type.STRING;
     }
 
-    /**
-     * Tells whether the value is a function.
-     *
-     * @return true for that type
-     */
+    /** @return whether this is a function */
     public boolean isFunction()
     {
         return type == Type.FUNCTION;
     }
 
-    /**
-     * Tells whether the value is an object.
-     *
-     * @return true for that type
-     */
+    /** @return whether this is an object with members */
     public boolean isObject()
     {
         return type == Type.OBJECT;
     }
 
-    /**
-     * Tells whether the value is an array.
-     *
-     * @return true for that type
-     */
+    /** @return whether this is an array */
     public boolean isArray()
     {
         return type == Type.ARRAY;
     }
 
-    /**
-     * Tells whether the value is a wrapped Java object.
-     *
-     * @return true for that type
-     */
-    public boolean isNative()
-    {
-        return type == Type.NATIVE;
-    }
-
-    /**
-     * Converts the value to a boolean the way JavaScript does.
-     *
-     * @return false for null, false, zero and the empty string; true otherwise
-     */
+    /** @return the value as a condition: null, zero, a number that is none and the empty string are false */
     public boolean asBoolean()
     {
-        if (type == Type.BOOLEAN) return (Boolean) value;
-        if (type == Type.NULL) return false;
-        if (type == Type.NUMBER) return ((Double) value) != 0;
-        if (type == Type.STRING) return !((String) value).isEmpty();
-        return true;
+        switch (type)
+        {
+            case NULL:
+                return false;
+            case BOOLEAN:
+                return (Boolean) value;
+            case NUMBER:
+                return (Double) value != 0 && !((Double) value).isNaN();
+            case STRING:
+                return !((String) value).isEmpty();
+            default:
+                return true;
+        }
     }
 
-    /**
-     * Converts the value to a number.
-     *
-     * @return the number, 1 or 0 for booleans, the parsed value of a string, or NaN when it cannot be converted
-     */
+    /** @return the value as a number, not a number where it is none */
     public double asNumber()
     {
-        if (type == Type.NUMBER) return (Double) value;
-        if (type == Type.BOOLEAN) return (Boolean) value ? 1 : 0;
-        if (type == Type.STRING)
+        switch (type)
         {
-            try
-            {
-                return Double.parseDouble((String) value);
-            }
-            catch (NumberFormatException e)
-            {
+            case NUMBER:
+                return ((Number) value).doubleValue();
+            case BOOLEAN:
+                return (Boolean) value ? 1 : 0;
+            case STRING:
+                return parse((String) value);
+            default:
                 return Double.NaN;
-            }
         }
-        return Double.NaN;
+    }
+
+    private static double parse(String text)
+    {
+        try
+        {
+            return Double.parseDouble(text);
+        }
+        catch (NumberFormatException e)
+        {
+            return Double.NaN;
+        }
     }
 
     /**
-     * Converts the value to display text; whole numbers print without a decimal point.
+     * Gives the value as an int.
      *
-     * @return the text, with placeholders such as [Object] for functions, objects and arrays
+     * @return the number without its fraction
+     * @throws ScriptException if the value is not a number an int can hold
      */
+    public int asInt()
+    {
+        long number = asLong();
+        if (number != (int) number)
+        {
+            throw new ScriptException("Expected an int, but got " + describe());
+        }
+        return (int) number;
+    }
+
+    /**
+     * Gives the value as a long, all its digits included.
+     *
+     * @return the number without its fraction
+     * @throws ScriptException if the value is not a number a long can hold
+     */
+    public long asLong()
+    {
+        if (value instanceof Long)
+        {
+            return (Long) value;
+        }
+        double number = asNumber();
+        if (Double.isNaN(number) || Math.abs(number) > Long.MAX_VALUE)
+        {
+            throw new ScriptException("Expected a whole number, but got " + describe());
+        }
+        return (long) number;
+    }
+
+    /** @return the number as the smallest of Integer, Long and Double that holds it */
+    public Number asExactNumber()
+    {
+        if (value instanceof Long)
+        {
+            return (Long) value;
+        }
+        double number = asNumber();
+        if (number == (int) number)
+        {
+            return (int) number;
+        }
+        return number == (long) number && Math.abs(number) < Long.MAX_VALUE ? (Number) (long) number : (Number) number;
+    }
+
+    /** @return the value as text */
     public String asString()
     {
-        if (type == Type.STRING) return (String) value;
-        if (type == Type.NULL) return "null";
-        if (type == Type.BOOLEAN) return value.toString();
-        if (type == Type.NUMBER)
+        return text(0);
+    }
+
+    private String text(int depth)
+    {
+        switch (type)
         {
-            double d = (Double) value;
-            if (d == (long) d) return String.valueOf((long) d);
-            return String.valueOf(d);
+            case STRING:
+                return depth == 0 ? (String) value : "\"" + value + "\"";
+            case NUMBER:
+                return asExactNumber().toString();
+            case FUNCTION:
+                return "[function]";
+            case ARRAY:
+                return depth == TEXT_DEPTH ? "[...]" : asArray().stream().map(element -> element.text(depth + 1)).collect(Collectors.joining(", ", "[", "]"));
+            case OBJECT:
+                return asObject().getOrigin() != null ? asObject().getOrigin().toString() : depth == TEXT_DEPTH ? "{...}" : members(depth);
+            default:
+                return String.valueOf(value);
         }
-        if (type == Type.FUNCTION) return "[Function]";
-        if (type == Type.OBJECT) return "[Object]";
-        if (type == Type.ARRAY) return "[Array]";
-        if (type == Type.NATIVE) return value.toString();
-        return "undefined";
+    }
+
+    private String members(int depth)
+    {
+        ScriptObject object = asObject();
+        return object.names().stream().filter(name -> !object.get(name).isFunction()).map(name -> name + ": " + object.get(name).text(depth + 1)).collect(Collectors.joining(", ", "{", "}"));
     }
 
     /**
-     * Gets the function this value holds.
+     * Gives the function.
      *
      * @return the function
-     * @throws RuntimeException if the value is not a function
+     * @throws ScriptException if the value is not a function
      */
     public ScriptFunction asFunction()
     {
-        if (type == Type.FUNCTION) return (ScriptFunction) value;
-        throw new RuntimeException("Value is not a function: " + this);
+        return (ScriptFunction) require(Type.FUNCTION, "a function");
     }
 
     /**
-     * Gets the property map this value holds.
+     * Gives the object.
      *
-     * @return the live property map
-     * @throws RuntimeException if the value is not an object
+     * @return the object itself, so changes to it are seen by the script
+     * @throws ScriptException if the value is not an object
      */
-    @SuppressWarnings("unchecked")
-    public Map<String, ScriptValue> asObject()
+    public ScriptObject asObject()
     {
-        if (type == Type.OBJECT) return (Map<String, ScriptValue>) value;
-        throw new RuntimeException("Value is not an object: " + this);
+        return (ScriptObject) require(Type.OBJECT, "an object");
     }
 
     /**
-     * Gets the element list this value holds.
+     * Gives the array.
      *
-     * @return the live element list
-     * @throws RuntimeException if the value is not an array
+     * @return the list itself, so changes to it are seen by the script
+     * @throws ScriptException if the value is not an array
      */
     @SuppressWarnings("unchecked")
     public List<ScriptValue> asArray()
     {
-        if (type == Type.ARRAY) return (List<ScriptValue>) value;
-        throw new RuntimeException("Value is not an array: " + this);
+        return (List<ScriptValue>) require(Type.ARRAY, "an array");
     }
 
-    /**
-     * Gets the wrapped Java object as a given type.
-     *
-     * @param <T> the expected type
-     * @param clazz the expected type
-     * @return the object
-     * @throws RuntimeException if the value is not native or not of that type
-     */
-    @SuppressWarnings("unchecked")
-    public <T> T asNative(Class<T> clazz)
+    private Object require(Type wanted, String name)
     {
-        if (type == Type.NATIVE && clazz.isInstance(value))
+        if (type != wanted)
         {
-            return (T) value;
+            throw new ScriptException("Expected " + name + ", but got " + describe());
         }
-        throw new RuntimeException("Value is not a " + clazz.getSimpleName() + ": " + this);
-    }
-
-    /** @return the Java value behind this script value */
-    public Object unwrap()
-    {
         return value;
     }
 
     /**
-     * Reads a property: an object entry, or length on a string or array.
+     * Gives the Java object the value holds or stands for.
      *
-     * @param name the property name
-     * @return the property value, or null when there is none
+     * @param <T> the wanted type
+     * @param wanted the wanted type
+     * @return the object, or null when the value has none of that type
      */
-    public ScriptValue getProperty(String name)
+    public <T> T asJava(Class<T> wanted)
     {
-        if (type == Type.OBJECT)
-        {
-            Map<String, ScriptValue> props = asObject();
-            return props.getOrDefault(name, NULL);
-        }
-        if (type == Type.STRING)
-        {
-            String s = (String) value;
-            if ("length".equals(name)) return number(s.length());
-        }
-        if (type == Type.ARRAY)
-        {
-            List<?> arr = (List<?>) value;
-            if ("length".equals(name)) return number(arr.size());
-        }
-        return NULL;
+        Object held = type == Type.OBJECT ? asObject().getOrigin() : value;
+        return wanted.isInstance(held) ? wanted.cast(held) : null;
     }
 
-    /**
-     * Sets an object property; does nothing on other types.
-     *
-     * @param name the property name
-     * @param val the new value
-     */
-    public void setProperty(String name, ScriptValue val)
+    /** @return what the value is, for messages */
+    public String describe()
     {
-        if (type == Type.OBJECT)
-        {
-            asObject().put(name, val);
-        }
+        return type == Type.NULL ? "null" : typeName() + " " + text(1);
     }
 
-    /**
-     * Adds two values: concatenates as strings if either is a string, otherwise adds as numbers.
-     *
-     * @param left the left operand
-     * @param right the right operand
-     * @return the sum or concatenation
-     */
-    public static ScriptValue add(ScriptValue left, ScriptValue right)
+    /** @return the name scripts know the value's type by */
+    public String typeName()
     {
-        if (left.isString() || right.isString())
-        {
-            return string(left.asString() + right.asString());
-        }
-        return number(left.asNumber() + right.asNumber());
-    }
-
-    /**
-     * Subtracts two values as numbers.
-     *
-     * @param left the left operand
-     * @param right the right operand
-     * @return the numeric result, NaN when an operand is not numeric
-     */
-    public static ScriptValue subtract(ScriptValue left, ScriptValue right)
-    {
-        return number(left.asNumber() - right.asNumber());
-    }
-
-    /**
-     * Multiplies two values as numbers.
-     *
-     * @param left the left operand
-     * @param right the right operand
-     * @return the numeric result, NaN when an operand is not numeric
-     */
-    public static ScriptValue multiply(ScriptValue left, ScriptValue right)
-    {
-        return number(left.asNumber() * right.asNumber());
-    }
-
-    /**
-     * Divides two values as numbers.
-     *
-     * @param left the left operand
-     * @param right the right operand
-     * @return the numeric result, NaN when an operand is not numeric
-     */
-    public static ScriptValue divide(ScriptValue left, ScriptValue right)
-    {
-        return number(left.asNumber() / right.asNumber());
-    }
-
-    /**
-     * Takes the floating-point remainder of two values as numbers.
-     *
-     * @param left the dividend
-     * @param right the divisor
-     * @return the remainder, NaN when an operand is not numeric
-     */
-    public static ScriptValue modulo(ScriptValue left, ScriptValue right)
-    {
-        return number(left.asNumber() % right.asNumber());
-    }
-
-    /**
-     * Negates a value as a number.
-     *
-     * @param val the operand
-     * @return the negated number
-     */
-    public static ScriptValue negate(ScriptValue val)
-    {
-        return number(-val.asNumber());
-    }
-
-    /**
-     * Negates a value as a boolean.
-     *
-     * @param val the operand
-     * @return the logical complement
-     */
-    public static ScriptValue not(ScriptValue val)
-    {
-        return bool(!val.asBoolean());
-    }
-
-    /**
-     * Compares two values strictly: same type and equal Java values.
-     *
-     * @param left the first value
-     * @param right the second value
-     * @return true when they are equal
-     */
-    public static boolean equals(ScriptValue left, ScriptValue right)
-    {
-        if (left.type != right.type) return false;
-        if (left.isNull()) return right.isNull();
-        return Objects.equals(left.value, right.value);
-    }
-
-    /**
-     * Orders two values as numbers.
-     *
-     * @param left the first value
-     * @param right the second value
-     * @return negative, zero or positive as left is less than, equal to or greater than right
-     */
-    public static int compare(ScriptValue left, ScriptValue right)
-    {
-        return Double.compare(left.asNumber(), right.asNumber());
+        return type.name().toLowerCase(Locale.ROOT);
     }
 
     @Override
@@ -512,13 +397,9 @@ public class ScriptValue
     }
 
     @Override
-    public boolean equals(Object obj)
+    public boolean equals(Object other)
     {
-        if (obj instanceof ScriptValue)
-        {
-            return equals(this, (ScriptValue) obj);
-        }
-        return false;
+        return other instanceof ScriptValue && type == ((ScriptValue) other).type && Objects.equals(value, ((ScriptValue) other).value);
     }
 
     @Override

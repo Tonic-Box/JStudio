@@ -24,16 +24,6 @@ public class CompilationResult
     long compilationTimeMs;
 
     /**
-     * Tells whether any diagnostic is an error.
-     *
-     * @return true when at least one error was reported
-     */
-    public boolean hasErrors()
-    {
-        return errors.stream().anyMatch(CompilationError::isError);
-    }
-
-    /**
      * Tells whether any diagnostic is a warning.
      *
      * @return true when at least one warning was reported

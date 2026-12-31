@@ -1,125 +1,84 @@
 package com.tonic.script.engine;
 
-import lombok.Getter;
-
 import java.util.HashMap;
 import java.util.Map;
+import lombok.AllArgsConstructor;
 
-/** A variable scope of the script interpreter, chained to its parent; names can be marked constant. */
-public class ScriptContext
+/** The variables of one scope of a script, inside those of the scope around it. */
+public final class ScriptContext
 {
 
-    @Getter
-    private final ScriptContext parent;
-    private final Map<String, ScriptValue> variables = new HashMap<>();
-    private final Map<String, Boolean> constants = new HashMap<>();
-
-    /** Creates a root scope. */
-    public ScriptContext()
-    {
-        this.parent = null;
-    }
+    private final ScriptContext outer;
+    private final Map<String, Variable> variables = new HashMap<>();
 
     /**
-     * Creates a scope nested in another.
+     * Creates a scope.
      *
-     * @param parent the enclosing scope, or null for a root
+     * @param outer the scope around it, or null for the outermost one
      */
-    public ScriptContext(ScriptContext parent)
+    public ScriptContext(ScriptContext outer)
     {
-        this.parent = parent;
+        this.outer = outer;
     }
 
     /**
-     * Defines or redefines a variable in this scope, shadowing any outer one.
+     * Declares a variable in this scope, hiding one of the same name around it.
      *
-     * @param name the variable name
+     * @param name its name
      * @param value its value
+     * @param constant whether it cannot be assigned again
      */
-    public void define(String name, ScriptValue value)
+    public void declare(String name, ScriptValue value, boolean constant)
     {
-        variables.put(name, value);
-        constants.put(name, false);
+        variables.put(name, new Variable(value, constant));
     }
 
     /**
-     * Defines or redefines a constant in this scope; later assignment through set fails.
+     * Reads a variable.
      *
-     * @param name the constant name
-     * @param value its value
-     */
-    public void defineConstant(String name, ScriptValue value)
-    {
-        variables.put(name, value);
-        constants.put(name, true);
-    }
-
-    /**
-     * Looks a name up in this scope, then outward.
-     *
-     * @param name the variable name
-     * @return its value, or the script null value when no scope defines it
+     * @param name its name
+     * @return its value
+     * @throws ScriptException if it was not declared
      */
     public ScriptValue get(String name)
     {
-        if (variables.containsKey(name))
-        {
-            return variables.get(name);
-        }
-        if (parent != null)
-        {
-            return parent.get(name);
-        }
-        return ScriptValue.NULL;
+        return require(name).value;
     }
 
     /**
-     * Assigns to the nearest scope defining the name, or defines it here when none does.
+     * Assigns a variable.
      *
-     * @param name the variable name
+     * @param name its name
      * @param value the new value
-     * @throws RuntimeException if the nearest definition is a constant
+     * @throws ScriptException if it was not declared or is a constant
      */
     public void set(String name, ScriptValue value)
     {
-        ScriptContext scope = findScope(name);
-
-        if (scope != null)
+        Variable variable = require(name);
+        if (variable.constant)
         {
-            if (scope.constants.getOrDefault(name, false))
+            throw new ScriptException("'" + name + "' is a constant and cannot be assigned");
+        }
+        variable.value = value;
+    }
+
+    private Variable require(String name)
+    {
+        for (ScriptContext scope = this; scope != null; scope = scope.outer)
+        {
+            Variable variable = scope.variables.get(name);
+            if (variable != null)
             {
-                throw new RuntimeException("Cannot reassign constant: " + name);
+                return variable;
             }
-            scope.variables.put(name, value);
         }
-        else
-        {
-            variables.put(name, value);
-            constants.put(name, false);
-        }
+        throw new ScriptException("'" + name + "' is not defined");
     }
 
-    private ScriptContext findScope(String name)
+    @AllArgsConstructor
+    private static final class Variable
     {
-        if (variables.containsKey(name))
-        {
-            return this;
-        }
-        if (parent != null)
-        {
-            return parent.findScope(name);
-        }
-        return null;
+        private ScriptValue value;
+        private final boolean constant;
     }
-
-    /**
-     * Creates a scope nested in this one.
-     *
-     * @return the new scope
-     */
-    public ScriptContext child()
-    {
-        return new ScriptContext(this);
-    }
-
 }

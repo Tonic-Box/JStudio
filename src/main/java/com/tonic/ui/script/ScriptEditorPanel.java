@@ -1,648 +1,442 @@
 package com.tonic.ui.script;
 
-import com.tonic.live.LiveSession;
-import com.tonic.ui.core.component.ThemedJPanel;
-import com.tonic.ui.core.constants.UIConstants;
-import com.tonic.ui.live.LiveAttachService;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
-import com.tonic.service.ProjectService;
-import com.tonic.script.engine.*;
+import com.tonic.script.run.ScriptLanguage;
+import com.tonic.script.run.ScriptLaunch;
+import com.tonic.script.run.ScriptTarget;
+import com.tonic.script.store.Script;
 import com.tonic.script.store.ScriptStore;
-import com.tonic.ui.theme.*;
-
+import com.tonic.service.ProjectService;
+import com.tonic.service.live.LiveProject;
+import com.tonic.ui.bottom.ScriptConsolePanel;
+import com.tonic.ui.core.SwingWorkers;
+import com.tonic.ui.core.component.ThemedJPanel;
+import com.tonic.ui.core.component.ThemedJScrollPane;
+import com.tonic.ui.core.component.WrapLayout;
+import com.tonic.ui.core.constants.UIConstants;
+import com.tonic.ui.editor.source.JavaEditorFactory;
+import com.tonic.ui.file.FileDialogs;
+import com.tonic.service.live.LiveAttachService;
+import com.tonic.ui.theme.Icons;
+import com.tonic.util.Failures;
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.FlowLayout;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.stream.Collectors;
+import javax.swing.DefaultListCellRenderer;
+import javax.swing.DefaultListModel;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JOptionPane;
+import javax.swing.JSplitPane;
+import javax.swing.KeyStroke;
+import javax.swing.ListSelectionModel;
+import javax.swing.SwingUtilities;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
-import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
-import org.fife.ui.rsyntaxtextarea.SyntaxScheme;
-import org.fife.ui.rsyntaxtextarea.Token;
 import org.fife.ui.rtextarea.RTextScrollPane;
 
-import javax.swing.*;
-import javax.swing.border.EmptyBorder;
-import javax.swing.filechooser.FileNameExtensionFilter;
-import java.awt.*;
-import java.awt.event.ActionListener;
-import java.io.File;
-
-/** The script editor: a library of built-in and user scripts, a code editor, run targets and a console. */
-public class ScriptEditorPanel extends ThemedJPanel implements ThemeChangeListener
+/** The script editor: the scripts that come with JStudio and the user's own, the source of the open one, what it is run on and what it writes. */
+public final class ScriptEditorPanel extends ThemedJPanel
 {
 
-    private RSyntaxTextArea codeEditor;
-    private RTextScrollPane editorScrollPane;
-    private JTextArea consoleOutput;
-    private JComboBox<Script.Mode> modeComboBox;
-    private JComboBox<String> targetComboBox;
-    private JComboBox<ClassEntryModel> classComboBox;
-    private JComboBox<MethodEntryModel> methodComboBox;
-    private JLabel statusLabel;
-    private JList<Script> scriptList;
-    private DefaultListModel<Script> scriptListModel;
+    private final DefaultListModel<Script> scripts = new DefaultListModel<>();
+    private final JList<Script> scriptList = new JList<>(scripts);
+    private final transient List<Script> examples = ScriptExamples.load();
+    private final JComboBox<ScriptLanguage> languageChoice = new JComboBox<>(ScriptLanguage.values());
+    private final ScriptTargetPicker targetPicker = new ScriptTargetPicker();
+    private final RSyntaxTextArea editor = JavaEditorFactory.createEditor(true);
+    private final RTextScrollPane editorScroll = JavaEditorFactory.createScrollPane(editor);
+    private final ScriptConsolePanel console = new ScriptConsolePanel();
+    private final JButton runButton = new JButton("Run", Icons.getIcon("play"));
+    private transient Script open;
+    private ScriptHelpDialog help;
 
-    private Script currentScript;
-    private Runnable onTransformComplete;
-
-    /** Builds the panel with an empty untitled AST script. */
+    /** Creates the editor with a new script in it. */
     public ScriptEditorPanel()
     {
-        super(BackgroundStyle.TERTIARY, new BorderLayout());
-        this.currentScript = new Script("Untitled", Script.Mode.AST, "");
+        super(BackgroundStyle.SECONDARY, new BorderLayout());
 
-        JSplitPane mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
-        mainSplit.setDividerLocation(200);
-        mainSplit.setBorder(null);
-
-        mainSplit.setLeftComponent(createLibraryPanel());
-
-        JSplitPane editorSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT);
-        editorSplit.setDividerLocation(400);
-        editorSplit.setBorder(null);
-
-        editorSplit.setTopComponent(createEditorPanel());
-        editorSplit.setBottomComponent(createConsolePanel());
-
-        mainSplit.setRightComponent(editorSplit);
-
+        JSplitPane editorAndConsole = new JSplitPane(JSplitPane.VERTICAL_SPLIT, editorScroll, console);
+        editorAndConsole.setDividerLocation(400);
+        editorAndConsole.setResizeWeight(0.7);
+        JSplitPane all = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, createLibrary(), editorAndConsole);
+        all.setDividerLocation(220);
         add(createToolbar(), BorderLayout.NORTH);
-        add(mainSplit, BorderLayout.CENTER);
-        add(createStatusBar(), BorderLayout.SOUTH);
+        add(all, BorderLayout.CENTER);
 
-        loadBuiltInScripts();
-        applySyntaxColors();
+        registerKeyboardAction(event -> save(), KeyStroke.getKeyStroke(KeyEvent.VK_S, InputEvent.CTRL_DOWN_MASK), JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+        registerKeyboardAction(event -> run(), KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.CTRL_DOWN_MASK), JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+        examples.forEach(scripts::addElement);
+        add(ScriptExamples.template(ScriptLanguage.JSTUDIO));
+        reload(null);
     }
 
-    @Override
-    public void onThemeChanged(Theme newTheme)
+    private JComponent createLibrary()
     {
-        applySyntaxColors();
-        updateEditorColors();
-    }
-
-    private void applySyntaxColors()
-    {
-        if (codeEditor == null) return;
-
-        Theme theme = ThemeManager.getInstance().getCurrentTheme();
-        SyntaxScheme scheme = codeEditor.getSyntaxScheme();
-
-        scheme.getStyle(Token.RESERVED_WORD).foreground = theme.getJavaKeyword();
-        scheme.getStyle(Token.RESERVED_WORD_2).foreground = theme.getJavaKeyword();
-        scheme.getStyle(Token.DATA_TYPE).foreground = theme.getJavaType();
-        scheme.getStyle(Token.LITERAL_STRING_DOUBLE_QUOTE).foreground = theme.getJavaString();
-        scheme.getStyle(Token.LITERAL_CHAR).foreground = theme.getJavaString();
-        scheme.getStyle(Token.LITERAL_BACKQUOTE).foreground = theme.getJavaString();
-        scheme.getStyle(Token.LITERAL_NUMBER_DECIMAL_INT).foreground = theme.getJavaNumber();
-        scheme.getStyle(Token.LITERAL_NUMBER_FLOAT).foreground = theme.getJavaNumber();
-        scheme.getStyle(Token.LITERAL_NUMBER_HEXADECIMAL).foreground = theme.getJavaNumber();
-        scheme.getStyle(Token.LITERAL_BOOLEAN).foreground = theme.getJavaConstant();
-        scheme.getStyle(Token.COMMENT_EOL).foreground = theme.getJavaComment();
-        scheme.getStyle(Token.COMMENT_MULTILINE).foreground = theme.getJavaComment();
-        scheme.getStyle(Token.COMMENT_DOCUMENTATION).foreground = theme.getJavaComment();
-        scheme.getStyle(Token.FUNCTION).foreground = theme.getJavaMethod();
-        scheme.getStyle(Token.VARIABLE).foreground = theme.getJavaLocalVar();
-        scheme.getStyle(Token.OPERATOR).foreground = theme.getJavaOperator();
-        scheme.getStyle(Token.SEPARATOR).foreground = theme.getTextPrimary();
-        scheme.getStyle(Token.IDENTIFIER).foreground = theme.getTextPrimary();
-        scheme.getStyle(Token.ANNOTATION).foreground = theme.getJavaAnnotation();
-
-        codeEditor.revalidate();
-        codeEditor.repaint();
-    }
-
-    private void updateEditorColors()
-    {
-        if (codeEditor == null) return;
-
-        Theme theme = ThemeManager.getInstance().getCurrentTheme();
-        codeEditor.setBackground(theme.getBgPrimary());
-        codeEditor.setForeground(theme.getTextPrimary());
-        codeEditor.setCaretColor(theme.getTextPrimary());
-        codeEditor.setCurrentLineHighlightColor(theme.getBgSecondary());
-        codeEditor.setSelectionColor(theme.getSelection());
-
-        if (editorScrollPane != null)
+        scriptList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        scriptList.setCellRenderer(new ScriptRenderer());
+        scriptList.addListSelectionListener(event ->
         {
-            editorScrollPane.getGutter().setBackground(theme.getBgSecondary());
-            editorScrollPane.getGutter().setLineNumberColor(theme.getTextSecondary());
-            editorScrollPane.getGutter().setBorderColor(theme.getBorder());
-        }
+            Script selected = scriptList.getSelectedValue();
+            if (selected != null && selected != open)
+            {
+                show(selected);
+            }
+        });
+        JButton newButton = new JButton("New Script");
+        newButton.addActionListener(event -> add(ScriptExamples.template((ScriptLanguage) languageChoice.getSelectedItem())));
 
-        codeEditor.revalidate();
-        codeEditor.repaint();
+        ThemedJPanel library = new ThemedJPanel(BackgroundStyle.SECONDARY, new BorderLayout());
+        library.add(new ThemedJScrollPane(scriptList), BorderLayout.CENTER);
+        library.add(newButton, BorderLayout.SOUTH);
+        return library;
     }
 
-    private JPanel createToolbar()
+    private JComponent createToolbar()
     {
-        JPanel toolbar = new JPanel(new BorderLayout());
-        toolbar.setBackground(JStudioTheme.getBgSecondary());
-        toolbar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, JStudioTheme.getBorder()));
+        languageChoice.addActionListener(event -> chooseLanguage((ScriptLanguage) languageChoice.getSelectedItem()));
+        runButton.setToolTipText("Run the script (Ctrl+Enter)");
+        runButton.addActionListener(event -> run());
 
-        JPanel selectorsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-        selectorsRow.setBackground(JStudioTheme.getBgSecondary());
+        ThemedJPanel buttons = new ThemedJPanel(BackgroundStyle.SECONDARY, new WrapLayout(FlowLayout.LEFT, UIConstants.SPACING_SMALL, UIConstants.SPACING_TINY));
+        buttons.add(runButton);
+        addButton(buttons, "Save", "save", "Save the script with your scripts, or in the file it was opened from (Ctrl+S)", this::save);
+        addButton(buttons, "Save As...", "save", "Save the script in another file", this::saveAs);
+        addButton(buttons, "Open...", "folder", "Open a script from a file", this::openFile);
+        addButton(buttons, "Help", "info", "What scripts can do", this::showHelp);
+        buttons.add(new JLabel("Language:"));
+        buttons.add(languageChoice);
 
-        selectorsRow.add(new JLabel("Mode:"));
-        modeComboBox = new JComboBox<>(Script.Mode.values());
-        modeComboBox.setSelectedItem(Script.Mode.AST);
-        modeComboBox.addActionListener(e -> currentScript.setMode((Script.Mode) modeComboBox.getSelectedItem()));
-        styleComboBox(modeComboBox);
-        selectorsRow.add(modeComboBox);
-
-        selectorsRow.add(Box.createHorizontalStrut(16));
-
-        selectorsRow.add(new JLabel("Target:"));
-        targetComboBox = new JComboBox<>(new String[]{"Current Method", "Current Class", "All Classes"});
-        styleComboBox(targetComboBox);
-        selectorsRow.add(targetComboBox);
-
-        selectorsRow.add(Box.createHorizontalStrut(16));
-
-        selectorsRow.add(new JLabel("Class:"));
-        classComboBox = new JComboBox<>();
-        classComboBox.setRenderer(new ClassComboRenderer());
-        classComboBox.addActionListener(e -> updateMethodComboBox());
-        styleComboBox(classComboBox);
-        selectorsRow.add(classComboBox);
-
-        selectorsRow.add(new JLabel("Method:"));
-        methodComboBox = new JComboBox<>();
-        methodComboBox.setRenderer(new MethodComboRenderer());
-        styleComboBox(methodComboBox);
-        selectorsRow.add(methodComboBox);
-
-        JPanel buttonsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-        buttonsRow.setBackground(JStudioTheme.getBgSecondary());
-
-        JButton runButton = createToolbarButton("Run", Icons.getIcon("play"), e -> runScript());
-        buttonsRow.add(runButton);
-
-        JButton saveButton = createToolbarButton("Save", Icons.getIcon("save"), e -> saveScript());
-        buttonsRow.add(saveButton);
-
-        JButton loadButton = createToolbarButton("Load", Icons.getIcon("folder"), e -> loadScript());
-        buttonsRow.add(loadButton);
-
-        buttonsRow.add(Box.createHorizontalStrut(16));
-
-        JButton helpButton = createToolbarButton("Help", Icons.getIcon("info"), e -> showDocumentation());
-        buttonsRow.add(helpButton);
-
-        JPanel rows = new JPanel(new GridLayout(2, 1));
-        rows.setBackground(JStudioTheme.getBgSecondary());
-        rows.add(selectorsRow);
-        rows.add(buttonsRow);
-
-        toolbar.add(rows, BorderLayout.CENTER);
-
+        ThemedJPanel toolbar = new ThemedJPanel(BackgroundStyle.SECONDARY, new BorderLayout());
+        toolbar.add(buttons, BorderLayout.NORTH);
+        toolbar.add(targetPicker, BorderLayout.CENTER);
         return toolbar;
     }
 
-    private JPanel createLibraryPanel()
+    private static void addButton(JComponent bar, String text, String icon, String tooltip, Runnable action)
     {
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(JStudioTheme.getBgSecondary());
-        panel.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, JStudioTheme.getBorder()));
+        JButton button = new JButton(text, Icons.getIcon(icon));
+        button.setToolTipText(tooltip);
+        button.addActionListener(event -> action.run());
+        bar.add(button);
+    }
 
-        JLabel header = new JLabel("Scripts");
-        header.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_NORMAL).deriveFont(Font.BOLD));
-        header.setForeground(JStudioTheme.getTextPrimary());
-        header.setBorder(new EmptyBorder(8, 8, 8, 8));
-        panel.add(header, BorderLayout.NORTH);
-
-        scriptListModel = new DefaultListModel<>();
-        scriptList = new JList<>(scriptListModel);
-        scriptList.setBackground(JStudioTheme.getBgSecondary());
-        scriptList.setForeground(JStudioTheme.getTextPrimary());
-        scriptList.setSelectionBackground(JStudioTheme.getSelection());
-        scriptList.setSelectionForeground(JStudioTheme.getTextPrimary());
-        scriptList.setCellRenderer(new ScriptListRenderer());
-        scriptList.addListSelectionListener(e ->
+    private void showHelp()
+    {
+        if (help == null)
         {
-            if (!e.getValueIsAdjusting())
-            {
-                Script selected = scriptList.getSelectedValue();
-                if (selected != null)
-                {
-                    loadScriptToEditor(selected);
-                }
-            }
-        });
-
-        JScrollPane listScroll = new JScrollPane(scriptList);
-        listScroll.setBorder(null);
-        panel.add(listScroll, BorderLayout.CENTER);
-
-        JButton newButton = new JButton("+ New Script");
-        newButton.setBackground(JStudioTheme.getBgTertiary());
-        newButton.setForeground(JStudioTheme.getTextPrimary());
-        newButton.addActionListener(e -> createNewScript());
-        panel.add(newButton, BorderLayout.SOUTH);
-
-        return panel;
-    }
-
-    private JPanel createEditorPanel()
-    {
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(JStudioTheme.getBgTertiary());
-
-        codeEditor = new RSyntaxTextArea();
-        codeEditor.setSyntaxEditingStyle(SyntaxConstants.SYNTAX_STYLE_JAVASCRIPT);
-        codeEditor.setCodeFoldingEnabled(true);
-        codeEditor.setAntiAliasingEnabled(true);
-        codeEditor.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_NORMAL + 1));
-        codeEditor.setBackground(JStudioTheme.getBgPrimary());
-        codeEditor.setForeground(JStudioTheme.getTextPrimary());
-        codeEditor.setCaretColor(JStudioTheme.getTextPrimary());
-        codeEditor.setCurrentLineHighlightColor(JStudioTheme.getBgSecondary());
-        codeEditor.setSelectionColor(JStudioTheme.getSelection());
-
-        codeEditor.setText(getDefaultScriptContent());
-
-        editorScrollPane = new RTextScrollPane(codeEditor);
-        editorScrollPane.setLineNumbersEnabled(true);
-        editorScrollPane.getGutter().setBackground(JStudioTheme.getBgSecondary());
-        editorScrollPane.getGutter().setLineNumberColor(JStudioTheme.getTextSecondary());
-        editorScrollPane.getGutter().setBorderColor(JStudioTheme.getBorder());
-        editorScrollPane.setBorder(null);
-
-        panel.add(editorScrollPane, BorderLayout.CENTER);
-        return panel;
-    }
-
-    private JPanel createConsolePanel()
-    {
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(JStudioTheme.getBgTertiary());
-
-        JLabel header = new JLabel("Console Output");
-        header.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_CODE).deriveFont(Font.BOLD));
-        header.setForeground(JStudioTheme.getTextSecondary());
-        header.setBorder(new EmptyBorder(4, 8, 4, 8));
-        header.setBackground(JStudioTheme.getBgSecondary());
-        header.setOpaque(true);
-        panel.add(header, BorderLayout.NORTH);
-
-        consoleOutput = new JTextArea();
-        consoleOutput.setEditable(false);
-        consoleOutput.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_NORMAL));
-        consoleOutput.setBackground(JStudioTheme.getBgPrimary());
-        consoleOutput.setForeground(JStudioTheme.getTextPrimary());
-        consoleOutput.setCaretColor(JStudioTheme.getTextPrimary());
-
-        JScrollPane scrollPane = new JScrollPane(consoleOutput);
-        scrollPane.setBorder(null);
-        panel.add(scrollPane, BorderLayout.CENTER);
-
-        JButton clearButton = new JButton("Clear");
-        clearButton.setBackground(JStudioTheme.getBgSecondary());
-        clearButton.setForeground(JStudioTheme.getTextSecondary());
-        clearButton.addActionListener(e -> consoleOutput.setText(""));
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        buttonPanel.setBackground(JStudioTheme.getBgSecondary());
-        buttonPanel.add(clearButton);
-        panel.add(buttonPanel, BorderLayout.SOUTH);
-
-        return panel;
-    }
-
-    private JPanel createStatusBar()
-    {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        panel.setBackground(JStudioTheme.getBgSecondary());
-        panel.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, JStudioTheme.getBorder()));
-
-        statusLabel = new JLabel("Ready");
-        statusLabel.setForeground(JStudioTheme.getTextSecondary());
-        panel.add(statusLabel);
-
-        return panel;
-    }
-
-    private String getDefaultScriptContent()
-    {
-        return "// @mode: ast\n" +
-                "// @name: My Transform\n" +
-                "\n" +
-                "// Example: Log all method calls\n" +
-                "ast.onMethodCall((call) => {\n" +
-                "    log(\"Found method call: \" + call.name);\n" +
-                "    // Return null to remove, or return modified node\n" +
-                "    // return null;\n" +
-                "});\n";
-    }
-
-    private void runScript()
-    {
-        String code = codeEditor.getText();
-        Script.Mode mode = (Script.Mode) modeComboBox.getSelectedItem();
-        String target = (String) targetComboBox.getSelectedItem();
-
-        consoleOutput.setText("");
-        appendToConsole("Running script in " + mode + " mode...\n");
-        statusLabel.setText("Running...");
-
-        ScriptRunner.Scope scope;
-        ClassEntryModel targetClass = null;
-        MethodEntryModel targetMethod = null;
-        if ("All Classes".equals(target))
-        {
-            scope = ScriptRunner.Scope.ALL;
+            help = new ScriptHelpDialog(SwingUtilities.getWindowAncestor(this));
         }
-        else if ("Current Class".equals(target))
+        help.setVisible(true);
+        help.toFront();
+    }
+
+    private void add(Script script)
+    {
+        scripts.addElement(script);
+        show(script);
+    }
+
+    private void show(Script script)
+    {
+        keepTyped();
+        open = script;
+        languageChoice.setSelectedItem(script.getLanguage());
+        showSource();
+        scriptList.setSelectedValue(script, true);
+    }
+
+    private void showSource()
+    {
+        editor.setSyntaxEditingStyle(ScriptSyntax.styleOf(open.getLanguage()));
+        editor.setText(open.getContent());
+        editor.setCaretPosition(0);
+        editor.discardAllEdits();
+    }
+
+    private void keepTyped()
+    {
+        if (open != null)
         {
-            scope = ScriptRunner.Scope.CLASS;
-            targetClass = (ClassEntryModel) classComboBox.getSelectedItem();
+            open.setContent(editor.getText());
+            scriptList.repaint();
         }
-        else
-        {
-            scope = ScriptRunner.Scope.METHOD;
-            targetClass = (ClassEntryModel) classComboBox.getSelectedItem();
-            targetMethod = (MethodEntryModel) methodComboBox.getSelectedItem();
-        }
-        final ScriptRunner.Scope fScope = scope;
-        final ClassEntryModel fClass = targetClass;
-        final MethodEntryModel fMethod = targetMethod;
-
-        com.tonic.service.history.LocalHistoryService.getInstance()
-                .snapshot("Script transform", com.tonic.model.Snapshot.Trigger.SCRIPT);
-        SwingWorker<Integer, Void> worker = new SwingWorker<>()
-        {
-            @Override
-            protected Integer doInBackground()
-            {
-                ProjectModel project = ProjectService.getInstance().getCurrentProject();
-                LiveSession live = LiveAttachService.getInstance().getSession();
-                return ScriptRunner.run(code, mode, project, live, fScope, fClass, fMethod, msg -> SwingUtilities.invokeLater(() -> appendToConsole(msg)));
-            }
-
-            @Override
-            protected void done()
-            {
-                try
-                {
-                    int count = get();
-                    statusLabel.setText("Completed: " + count + " modifications");
-                    appendToConsole("\nTransform completed with " + count + " modifications.\n");
-
-                    if (onTransformComplete != null)
-                    {
-                        onTransformComplete.run();
-                    }
-                }
-                catch (Exception e)
-                {
-                    statusLabel.setText("Error: " + e.getMessage());
-                    appendToConsole("ERROR: " + e.getMessage() + "\n");
-                }
-            }
-        };
-
-        worker.execute();
     }
 
-    private void loadBuiltInScripts()
+    private void chooseLanguage(ScriptLanguage language)
     {
-        Script example1 = new Script("Remove Debug Prints", Script.Mode.AST, "// @mode: ast\n// @name: Remove Debug Prints\n\n" + "ast.onMethodCall((call) => {\n" + "    if (call.owner == \"java/io/PrintStream\"\n" + "        && (call.name == \"println\" || call.name == \"print\")) {\n" + "        log(\"Removing: \" + call.name);\n" + "        return ast.remove();\n" + "    }\n" + "    // return nothing / the call to keep it\n" + "});\n");
-        example1.setBuiltIn(true);
-
-        Script example2 = new Script("Log Method Calls", Script.Mode.AST, "// @mode: ast\n// @name: Log Method Calls\n\n" + "// Analysis only - logs every call, makes no changes (0 modifications is expected).\n" + "// NOTE: handlers run per-method, so a top-level running total can't aggregate across methods;\n" + "// log inside the handler instead.\n" + "ast.onMethodCall((call) => {\n" + "    log((call.owner || \"?\") + \".\" + call.name);\n" + "});\n");
-        example2.setBuiltIn(true);
-
-        Script example3 = new Script("Constant Folding (IR)", Script.Mode.IR, "// @mode: ir\n// @name: Fold Constants\n\n" + "ir.onBinaryOp((instr) => {\n" + "    if (instr.left.isConstant && instr.right.isConstant) {\n" + "        let leftVal = instr.left.value;\n" + "        let rightVal = instr.right.value;\n" + "        log(\"Folding: \" + leftVal + \" \" + instr.op + \" \" + rightVal);\n" + "        // Return constant with computed value\n" + "        // return ir.intConstant(leftVal + rightVal);\n" + "    }\n" + "});\n");
-        example3.setBuiltIn(true);
-
-        Script example4 = new Script("Strip @Named Annotations", Script.Mode.AST, "// @name: Strip @Named Annotations\n\n" + "// Remove @Named from classes\n" + "annotations.onClassAnnotation((anno) => {\n" + "    if (anno.simpleName == \"Named\") {\n" + "        log(\"Removing @Named from class\");\n" + "        return annotations.remove();\n" + "    }\n" + "    return anno;\n" + "});\n\n" + "// Remove @Named from methods\n" + "annotations.onMethodAnnotation((anno) => {\n" + "    if (anno.simpleName == \"Named\") {\n" + "        log(\"Removing @Named from \" + anno.target);\n" + "        return annotations.remove();\n" + "    }\n" + "    return anno;\n" + "});\n\n" + "// Remove @Named from fields\n" + "annotations.onFieldAnnotation((anno) => {\n" + "    if (anno.simpleName == \"Named\") {\n" + "        log(\"Removing @Named from \" + anno.target);\n" + "        return annotations.remove();\n" + "    }\n" + "    return anno;\n" + "});\n");
-        example4.setBuiltIn(true);
-
-        scriptListModel.addElement(example1);
-        scriptListModel.addElement(example2);
-        scriptListModel.addElement(example3);
-        scriptListModel.addElement(example4);
-
-        ScriptStore.loadUserScripts().forEach(scriptListModel::addElement);
-    }
-
-    private void loadScriptToEditor(Script script)
-    {
-        currentScript = script;
-        codeEditor.setText(script.getContent());
-        modeComboBox.setSelectedItem(script.getMode());
-        statusLabel.setText("Loaded: " + script.getName());
-    }
-
-    /** Rebuilds the script list from the built-ins and the user scripts directory. */
-    public void reloadUserScripts()
-    {
-        scriptListModel.clear();
-        loadBuiltInScripts();
-    }
-
-    /**
-     * Reloads the list, then selects and opens the user script with this name, such as one just written by the assistant.
-     *
-     * @param name the script name; null only reloads
-     */
-    public void selectScriptByName(String name)
-    {
-        reloadUserScripts();
-        if (name == null)
+        if (open == null || open.getLanguage() == language)
         {
             return;
         }
-        for (int i = 0; i < scriptListModel.size(); i++)
+        keepTyped();
+        if (!open.isModified() && open.getFile() == null && !examples.contains(open))
         {
-            Script script = scriptListModel.get(i);
-            if (!script.isBuiltIn() && name.equals(script.getName()))
-            {
-                scriptList.setSelectedValue(script, true);
-                loadScriptToEditor(script);
-                return;
-            }
+            Script template = ScriptExamples.template(language);
+            scripts.setElementAt(template, scripts.indexOf(open));
+            open = null;
+            show(template);
+            return;
         }
-    }
-
-    private void createNewScript()
-    {
-        Script newScript = new Script("New Script", Script.Mode.AST, getDefaultScriptContent());
-        scriptListModel.addElement(newScript);
-        scriptList.setSelectedValue(newScript, true);
-        loadScriptToEditor(newScript);
-    }
-
-    private void saveScript()
-    {
-        currentScript.setContent(codeEditor.getText());
-        currentScript.setMode((Script.Mode) modeComboBox.getSelectedItem());
-        currentScript.setName(Script.parseNameFromContent(codeEditor.getText()));
-
-        JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("Save Script");
-        chooser.setSelectedFile(new File(currentScript.getName() + ".jstudio-script"));
-
-        if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION)
-        {
-            try
-            {
-                ScriptStore.saveScript(currentScript, chooser.getSelectedFile());
-                statusLabel.setText("Saved: " + chooser.getSelectedFile().getName());
-            }
-            catch (Exception e)
-            {
-                JOptionPane.showMessageDialog(this, "Save failed: " + e.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
-            }
-        }
-    }
-
-    private void loadScript()
-    {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("Load Script");
-        chooser.setFileFilter(new FileNameExtensionFilter("JStudio Scripts", "jstudio-script", "js"));
-
-        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION)
-        {
-            try
-            {
-                Script loaded = ScriptStore.loadScript(chooser.getSelectedFile());
-                scriptListModel.addElement(loaded);
-                scriptList.setSelectedValue(loaded, true);
-                loadScriptToEditor(loaded);
-                statusLabel.setText("Loaded: " + chooser.getSelectedFile().getName());
-            }
-            catch (Exception e)
-            {
-                JOptionPane.showMessageDialog(this, "Load failed: " + e.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
-            }
-        }
-    }
-
-    private void showDocumentation()
-    {
-        Window owner = SwingUtilities.getWindowAncestor(this);
-        ScriptDocumentationDialog dialog = new ScriptDocumentationDialog(owner);
-        dialog.setVisible(true);
-    }
-
-    private void appendToConsole(String text)
-    {
-        consoleOutput.append(text);
-        consoleOutput.setCaretPosition(consoleOutput.getDocument().getLength());
-    }
-
-    private JButton createToolbarButton(String text, Icon icon, ActionListener listener)
-    {
-        JButton button = new JButton(text, icon);
-        button.setBackground(JStudioTheme.getBgTertiary());
-        button.setForeground(JStudioTheme.getTextPrimary());
-        button.setFocusPainted(false);
-        button.addActionListener(listener);
-        return button;
-    }
-
-    private void styleComboBox(JComboBox<?> combo)
-    {
-        combo.setBackground(JStudioTheme.getBgTertiary());
-        combo.setForeground(JStudioTheme.getTextPrimary());
-        combo.setMaximumSize(new Dimension(200, 25));
-    }
-
-    private void updateMethodComboBox()
-    {
-        methodComboBox.removeAllItems();
-        ClassEntryModel selected = (ClassEntryModel) classComboBox.getSelectedItem();
-        if (selected != null)
-        {
-            for (MethodEntryModel method : selected.getMethods())
-            {
-                if (method.getMethodEntry().getCodeAttribute() != null)
-                {
-                    methodComboBox.addItem(method);
-                }
-            }
-        }
+        open.setLanguage(language);
+        editor.setSyntaxEditingStyle(ScriptSyntax.styleOf(language));
+        scriptList.repaint();
     }
 
     /**
-     * Fills the class picker from a project.
+     * Reads the user's scripts again. What was typed and not saved stays.
      *
-     * @param model the project; null empties the picker
+     * @param shown the name of the script to open afterwards, or null to leave the open one open
      */
-    public void setProjectModel(ProjectModel model)
+    public void reload(String shown)
     {
-        classComboBox.removeAllItems();
-        if (model != null)
+        SwingWorkers.run(ScriptStore::loadUserScripts, loaded -> showUserScripts(loaded, shown), failure -> showFailure("Your scripts could not be read", failure));
+    }
+
+    private void showUserScripts(List<Script> loaded, String shown)
+    {
+        keepTyped();
+        Script wanted = null;
+        for (Script script : loaded)
         {
-            for (ClassEntryModel classEntry : model.getAllClasses())
+            Script listed = Collections.list(scripts.elements()).stream().filter(each -> script.getFile().equals(each.getFile())).findFirst().orElse(null);
+            boolean isWanted = script.getName().equals(shown);
+            if (listed != null && listed.isModified() && isWanted)
             {
-                classComboBox.addItem(classEntry);
+                listed.setFile(null);
+                listed = null;
+            }
+            if (listed == null)
+            {
+                scripts.addElement(script);
+            }
+            else if (!listed.isModified())
+            {
+                replace(listed, script);
+            }
+            wanted = isWanted ? script : wanted;
+        }
+        if (wanted != null)
+        {
+            show(wanted);
+        }
+    }
+
+    private void replace(Script listed, Script script)
+    {
+        scripts.setElementAt(script, scripts.indexOf(listed));
+        if (listed == open)
+        {
+            open = null;
+            show(script);
+        }
+    }
+
+    private void save()
+    {
+        keepTyped();
+        Script saved = open;
+        if (examples.contains(saved))
+        {
+            saved = new Script(saved.getName(), saved.getLanguage(), saved.getContent());
+        }
+        nameByHeader(saved);
+        Script same = findSaved(saved);
+        if (same != null && JOptionPane.showConfirmDialog(this, "You already have a script called " + saved.getName() + ". Replace it?", "Save Script", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION)
+        {
+            return;
+        }
+
+        if (!write(saved, null))
+        {
+            return;
+        }
+        if (same != null)
+        {
+            scripts.removeElement(same);
+        }
+        if (saved != open)
+        {
+            open.revert();
+            open = null;
+            add(saved);
+        }
+        scriptList.repaint();
+    }
+
+    private static void nameByHeader(Script script)
+    {
+        String name = Script.header(script.getContent(), "name");
+        if (name != null && !name.isEmpty())
+        {
+            script.setName(name);
+        }
+    }
+
+    private Script findSaved(Script script)
+    {
+        if (script.getFile() != null && !ScriptStore.isUserScript(script))
+        {
+            return null;
+        }
+        return Collections.list(scripts.elements()).stream().filter(each -> each != script && ScriptStore.isUserScript(each) && each.getName().equals(script.getName())).findFirst().orElse(null);
+    }
+
+    private boolean write(Script script, File file)
+    {
+        try
+        {
+            if (file == null)
+            {
+                ScriptStore.save(script);
+            }
+            else
+            {
+                ScriptStore.save(script, file.toPath());
+            }
+            return true;
+        }
+        catch (IOException e)
+        {
+            showFailure("The script could not be saved", e);
+            return false;
+        }
+    }
+
+    private void saveAs()
+    {
+        keepTyped();
+        Script saved = new Script(open.getName(), open.getLanguage(), open.getContent());
+        nameByHeader(saved);
+        String[] extensions = saved.getLanguage() == ScriptLanguage.GROOVY ? new String[]{"groovy", "yabr-script"} : new String[]{"yabr-script", "js"};
+        File file = FileDialogs.save(this, "Save Script", saved.getName() + "." + extensions[0], "Scripts", extensions);
+        if (file != null && write(saved, file))
+        {
+            if (examples.contains(open) || ScriptStore.isUserScript(open))
+            {
+                open.revert();
+                open = null;
+                add(saved);
+            }
+            else
+            {
+                replace(open, saved);
             }
         }
+    }
+
+    private void openFile()
+    {
+        File file = FileDialogs.open(this, "Open Script", "Scripts", ScriptStore.EXTENSIONS.toArray(new String[0]));
+        if (file != null)
+        {
+            SwingWorkers.run(() -> ScriptStore.load(file.toPath()), this::add, failure -> showFailure("The script could not be opened", failure));
+        }
+    }
+
+    private void showFailure(String what, Throwable failure)
+    {
+        JOptionPane.showMessageDialog(this, what + ": " + Failures.describe(failure), "Scripts", JOptionPane.ERROR_MESSAGE);
+    }
+
+    private void run()
+    {
+        if (!runButton.isEnabled())
+        {
+            return;
+        }
+        keepTyped();
+        ProjectModel project = ProjectService.getInstance().getCurrentProject();
+        ScriptTarget target = targetPicker.getTarget();
+        if (project == null || target == null)
+        {
+            JOptionPane.showMessageDialog(this, project == null ? "Open a project first." : "Choose the class or method to run the script on, or All Classes.", "Run Script", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        LiveProject live = LiveAttachService.getInstance().getLive();
+        ScriptLaunch launch = new ScriptLaunch(open, target, false, this, console::show);
+        editor.requestFocusInWindow();
+        runButton.setEnabled(false);
+        SwingWorkers.run(() -> launch.run(project, live), outcome -> runButton.setEnabled(true), failure ->
+        {
+            runButton.setEnabled(true);
+            showFailure("The script could not be run", failure);
+        });
     }
 
     /**
-     * Selects the class scripts run against.
+     * Asks what to do with scripts that were changed and not saved, if there are any.
      *
-     * @param classEntry the class; null leaves the selection unchanged
+     * @return whether the editor can be given up now
      */
-    public void setClass(ClassEntryModel classEntry)
+    public boolean confirmsLeaving()
     {
-        if (classEntry != null)
+        keepTyped();
+        List<Script> changed = Collections.list(scripts.elements()).stream().filter(Script::isModified).collect(Collectors.toList());
+        if (changed.isEmpty())
         {
-            classComboBox.setSelectedItem(classEntry);
+            return true;
         }
+        String[] options = {"Save", "Don't Save", "Cancel"};
+        String names = changed.stream().map(Script::getName).limit(5).collect(Collectors.joining(", ")) + (changed.size() > 5 ? " and " + (changed.size() - 5) + " more" : "");
+        int choice = JOptionPane.showOptionDialog(this, "Save the changed scripts? " + names, "Unsaved Scripts", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
+        if (choice == 0)
+        {
+            for (Script script : new ArrayList<>(changed))
+            {
+                show(script);
+                save();
+            }
+            return Collections.list(scripts.elements()).stream().noneMatch(Script::isModified);
+        }
+        return choice == 1;
     }
 
     /**
-     * Sets what runs after a script transforms code.
+     * Offers the classes of a project to run scripts on.
      *
-     * @param callback the callback, or null for none
+     * @param project the project, or null for none
      */
-    public void setOnTransformComplete(Runnable callback)
+    public void setProject(ProjectModel project)
     {
-        this.onTransformComplete = callback;
+        targetPicker.setProject(project);
     }
 
-    private static class ScriptListRenderer extends DefaultListCellRenderer
+    /**
+     * Chooses the class and method scripts are run on.
+     *
+     * @param type the class
+     * @param method the method, or null for none in particular
+     */
+    public void chooseTarget(ClassEntryModel type, MethodEntryModel method)
     {
-        @Override
-        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus)
-        {
-            super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
-            if (value instanceof Script)
-            {
-                Script script = (Script) value;
-                setText((script.isBuiltIn() ? "[Built-in] " : "") + script.getName());
-                setForeground(isSelected ? JStudioTheme.getTextPrimary() : (script.isBuiltIn() ? JStudioTheme.getTextSecondary() : JStudioTheme.getTextPrimary()));
-            }
-            return this;
-        }
+        targetPicker.choose(type, method);
     }
 
-    private static class ClassComboRenderer extends DefaultListCellRenderer
+    /** Shows a script by its name, with a star while it has changes that are not saved. */
+    private final class ScriptRenderer extends DefaultListCellRenderer
     {
-        @Override
-        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus)
-        {
-            super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
-            if (value instanceof ClassEntryModel)
-            {
-                setText(((ClassEntryModel) value).getSimpleName());
-            }
-            return this;
-        }
-    }
 
-    private static class MethodComboRenderer extends DefaultListCellRenderer
-    {
         @Override
-        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus)
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focused)
         {
-            super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
-            if (value instanceof MethodEntryModel)
-            {
-                setText(((MethodEntryModel) value).getDisplaySignature());
-            }
+            super.getListCellRendererComponent(list, value, index, selected, focused);
+            Script script = (Script) value;
+            setText((script.isModified() ? "* " : "") + script.getName() + (examples.contains(script) ? " (example)" : ""));
+            setToolTipText(script.getLanguage() + (script.getFile() == null ? "" : ", " + script.getFile()));
             return this;
         }
     }

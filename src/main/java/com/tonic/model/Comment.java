@@ -1,5 +1,6 @@
 package com.tonic.model;
 
+import com.google.gson.annotations.SerializedName;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -22,9 +23,14 @@ public class Comment
     }
 
     private String id;
+    @SerializedName("class")
     private String className;
-    private String memberName;
+    /** The line it was last shown at, or -1 for none. */
+    @SerializedName("line")
     private int lineNumber;
+
+    /** Where the line is told by a member, or null where only its number is known. */
+    private LineAnchor anchor;
     private String text;
     private Type type;
     private long timestamp;
@@ -65,6 +71,24 @@ public class Comment
     }
 
     /**
+     * Finds the line the comment is at in a source of its class.
+     *
+     * @param lines where the source has what of the class
+     * @return the line, counted from 1, or 0 or less for a comment on the whole class
+     */
+    public int lineIn(MemberLines lines)
+    {
+        int found = anchor == null ? 0 : anchor.lineIn(className, lines);
+        return found > 0 ? found : lineNumber;
+    }
+
+    void follow(Renames renames)
+    {
+        className = renames.classAfter(className);
+        anchor = anchor == null ? null : anchor.after(renames);
+    }
+
+    /**
      * Builds the location key: the class, empty when unset, then #member and :line when set.
      *
      * @return the location key
@@ -72,9 +96,9 @@ public class Comment
     public String getLocationKey()
     {
         StringBuilder key = new StringBuilder(className != null ? className : "");
-        if (memberName != null && !memberName.isEmpty())
+        if (anchor != null && anchor.getName() != null)
         {
-            key.append("#").append(memberName);
+            key.append("#").append(anchor.getName());
         }
         if (lineNumber >= 0)
         {

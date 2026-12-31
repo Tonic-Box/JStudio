@@ -1,6 +1,5 @@
 package com.tonic.ui.dialog;
 
-import com.tonic.ui.core.component.ThemedJDialog;
 import com.tonic.ui.theme.JStudioTheme;
 import com.tonic.ui.theme.ThemeStyles;
 import lombok.Getter;
@@ -11,7 +10,7 @@ import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 
 /** Modal dialog for renaming a class and optionally moving it to another package, with separate package and name fields. */
-public class RenameClassDialog extends ThemedJDialog
+public class RenameClassDialog extends JDialog
 {
 
     private final JTextField packageField;
@@ -40,7 +39,6 @@ public class RenameClassDialog extends ThemedJDialog
 
         JPanel content = new JPanel(new GridBagLayout());
         content.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
-        content.setBackground(JStudioTheme.getBgPrimary());
 
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(5, 5, 5, 5);
@@ -56,7 +54,6 @@ public class RenameClassDialog extends ThemedJDialog
         gbc.gridwidth = 1;
         gbc.gridy = 1;
         JLabel packageLabel = new JLabel("Package:");
-        packageLabel.setForeground(JStudioTheme.getTextPrimary());
         content.add(packageLabel, gbc);
 
         gbc.gridx = 1;
@@ -71,7 +68,6 @@ public class RenameClassDialog extends ThemedJDialog
         gbc.fill = GridBagConstraints.NONE;
         gbc.weightx = 0;
         JLabel nameLabel = new JLabel("Class Name:");
-        nameLabel.setForeground(JStudioTheme.getTextPrimary());
         content.add(nameLabel, gbc);
 
         gbc.gridx = 1;
@@ -82,7 +78,6 @@ public class RenameClassDialog extends ThemedJDialog
         content.add(nameField, gbc);
 
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        buttonPanel.setBackground(JStudioTheme.getBgPrimary());
 
         JButton cancelButton = new JButton("Cancel");
         ThemeStyles.styleButton(cancelButton, false);

@@ -1,24 +1,24 @@
 package com.tonic.event.events;
 
 import com.tonic.event.Event;
+import com.tonic.service.debug.DebugSession;
 import lombok.Getter;
 
-/** Posted when the JDI debug session connects or disconnects, so debugger-only UI can show or tear down. */
+/** Posted when a debugging session starts, moves, stops or ends; the session itself knows which of these it was. */
 @Getter
 public class DebugSessionEvent extends Event
 {
-
-    private final boolean connected;
+    private final DebugSession session;
 
     /**
      * Creates the event.
      *
      * @param source the poster
-     * @param connected whether the session is now connected
+     * @param session the session that changed
      */
-    public DebugSessionEvent(Object source, boolean connected)
+    public DebugSessionEvent(Object source, DebugSession session)
     {
         super(source);
-        this.connected = connected;
+        this.session = session;
     }
 }

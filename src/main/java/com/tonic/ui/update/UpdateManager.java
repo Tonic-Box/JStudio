@@ -1,6 +1,9 @@
 package com.tonic.ui.update;
 
+import java.io.IOException;
+import com.tonic.util.Failures;
 import javax.swing.Timer;
+import com.tonic.ui.core.SwingWorkers;
 import com.tonic.util.Settings;
 
 import javax.swing.JFrame;
@@ -60,29 +63,7 @@ public final class UpdateManager
 
     private void runCheck(boolean manual)
     {
-        new SwingWorker<UpdateInfo, Void>()
-        {
-            @Override
-            protected UpdateInfo doInBackground()
-            {
-                return checker.fetchLatest();
-            }
-
-            @Override
-            protected void done()
-            {
-                UpdateInfo info;
-                try
-                {
-                    info = get();
-                }
-                catch (Exception e)
-                {
-                    info = null;
-                }
-                handleResult(info, manual);
-            }
-        }.execute();
+        SwingWorkers.run(checker::fetchLatest, info -> handleResult(info, manual), failure -> handleResult(null, manual));
     }
 
     private void handleResult(UpdateInfo info, boolean manual)
@@ -225,8 +206,9 @@ public final class UpdateManager
         {
             Desktop.getDesktop().browse(URI.create(url));
         }
-        catch (Exception ignored)
+        catch (IOException | IllegalArgumentException e)
         {
+            JOptionPane.showMessageDialog(parent, url + " could not be opened: " + Failures.describe(e), "Update", JOptionPane.ERROR_MESSAGE);
         }
     }
 

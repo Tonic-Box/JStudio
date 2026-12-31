@@ -2,6 +2,8 @@ package com.tonic.ui.editor.resource;
 
 import com.tonic.model.ResourceEntryModel;
 import com.tonic.model.ResourceType;
+import com.tonic.ui.editor.hex.HexView;
+import com.tonic.ui.editor.view.EditorView;
 import lombok.Getter;
 
 import javax.swing.JPanel;
@@ -40,7 +42,33 @@ public class ResourceEditorTab extends JPanel
                 return new TextResourceView(resource);
             case BINARY:
             default:
-                return new HexResourceView(resource);
+                return new HexView(load -> resource.getData());
+        }
+    }
+
+    /**
+     * Sets the font size of the resource's text.
+     *
+     * @param size the font size in points
+     */
+    public void setFontSize(int size)
+    {
+        if (contentView instanceof EditorView)
+        {
+            ((EditorView) contentView).setFontSize(size);
+        }
+    }
+
+    /**
+     * Sets word wrap of the resource's text.
+     *
+     * @param enabled true to wrap lines
+     */
+    public void setWordWrap(boolean enabled)
+    {
+        if (contentView instanceof EditorView)
+        {
+            ((EditorView) contentView).setWordWrap(enabled);
         }
     }
 

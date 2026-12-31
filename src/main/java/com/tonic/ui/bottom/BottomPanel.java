@@ -2,11 +2,14 @@ package com.tonic.ui.bottom;
 
 import com.tonic.event.EventBus;
 import com.tonic.event.events.FindUsagesEvent;
+import com.tonic.event.events.ScriptConsoleEvent;
 import com.tonic.model.ProjectModel;
+import com.tonic.ui.MainFrame;
 import com.tonic.ui.analysis.BookmarksPanel;
 import com.tonic.ui.analysis.CommentsPanel;
 import com.tonic.ui.analysis.FindUsagesResultsPanel;
 import com.tonic.ui.console.ConsolePanel;
+import com.tonic.ui.debug.DebuggerPanel;
 import com.tonic.ui.editor.EditorPanel;
 import com.tonic.ui.editor.cfg.CFGBlockDetailPanel;
 import com.tonic.ui.editor.cfg.CFGBlockSelectedEvent;
@@ -18,6 +21,7 @@ import com.tonic.ui.layout.ViewId;
 import com.tonic.ui.layout.ViewSpec;
 import com.tonic.ui.layout.Views;
 import com.tonic.ui.run.RunConsolePanel;
+import com.tonic.ui.theme.ThemeManager;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,15 +49,22 @@ public class BottomPanel
     private RunConsolePanel runConsolePanel;
     private ScriptConsolePanel scriptConsolePanel;
     private ConsolePanel consolePanel;
+    private DebuggerPanel debuggerPanel;
 
+    private final MainFrame mainFrame;
     private ViewHost host;
     private Runnable onAllTabsClosed;
     private Runnable onTabOpened;
     private CollapseHost collapseHost;
 
-    /** Creates the registry and listens for CFG block selections to show in Block Details. */
-    public BottomPanel()
+    /**
+     * Creates the registry and listens for CFG block selections to show in Block Details.
+     *
+     * @param mainFrame the window the tabs belong to
+     */
+    public BottomPanel(MainFrame mainFrame)
     {
+        this.mainFrame = mainFrame;
         EventBus.getInstance().register(CFGBlockSelectedEvent.class, this::onCFGBlockSelected);
     }
 
@@ -150,6 +161,7 @@ public class BottomPanel
             host.close(Views.inDock(title));
         }
         registered.put(title, panel);
+        ThemeManager.getInstance().keepStyled(panel);
     }
 
     /**
@@ -259,7 +271,17 @@ public class BottomPanel
         panel.setProject(project);
         panel.setEditorPanel(editorPanel);
         panel.showUsages(event);
-        final String title = event.getTargetDisplay();
+        showResults(event.getTargetDisplay(), panel);
+    }
+
+    /**
+     * Opens a tab for what was searched for, in place of the one with the same title.
+     *
+     * @param title the tab's title
+     * @param panel the results
+     */
+    public void showResults(String title, JComponent panel)
+    {
         addTab(title, panel);
         openTab(title);
     }
@@ -303,20 +325,46 @@ public class BottomPanel
         return runConsolePanel;
     }
 
+    /** Opens the Debugger tab or brings it forward, creating it the first time. */
+    public void openDebugger()
+    {
+        createDebugger();
+        openTab(DebuggerPanel.TITLE);
+    }
+
+    /** Opens or reveals the Debugger tab, creating it the first time. */
+    public void toggleDebuggerTab()
+    {
+        createDebugger();
+        toggleTab(DebuggerPanel.TITLE);
+    }
+
+    private void createDebugger()
+    {
+        if (debuggerPanel == null)
+        {
+            debuggerPanel = new DebuggerPanel(mainFrame.getDebugCommands());
+            addTab(DebuggerPanel.TITLE, debuggerPanel);
+        }
+    }
+
     /**
-     * Opens the Script Console tab, creating it the first time.
+     * Shows an event of a script run in the Script Console tab, which is opened when a script starts.
      *
-     * @return the script console panel
+     * @param event the event
      */
-    public ScriptConsolePanel openScriptConsole()
+    public void showScriptEvent(ScriptConsoleEvent event)
     {
         if (scriptConsolePanel == null)
         {
             scriptConsolePanel = new ScriptConsolePanel();
             addTab("Script Console", scriptConsolePanel);
         }
-        openTab("Script Console");
-        return scriptConsolePanel;
+        if (event.getKind() == ScriptConsoleEvent.Kind.STARTED)
+        {
+            openTab("Script Console");
+        }
+        scriptConsolePanel.show(event);
     }
 
     /** Opens or reveals the Console tab. */
@@ -344,7 +392,7 @@ public class BottomPanel
     {
         if (commentsPanel == null)
         {
-            commentsPanel = new CommentsPanel(project, () -> editorPanel != null ? editorPanel.getCurrentClass() : null);
+            commentsPanel = new CommentsPanel(project, () -> editorPanel != null ? editorPanel.getCurrentClass() : null, comment -> mainFrame.getNavigation().open(comment));
             addTab("Comments", commentsPanel);
         }
         toggleTab("Comments");
@@ -355,7 +403,7 @@ public class BottomPanel
     {
         if (localHistoryPanel == null)
         {
-            localHistoryPanel = new LocalHistoryPanel();
+            localHistoryPanel = new LocalHistoryPanel(mainFrame);
             addTab("Local History", localHistoryPanel);
         }
         toggleTab("Local History");

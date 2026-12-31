@@ -1,28 +1,28 @@
 package com.tonic.service;
 
+import com.tonic.model.MemberName;
 import com.tonic.model.ProjectModel;
+import com.tonic.model.Snapshot;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.parser.FieldEntry;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.yabr.renamer.Renamer;
-import com.tonic.yabr.renamer.hierarchy.ClassHierarchy;
-import com.tonic.yabr.renamer.hierarchy.ClassHierarchyBuilder;
-import com.tonic.yabr.renamer.hierarchy.ClassNode;
 import com.tonic.util.AccessFlags;
-import java.util.ArrayDeque;
+import com.tonic.yabr.parser.MissingClassPolicy;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
+import lombok.AccessLevel;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 
-/** Renames a project's classes, methods and fields to generic names, giving each override family one name and leaving members a library or the JVM finds by name untouched. */
+/** Renames a project's classes, methods and fields to generic names, giving each override family one name and leaving what a library, the JVM or native code finds by name untouched. */
 public final class NameDeobfuscator
 {
 
@@ -57,48 +57,28 @@ public final class NameDeobfuscator
         this.log = log;
     }
 
-    /** The outcome of a rename: what was renamed, and the old names of renamed classes. */
+    /** How many classes, method families and fields were renamed. */
     @Getter
+    @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
     public static final class Result
     {
-        /**
-         * @return the number of classes renamed
-         */
         private final int classes;
-        /**
-         * @return the number of method families renamed
-         */
         private final int methods;
-        /**
-         * @return the number of fields renamed
-         */
         private final int fields;
-        /**
-         * @return the internal names the renamed classes had before
-         */
-        private final Set<String> oldClassNames;
-
-        Result(int classes, int methods, int fields, Set<String> oldClassNames)
-        {
-            this.classes = classes;
-            this.methods = methods;
-            this.fields = fields;
-            this.oldClassNames = oldClassNames;
-        }
-
     }
 
     /**
-     * Plans every rename, applies it to the project's bytecode and rekeys renamed classes; the caller refreshes the UI.
+     * Plans every rename and applies them as one edit of the project.
      *
+     * @param missing whether to rename when classes the renames may concern are missing
      * @return what was renamed
+     * @throws MissingClassesException if that is all that stands against the renames and they are not to be made then
      * @throws com.tonic.yabr.renamer.exception.RenameException if the renamer rejects or fails to apply the mappings
      */
-    public Result apply()
+    public Result apply(MissingClassPolicy missing)
     {
         ClassPool pool = project.getClassPool();
         Renamer renamer = new Renamer(pool);
-        ClassHierarchy hierarchy = ClassHierarchyBuilder.build(pool);
         LibraryOverrides libraryOverrides = new LibraryOverrides(project);
         Set<String> userClasses = project.getUserClassNames();
 
@@ -106,57 +86,25 @@ public final class NameDeobfuscator
         classes.sort(String::compareTo);
         classes.removeIf(name -> pool.get(name) == null || (skipLibraryPackages && isLibraryPackage(name)));
 
-        Set<String> takenClassNames = new HashSet<>();
-        Set<String> takenMethodNames = new HashSet<>();
-        Set<String> takenFieldNames = new HashSet<>();
+        FreeNames classNames = new FreeNames();
+        FreeNames methodNames = new FreeNames();
+        FreeNames fieldNames = new FreeNames();
         for (ClassFile cf : pool.getClasses())
         {
-            takenClassNames.add(cf.getClassName());
-            cf.getMethods().forEach(method -> takenMethodNames.add(method.getName()));
-            cf.getFields().forEach(field -> takenFieldNames.add(field.getName()));
+            classNames.take(cf.getClassName());
+            cf.getMethods().forEach(method -> methodNames.take(method.getName()));
+            cf.getFields().forEach(field -> fieldNames.take(field.getName()));
         }
-
-        Map<String, String> classMappings = new HashMap<>();
-        int methodFamilies = 0;
-        int fields = 0;
-        Set<String> handledMethods = new HashSet<>();
 
         for (String className : classes)
         {
             ClassFile cf = pool.get(className);
 
-            if (renameClasses)
+            if (renameClasses && cf.getMethods().stream().noneMatch(method -> AccessFlags.isNative(method.getAccess())))
             {
-                String newName = nextName(packageOf(className) + "Class", takenClassNames);
+                String newName = classNames.next(packageOf(className) + "Class");
                 renamer.mapClass(className, newName);
-                classMappings.put(className, newName);
                 log.accept("Class: " + className + " -> " + newName);
-            }
-
-            if (renameMethods)
-            {
-                for (MethodEntry method : cf.getMethods())
-                {
-                    String name = method.getName();
-                    String descriptor = method.getDesc();
-                    if (!handledMethods.add(className + '.' + name + descriptor) || isReflectiveMethod(cf, name, descriptor))
-                    {
-                        continue;
-                    }
-                    Set<String> family = family(hierarchy, className, name, descriptor);
-                    family.forEach(member -> handledMethods.add(member + '.' + name + descriptor));
-                    if (!renameable(family, name, descriptor, userClasses, libraryOverrides))
-                    {
-                        continue;
-                    }
-                    String newName = nextName("method", takenMethodNames);
-                    for (String member : family)
-                    {
-                        renamer.mapMethod(member, name, descriptor, newName);
-                    }
-                    log.accept("  Method: " + name + descriptor + " -> " + newName + (family.size() > 1 ? " (" + family.size() + " classes)" : ""));
-                    methodFamilies++;
-                }
             }
 
             if (renameFields)
@@ -167,52 +115,42 @@ public final class NameDeobfuscator
                     {
                         continue;
                     }
-                    String newName = nextName("field", takenFieldNames);
+                    String newName = fieldNames.next("field");
                     renamer.mapField(className, field.getName(), field.getDesc(), newName);
-                    log.accept("  Field: " + field.getName() + " -> " + newName);
-                    fields++;
+                    log.accept("Field: " + className + "." + field.getName() + " -> " + newName);
+                }
+            }
+        }
+
+        if (renameMethods)
+        {
+            for (Set<MethodEntry> family : renamer.missingClasses(MissingClassPolicy.ASSUME_OBJECT_SUBCLASS).findRenameableMethods())
+            {
+                MethodEntry method = family.iterator().next();
+                if (family.stream().allMatch(member -> isRenameable(member, libraryOverrides)))
+                {
+                    String newName = methodNames.next("method");
+                    renamer.mapMethodInHierarchy(method.getOwnerName(), method.getName(), method.getDesc(), newName);
+                    log.accept("Method: " + method.getOwnerName() + "." + method.getName() + method.getDesc() + " -> " + newName + (family.size() > 1 ? " (" + family.size() + " classes)" : ""));
                 }
             }
         }
 
         log.accept("Applying " + renamer.getMappings().size() + " mappings...");
-        renamer.apply();
-        if (!classMappings.isEmpty())
-        {
-            project.applyClassNameMappings(classMappings);
-        }
-        return new Result(classMappings.size(), methodFamilies, fields, classMappings.keySet());
+        ProjectRenames.Outcome outcome = ProjectEdits.apply(this, project, "Deobfuscate names", Snapshot.Trigger.DEOBFUSCATE, edited -> ProjectRenames.applyFitting(edited, renamer, missing));
+        outcome.getReasons().forEach(reason -> log.accept("Left out: " + reason));
+
+        Map<MemberName, String> members = outcome.getRenames().getMembers();
+        int methods = (int) members.entrySet().stream().filter(renamed -> renamed.getKey().isMethod()).map(Map.Entry::getValue).distinct().count();
+        int fields = (int) members.keySet().stream().filter(Predicate.not(MemberName::isMethod)).count();
+        return new Result(outcome.getRenames().getClasses().size(), methods, fields);
     }
 
-    private static Set<String> family(ClassHierarchy hierarchy, String owner, String name, String descriptor)
+    private boolean isRenameable(MethodEntry method, LibraryOverrides libraryOverrides)
     {
-        Set<String> family = new LinkedHashSet<>();
-        Deque<String> pending = new ArrayDeque<>();
-        family.add(owner);
-        pending.add(owner);
-        while (!pending.isEmpty())
-        {
-            for (ClassNode node : hierarchy.findMethodHierarchy(pending.poll(), name, descriptor))
-            {
-                if (family.add(node.getName()))
-                {
-                    pending.add(node.getName());
-                }
-            }
-        }
-        return family;
-    }
-
-    private boolean renameable(Set<String> family, String name, String descriptor, Set<String> userClasses, LibraryOverrides libraryOverrides)
-    {
-        for (String member : family)
-        {
-            if (!userClasses.contains(member) || (skipLibraryPackages && isLibraryPackage(member)) || libraryOverrides.overridesLibrary(member, name, descriptor))
-            {
-                return false;
-            }
-        }
-        return true;
+        String owner = method.getOwnerName();
+        boolean isFoundByName = AccessFlags.isNative(method.getAccess()) || isReflectiveMethod(project.getClassPool().get(owner), method.getName(), method.getDesc());
+        return !isFoundByName && !(skipLibraryPackages && isLibraryPackage(owner)) && !libraryOverrides.overridesLibrary(owner, method.getName(), method.getDesc());
     }
 
     private static boolean isReflectiveMethod(ClassFile cf, String name, String descriptor)
@@ -222,18 +160,6 @@ public final class NameDeobfuscator
             return true;
         }
         return AccessFlags.isEnum(cf.getAccess()) && (name.equals("values") || (name.equals("valueOf") && descriptor.startsWith("(Ljava/lang/String;)")));
-    }
-
-    private static String nextName(String prefix, Set<String> taken)
-    {
-        int number = 1;
-        while (taken.contains(prefix + number))
-        {
-            number++;
-        }
-        String name = prefix + number;
-        taken.add(name);
-        return name;
     }
 
     private static String packageOf(String className)
@@ -252,5 +178,29 @@ public final class NameDeobfuscator
             }
         }
         return false;
+    }
+
+    /** Hands out numbered names that nothing has yet. */
+    private static final class FreeNames
+    {
+
+        private final Set<String> taken = new HashSet<>();
+        private final Map<String, Integer> lastNumbers = new HashMap<>();
+
+        private void take(String name)
+        {
+            taken.add(name);
+        }
+
+        private String next(String prefix)
+        {
+            String name;
+            do
+            {
+                name = prefix + lastNumbers.merge(prefix, 1, Integer::sum);
+            }
+            while (taken.contains(name));
+            return name;
+        }
     }
 }

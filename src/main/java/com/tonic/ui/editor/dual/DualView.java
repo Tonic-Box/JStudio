@@ -1,8 +1,10 @@
 package com.tonic.ui.editor.dual;
 
 import com.tonic.model.ClassEntryModel;
+import com.tonic.model.CodePlace;
 import com.tonic.model.ProjectModel;
 import com.tonic.ui.editor.bytecode.BytecodeView;
+import com.tonic.ui.editor.SourceActions;
 import com.tonic.ui.editor.source.SourceCodeView;
 import com.tonic.ui.editor.view.EditorView;
 import com.tonic.ui.theme.JStudioTheme;
@@ -25,20 +27,20 @@ public class DualView extends JPanel implements EditorView
      * Creates the view with its own bytecode and source panes, linked to each other.
      *
      * @param classEntry the class to show
+     * @param actions what the source has the main window do
      */
-    public DualView(ClassEntryModel classEntry)
+    public DualView(ClassEntryModel classEntry, SourceActions actions)
     {
         setLayout(new BorderLayout());
         setBackground(JStudioTheme.getBgTertiary());
 
         bytecodeView = new BytecodeView(classEntry);
-        sourceView = new SourceCodeView(classEntry);
+        sourceView = new SourceCodeView(classEntry, actions);
 
-        new SourceBytecodeLinker(classEntry, bytecodeView, sourceView);
+        new SourceBytecodeLinker(bytecodeView, sourceView);
 
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, bytecodeView, sourceView);
         split.setResizeWeight(0.5);
-        split.setBorder(null);
         split.setBackground(JStudioTheme.getBgTertiary());
         add(split, BorderLayout.CENTER);
     }
@@ -57,6 +59,34 @@ public class DualView extends JPanel implements EditorView
         sourceView.reload();
     }
 
+    @Override
+    public void showChange()
+    {
+        bytecodeView.showChange();
+        sourceView.showChange();
+    }
+
+    /**
+     * Reports whether the source pane holds typed source that is not compiled.
+     *
+     * @return true if it does
+     */
+    public boolean isDirty()
+    {
+        return sourceView.isDirty();
+    }
+
+    /**
+     * Highlights an instruction and the source line it works for, once the panes have loaded.
+     *
+     * @param place the instruction
+     */
+    public void showPlace(CodePlace place)
+    {
+        bytecodeView.showPlace(place);
+        sourceView.showPlace(place);
+    }
+
     /** Copies the focused pane's selection to the system clipboard. */
     public void copySelection()
     {
@@ -68,16 +98,6 @@ public class DualView extends JPanel implements EditorView
         {
             sourceView.copySelection();
         }
-    }
-
-    /**
-     * Gets the focused pane's text.
-     *
-     * @return the bytecode pane's text when it has focus, otherwise the source pane's
-     */
-    public String getText()
-    {
-        return isBytecodeFocused() ? bytecodeView.getText() : sourceView.getText();
     }
 
     /**
@@ -189,6 +209,16 @@ public class DualView extends JPanel implements EditorView
     public void setProjectModel(ProjectModel projectModel)
     {
         sourceView.setProjectModel(projectModel);
+    }
+
+    /**
+     * Sets whether the source pane hides annotations.
+     *
+     * @param omit whether to hide them
+     */
+    public void setOmitAnnotations(boolean omit)
+    {
+        sourceView.setOmitAnnotations(omit);
     }
 
     /**

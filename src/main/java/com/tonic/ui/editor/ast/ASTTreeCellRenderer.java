@@ -3,12 +3,12 @@ package com.tonic.ui.editor.ast;
 import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.JStudioTheme;
 import com.tonic.ui.theme.SyntaxColors;
+import com.tonic.util.Html;
 
 import javax.swing.Icon;
 import javax.swing.JTree;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeCellRenderer;
-import java.awt.Color;
 import java.awt.Component;
 
 /** The AST tree's cell renderer; draws each node with its icon and theme colours. */
@@ -24,7 +24,6 @@ public class ASTTreeCellRenderer extends DefaultTreeCellRenderer
     @Override
     public Component getTreeCellRendererComponent(JTree tree, Object value, boolean selected, boolean expanded, boolean leaf, int row, boolean hasFocus)
     {
-
         super.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, hasFocus);
 
         setBackgroundNonSelectionColor(JStudioTheme.getBgTertiary());
@@ -70,28 +69,28 @@ public class ASTTreeCellRenderer extends DefaultTreeCellRenderer
         String propName = node.getPropertyName();
         if (propName != null && !propName.isEmpty())
         {
-            html.append("<font color='").append(colorToHex(SyntaxColors.getIrValue())).append("'>");
-            html.append(escapeHtml(propName));
+            html.append("<font color='").append(Html.color(SyntaxColors.getIrValue())).append("'>");
+            html.append(Html.escape(propName));
             html.append("</font>: ");
         }
 
-        html.append("<b><font color='").append(colorToHex(SyntaxColors.getJavaKeyword())).append("'>");
-        html.append(escapeHtml(node.getNodeTypeName()));
+        html.append("<b><font color='").append(Html.color(SyntaxColors.getJavaKeyword())).append("'>");
+        html.append(Html.escape(node.getNodeTypeName()));
         html.append("</font></b>");
 
         String details = node.getNodeDetails();
         if (details != null && !details.isEmpty())
         {
-            html.append("<font color='").append(colorToHex(SyntaxColors.getJavaString())).append("'>");
-            html.append("(").append(escapeHtml(details)).append(")");
+            html.append("<font color='").append(Html.color(SyntaxColors.getJavaString())).append("'>");
+            html.append("(").append(Html.escape(details)).append(")");
             html.append("</font>");
         }
 
         String type = node.getTypeAnnotation();
         if (type != null && !type.isEmpty())
         {
-            html.append(" <font color='").append(colorToHex(SyntaxColors.getJavaType())).append("'>");
-            html.append(": ").append(escapeHtml(type));
+            html.append(" <font color='").append(Html.color(SyntaxColors.getJavaType())).append("'>");
+            html.append(": ").append(Html.escape(type));
             html.append("</font>");
         }
 
@@ -102,13 +101,13 @@ public class ASTTreeCellRenderer extends DefaultTreeCellRenderer
     private String formatMethodNode(MethodRootNode method)
     {
         StringBuilder html = new StringBuilder("<html>");
-        html.append("<b><font color='").append(colorToHex(JStudioTheme.getAccent())).append("'>");
-        html.append(escapeHtml(method.getDisplayText()));
+        html.append("<b><font color='").append(Html.color(JStudioTheme.getAccent())).append("'>");
+        html.append(Html.escape(method.getDisplayText()));
         html.append("</font></b>");
 
         if (!method.hasBody())
         {
-            html.append(" <font color='").append(colorToHex(JStudioTheme.getTextSecondary())).append("'>");
+            html.append(" <font color='").append(Html.color(JStudioTheme.getTextSecondary())).append("'>");
             html.append("(no body)");
             html.append("</font>");
         }
@@ -119,25 +118,9 @@ public class ASTTreeCellRenderer extends DefaultTreeCellRenderer
 
     private String formatClassRoot(String className)
     {
-        StringBuilder html = new StringBuilder("<html>");
-        html.append("<b><font color='").append(colorToHex(SyntaxColors.getJavaType())).append("'>");
-        html.append(escapeHtml(className));
-        html.append("</font></b>");
-        html.append("</html>");
-        return html.toString();
-    }
-
-    private static String colorToHex(Color c)
-    {
-        return String.format("#%02x%02x%02x", c.getRed(), c.getGreen(), c.getBlue());
-    }
-
-    private static String escapeHtml(String s)
-    {
-        if (s == null) return "";
-        return s.replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;")
-                .replace("\"", "&quot;");
+        return "<html>" + "<b><font color='" + Html.color(SyntaxColors.getJavaType()) + "'>" +
+                Html.escape(className) +
+                "</font></b>" +
+                "</html>";
     }
 }

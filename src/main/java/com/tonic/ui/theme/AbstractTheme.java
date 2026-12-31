@@ -7,6 +7,8 @@ import java.awt.GraphicsEnvironment;
 import java.awt.font.FontRenderContext;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /** Base theme that picks the code and UI fonts from the first installed family in a preference list. */
@@ -18,44 +20,32 @@ public abstract class AbstractTheme implements Theme
                     "JetBrains Mono", "Cascadia Code", "Fira Code", "Source Code Pro",
                     "Consolas", "Menlo", "Monaco", "DejaVu Sans Mono", "Courier New"
             };
+    private static final String[] UI_FONTS = {"Inter", "Segoe UI", "SF Pro Display", "Helvetica Neue"};
+    private static final Map<String, Boolean> INSTALLED = new ConcurrentHashMap<>();
 
     @Override
     public Font getCodeFont(int size)
     {
-        String configuredFont = Settings.getInstance().getFontFamily();
-        if (configuredFont != null && !configuredFont.isEmpty())
-        {
-            Font font = new Font(configuredFont, Font.PLAIN, size);
-            if (!font.getFamily().equals("Dialog"))
-            {
-                return font;
-            }
-        }
-
-        for (String fontName : DEFAULT_CODE_FONTS)
-        {
-            Font font = new Font(fontName, Font.PLAIN, size);
-            if (!font.getFamily().equals("Dialog"))
-            {
-                return font;
-            }
-        }
-        return new Font(Font.MONOSPACED, Font.PLAIN, size);
+        String chosen = Settings.getInstance().getFontFamily();
+        String family = chosen != null && !chosen.isEmpty() && isInstalled(chosen) ? chosen : firstInstalled(DEFAULT_CODE_FONTS, Font.MONOSPACED);
+        return new Font(family, Font.PLAIN, size);
     }
 
     @Override
     public Font getUIFont(int size)
     {
-        String[] fontNames = {"Inter", "Segoe UI", "SF Pro Display", "Helvetica Neue"};
-        for (String fontName : fontNames)
-        {
-            Font font = new Font(fontName, Font.PLAIN, size);
-            if (!font.getFamily().equals("Dialog"))
-            {
-                return font;
-            }
-        }
-        return new Font(Font.SANS_SERIF, Font.PLAIN, size);
+        return new Font(firstInstalled(UI_FONTS, Font.SANS_SERIF), Font.PLAIN, size);
+    }
+
+    private static String firstInstalled(String[] families, String otherwise)
+    {
+        return Arrays.stream(families).filter(AbstractTheme::isInstalled).findFirst().orElse(otherwise);
+    }
+
+    /** Remembers the answer, because Java searches the system again each time for a font that is missing. */
+    private static boolean isInstalled(String family)
+    {
+        return INSTALLED.computeIfAbsent(family, name -> !new Font(name, Font.PLAIN, 12).getFamily().equals(Font.DIALOG));
     }
 
     /**

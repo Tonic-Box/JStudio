@@ -7,7 +7,7 @@ exact bytecode offset).
 
 The query engine itself lives in YABR (`com.tonic.yabr.analysis.query`); this page is the in-app language
 reference. For the programmatic API (running queries from code, result/target types), see YABR's
-[Query API](https://github.com/Tonic-Box/YABR/blob/main/docs/query-api.md).
+[Query API](https://github.com/Tonic-Box/YABR/blob/main/md-docs/query-api.md).
 
 ## Structure
 

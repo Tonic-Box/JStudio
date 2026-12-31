@@ -179,22 +179,10 @@ public class ClassCreationService
         }
     }
 
-    /** The kinds of class the service can create, each with its display name. */
-    @Getter
+    /** The kinds of class the service can create. */
     public enum ClassType
     {
-        CLASS("Class"),
-        INTERFACE("Interface"),
-        ENUM("Enum"),
-        ANNOTATION("Annotation");
-
-        private final String displayName;
-
-        ClassType(String displayName)
-        {
-            this.displayName = displayName;
-        }
-
+        CLASS, INTERFACE, ENUM, ANNOTATION
     }
 
     /** The settings for a new class; the superclass defaults to java/lang/Object. */

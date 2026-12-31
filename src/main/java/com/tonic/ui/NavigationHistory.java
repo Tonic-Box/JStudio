@@ -4,6 +4,7 @@ import com.tonic.model.ClassEntryModel;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 final class NavigationHistory
 {
@@ -39,6 +40,13 @@ final class NavigationHistory
             return entries.get(index);
         }
         return null;
+    }
+
+    void remove(Set<String> classNames)
+    {
+        ClassEntryModel current = index >= 0 ? entries.get(index) : null;
+        entries.removeIf(entry -> classNames.contains(entry.getClassName()));
+        index = current == null ? -1 : Math.max(entries.lastIndexOf(current), entries.isEmpty() ? -1 : Math.min(index, entries.size() - 1));
     }
 
     void clear()

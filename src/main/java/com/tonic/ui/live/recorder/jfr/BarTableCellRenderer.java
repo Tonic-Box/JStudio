@@ -5,62 +5,35 @@ import com.tonic.ui.theme.JStudioTheme;
 import javax.swing.BorderFactory;
 import javax.swing.JTable;
 import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.TableModel;
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.util.function.DoubleFunction;
 
 final class BarTableCellRenderer extends DefaultTableCellRenderer
 {
 
-    enum Kind
-    {
-        TEXT, COUNT, BYTES, MILLIS
-    }
-
-    private final Kind kind;
+    private final DoubleFunction<String> format;
     private final double max;
     private double value;
     private int rowIndex;
     private boolean selected;
 
-    private BarTableCellRenderer(Kind kind, double max)
+    /**
+     * Creates the renderer of one column.
+     *
+     * @param format writes a number, or null for a column of text
+     * @param max the largest number of the column
+     */
+    BarTableCellRenderer(DoubleFunction<String> format, double max)
     {
-        this.kind = kind;
+        this.format = format;
         this.max = max;
         setOpaque(false);
-        setHorizontalAlignment(kind == Kind.TEXT ? LEFT : RIGHT);
+        setHorizontalAlignment(format == null ? LEFT : RIGHT);
         setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
-    }
-
-    static void install(JTable table, Kind[] kinds)
-    {
-        TableModel model = table.getModel();
-        for (int col = 0; col < kinds.length && col < table.getColumnCount(); col++)
-        {
-            double max = kinds[col] == Kind.TEXT ? 0 : columnMax(model, col);
-            table.getColumnModel().getColumn(col).setCellRenderer(new BarTableCellRenderer(kinds[col], max));
-        }
-        table.setShowGrid(false);
-        table.setIntercellSpacing(new Dimension(0, 0));
-        table.setRowHeight(24);
-    }
-
-    private static double columnMax(TableModel model, int col)
-    {
-        double max = 0;
-        for (int r = 0; r < model.getRowCount(); r++)
-        {
-            Object v = model.getValueAt(r, col);
-            if (v instanceof Number)
-            {
-                max = Math.max(max, ((Number) v).doubleValue());
-            }
-        }
-        return max;
     }
 
     @Override
@@ -70,29 +43,9 @@ final class BarTableCellRenderer extends DefaultTableCellRenderer
         this.value = cellValue instanceof Number ? ((Number) cellValue).doubleValue() : 0;
         this.rowIndex = row;
         this.selected = isSelected;
-        setText(format(cellValue));
+        setText(format == null ? String.valueOf(cellValue) : format.apply(value));
         setForeground(JStudioTheme.getTextPrimary());
         return this;
-    }
-
-    private String format(Object cellValue)
-    {
-        if (!(cellValue instanceof Number))
-        {
-            return cellValue == null ? "" : cellValue.toString();
-        }
-        double v = ((Number) cellValue).doubleValue();
-        switch (kind)
-        {
-            case BYTES:
-                return JfrFormat.bytes(v);
-            case MILLIS:
-                return JfrFormat.millis(v);
-            case COUNT:
-                return JfrFormat.count(v);
-            default:
-                return cellValue.toString();
-        }
     }
 
     @Override

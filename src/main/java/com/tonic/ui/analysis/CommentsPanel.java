@@ -1,7 +1,5 @@
 package com.tonic.ui.analysis;
 
-import com.tonic.event.EventBus;
-import com.tonic.event.events.ClassSelectedEvent;
 import com.tonic.model.Comment;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
@@ -10,6 +8,7 @@ import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.util.Html;
 
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
@@ -25,7 +24,6 @@ import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.JToolBar;
 import javax.swing.ListSelectionModel;
-import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -36,6 +34,7 @@ import java.awt.event.MouseEvent;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** The comments list of the project database, newest first, with a preview of the selected comment. */
@@ -44,6 +43,8 @@ public class CommentsPanel extends ThemedJPanel
 
     private final ProjectModel project;
     private final Supplier<ClassEntryModel> currentClass;
+    private final Consumer<Comment> opener;
+    private final ProjectDatabaseService.DatabaseChangeListener refresher = (database, dirty) -> refresh();
     private final JList<Comment> commentList;
     private final DefaultListModel<Comment> listModel;
     private final JTextArea previewArea;
@@ -54,11 +55,13 @@ public class CommentsPanel extends ThemedJPanel
      *
      * @param project the project whose classes comments resolve against; may be null
      * @param currentClass supplies the class open in the editor, where Add Comment attaches, or null when none is open
+     * @param opener opens the class a comment is on at its line
      */
-    public CommentsPanel(ProjectModel project, Supplier<ClassEntryModel> currentClass)
+    public CommentsPanel(ProjectModel project, Supplier<ClassEntryModel> currentClass, Consumer<Comment> opener)
     {
         super(BackgroundStyle.PRIMARY, new BorderLayout());
         this.currentClass = currentClass;
+        this.opener = opener;
         this.project = project;
 
         JToolBar toolbar = createToolbar();
@@ -69,7 +72,6 @@ public class CommentsPanel extends ThemedJPanel
         commentList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         commentList.setCellRenderer(new CommentCellRenderer());
         commentList.setBackground(JStudioTheme.getBgPrimary());
-        commentList.setForeground(JStudioTheme.getTextPrimary());
 
         commentList.addListSelectionListener(e ->
         {
@@ -105,14 +107,12 @@ public class CommentsPanel extends ThemedJPanel
 
         JScrollPane listScroll = new JScrollPane(commentList);
         listScroll.setBorder(BorderFactory.createEmptyBorder());
-        listScroll.getViewport().setBackground(JStudioTheme.getBgPrimary());
 
         previewArea = new JTextArea();
         previewArea.setEditable(false);
         previewArea.setLineWrap(true);
         previewArea.setWrapStyleWord(true);
         previewArea.setBackground(JStudioTheme.getBgSecondary());
-        previewArea.setForeground(JStudioTheme.getTextPrimary());
         previewArea.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_NORMAL));
         previewArea.setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_MEDIUM, UIConstants.SPACING_MEDIUM, UIConstants.SPACING_MEDIUM, UIConstants.SPACING_MEDIUM));
 
@@ -121,8 +121,6 @@ public class CommentsPanel extends ThemedJPanel
 
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, listScroll, previewScroll);
         splitPane.setResizeWeight(0.5);
-        splitPane.setBorder(null);
-        splitPane.setBackground(JStudioTheme.getBgPrimary());
 
         add(splitPane, BorderLayout.CENTER);
 
@@ -130,15 +128,27 @@ public class CommentsPanel extends ThemedJPanel
         statusLabel.setForeground(JStudioTheme.getTextSecondary());
         statusLabel.setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SMALL, UIConstants.SPACING_MEDIUM, UIConstants.SPACING_SMALL, UIConstants.SPACING_MEDIUM));
         add(statusLabel, BorderLayout.SOUTH);
+    }
 
-        ProjectDatabaseService.getInstance().addListener((db, dirty) -> SwingUtilities.invokeLater(this::refresh));
+    @Override
+    public void addNotify()
+    {
+        super.addNotify();
+        ProjectDatabaseService.getInstance().addListener(refresher);
+        refresh();
+    }
+
+    @Override
+    public void removeNotify()
+    {
+        ProjectDatabaseService.getInstance().removeListener(refresher);
+        super.removeNotify();
     }
 
     private JToolBar createToolbar()
     {
         JToolBar toolbar = new JToolBar();
         toolbar.setFloatable(false);
-        toolbar.setBackground(JStudioTheme.getBgSecondary());
         toolbar.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
 
         JButton addBtn = createToolButton("Add Comment", "comment", e -> addCommentAtCurrentLocation());
@@ -222,12 +232,9 @@ public class CommentsPanel extends ThemedJPanel
     private void navigateToSelected()
     {
         Comment selected = commentList.getSelectedValue();
-        if (selected == null) return;
-
-        ClassEntryModel classEntry = findClass(selected.getClassName());
-        if (classEntry != null)
+        if (selected != null)
         {
-            EventBus.getInstance().post(new ClassSelectedEvent(this, classEntry));
+            opener.accept(selected);
         }
     }
 
@@ -277,7 +284,6 @@ public class CommentsPanel extends ThemedJPanel
             Comment comment = new Comment(classEntry.getClassName(), -1, textArea.getText().trim());
             comment.setType(Comment.Type.CLASS);
             ProjectDatabaseService.getInstance().addComment(comment);
-            refresh();
         }
     }
 
@@ -297,7 +303,6 @@ public class CommentsPanel extends ThemedJPanel
         if (result == JOptionPane.OK_OPTION && !textArea.getText().trim().isEmpty())
         {
             ProjectDatabaseService.getInstance().updateComment(selected.getId(), textArea.getText().trim());
-            refresh();
         }
     }
 
@@ -317,7 +322,6 @@ public class CommentsPanel extends ThemedJPanel
         if (result == JOptionPane.YES_OPTION)
         {
             ProjectDatabaseService.getInstance().removeComment(selected.getId());
-            refresh();
         }
     }
 
@@ -373,7 +377,7 @@ public class CommentsPanel extends ThemedJPanel
                     className = className.substring(lastSlash + 1);
                 }
                 setText(className + ": " + preview);
-                setToolTipText("<html>" + c.getLocationKey() + "<br>" + c.getText().replace("\n", "<br>") + "</html>");
+                setToolTipText("<html>" + Html.escape(c.getLocationKey() + "\n" + c.getText()).replace("\n", "<br>") + "</html>");
                 setIcon(Icons.getIcon("comment"));
 
                 if (!isSelected)

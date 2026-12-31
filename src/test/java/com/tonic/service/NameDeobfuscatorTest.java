@@ -1,6 +1,7 @@
 package com.tonic.service;
 
 import static com.tonic.yabr.type.AccessFlags.ACC_PUBLIC;
+import static com.tonic.yabr.type.AccessFlags.ACC_NATIVE;
 import static com.tonic.yabr.type.AccessFlags.ACC_STATIC;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -12,6 +13,7 @@ import com.tonic.model.ProjectModel;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.parser.MissingClassPolicy;
 import com.tonic.yabr.parser.constpool.Item;
 import com.tonic.yabr.parser.constpool.MethodRefItem;
 import java.util.ArrayList;
@@ -69,7 +71,7 @@ class NameDeobfuscatorTest
     {
         new NameDeobfuscator(project, false, true, false, true, line ->
         {
-        }).apply();
+        }).apply(MissingClassPolicy.FAIL);
 
         ClassPool pool = project.getClassPool();
         List<String> constructors = List.of("<init>", "<clinit>");
@@ -81,5 +83,19 @@ class NameDeobfuscatorTest
         assertEquals("run", nameOf(pool.get("a/Base"), "()V", constructors));
         assertTrue(calledNames(pool.get("a/User")).contains(baseFoo));
         assertFalse(calledNames(pool.get("a/User")).contains("foo"));
+    }
+
+    @Test
+    @DisplayName("native code finds its methods by their name and class, so both are kept")
+    void keepsWhatNativeCodeFinds()
+    {
+        project.addClass(ClassBuilder.create("a/Bridge").access(ACC_PUBLIC).addMethod(ACC_PUBLIC | ACC_NATIVE, "send", "()J").end().build());
+
+        NameDeobfuscator.Result result = new NameDeobfuscator(project, true, true, false, true, line ->
+        {
+        }).apply(MissingClassPolicy.FAIL);
+
+        assertEquals(3, result.getClasses());
+        assertEquals("send", nameOf(project.getClassPool().get("a/Bridge"), "()J", List.of()));
     }
 }

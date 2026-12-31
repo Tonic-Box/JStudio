@@ -102,16 +102,6 @@ public class ConsoleLogService
         }
     }
 
-    /**
-     * Logs a message at debug level.
-     *
-     * @param message the text
-     */
-    public void debug(String message)
-    {
-        log(LogLevel.DEBUG, message);
-    }
-
     private void notifyListeners(LogLevel level, String message)
     {
         for (BiConsumer<LogLevel, String> listener : listeners)
@@ -120,7 +110,7 @@ public class ConsoleLogService
             {
                 listener.accept(level, message);
             }
-            catch (Exception e)
+            catch (Exception ignored)
             {
             }
         }

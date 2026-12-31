@@ -1,12 +1,13 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.LiveSessionEvent;
 import com.tonic.event.events.RunStateEvent;
 import com.tonic.model.ClassEntryModel;
+import com.tonic.model.LineSpan;
+import com.tonic.model.MemberLines;
 import com.tonic.service.run.RunStateService;
-import com.tonic.ui.live.LiveAttachService;
+import com.tonic.service.live.LiveAttachService;
 import com.tonic.ui.theme.Icons;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.Gutter;
@@ -24,7 +25,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 final class RunGutterController
 {
@@ -32,7 +33,7 @@ final class RunGutterController
     private final RSyntaxTextArea textArea;
     private final RTextScrollPane scrollPane;
     private final ClassEntryModel classEntry;
-    private final BooleanSupplier omitAnnotations;
+    private final Supplier<MemberLines> lines;
 
     private final List<GutterIconInfo> runIcons = new ArrayList<>();
     private final Set<Integer> runLines = new HashSet<>();
@@ -41,12 +42,12 @@ final class RunGutterController
     private final EventBus.EventHandler<RunStateEvent> runStateHandler = e -> refresh();
     private final EventBus.EventHandler<LiveSessionEvent> liveSessionHandler = e -> refresh();
 
-    RunGutterController(RSyntaxTextArea textArea, RTextScrollPane scrollPane, ClassEntryModel classEntry, BooleanSupplier omitAnnotations, Runnable runMain)
+    RunGutterController(RSyntaxTextArea textArea, RTextScrollPane scrollPane, ClassEntryModel classEntry, Supplier<MemberLines> lines, Runnable runMain)
     {
         this.textArea = textArea;
         this.scrollPane = scrollPane;
         this.classEntry = classEntry;
-        this.omitAnnotations = omitAnnotations;
+        this.lines = lines;
 
         this.runGutterMouse = new MouseAdapter()
         {
@@ -112,13 +113,11 @@ final class RunGutterController
         runLines.clear();
 
         boolean running = RunStateService.getInstance().isRunning();
-        if (omitAnnotations.getAsBoolean() || classEntry == null || classEntry.getMethodSpans() == null
-                || !classEntry.hasMainMethod()
-                || (LiveAttachService.getInstance().isAttached() && !running))
+        if (!classEntry.hasMainMethod() || (LiveAttachService.getInstance().isAttached() && !running))
         {
             return;
         }
-        DecompileResult.MethodSpan span = classEntry.getMethodSpans().get("main([Ljava/lang/String;)V");
+        LineSpan span = lines.get().getMethods().get("main([Ljava/lang/String;)V");
         if (span == null)
         {
             return;

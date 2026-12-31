@@ -4,18 +4,17 @@ package com.tonic.ui.editor.view;
 public interface EditorView
 {
 
-    /** Builds the view's content; usually a no-op once loaded. */
+    /** Gets what the view shows, unless it has it already. */
     void refresh();
 
-    /** Forces a fresh load, discarding any loaded state. */
+    /** Drops what the view shows and gets it again, once the view is on screen. */
     void reload();
 
-    /**
-     * Gets the view's content as text.
-     *
-     * @return the full content, or an empty string when the view is not text-backed
-     */
-    String getText();
+    /** Shows the class as it is after it, or one it refers to, was changed. Anything the user typed in the view is kept. */
+    default void showChange()
+    {
+        reload();
+    }
 
     /** Copies the current selection, if any, to the system clipboard. */
     void copySelection();

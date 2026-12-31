@@ -264,23 +264,16 @@ public final class DotParser
         DotGraph parse()
         {
             if (isId("strict")) pos++;
-            boolean directed;
-            if (isId("digraph"))
+            if (!isId("digraph") && !isId("graph"))
             {
-                directed = true;
-                pos++;
+                throw new DotParseException("expected 'graph' or 'digraph'");
             }
-            else if (isId("graph"))
-            {
-                directed = false;
-                pos++;
-            }
-            else throw new DotParseException("expected 'graph' or 'digraph'");
+            pos++;
 
             if (peek().kind == Kind.ID) pos++;
             expect(Kind.LBRACE, "{");
             parseStatements();
-            return new DotGraph(directed, rankdir, new ArrayList<>(nodes.values()), edges);
+            return new DotGraph(rankdir, new ArrayList<>(nodes.values()), edges);
         }
 
         private void parseStatements()

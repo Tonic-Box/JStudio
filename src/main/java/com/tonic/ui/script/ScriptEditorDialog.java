@@ -1,83 +1,27 @@
 package com.tonic.ui.script;
 
-import com.tonic.ui.MainFrame;
-import com.tonic.model.ClassEntryModel;
-import com.tonic.model.ProjectModel;
-import com.tonic.ui.theme.JStudioTheme;
+import java.awt.Frame;
+import javax.swing.JDialog;
 import lombok.Getter;
 
-import javax.swing.*;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
-
-/**
- * Dialog wrapper for the script editor panel.
- */
+/** The window of the script editor. Closing it only hides it, so that nothing typed is lost. */
 @Getter
-public class ScriptEditorDialog extends JDialog
+public final class ScriptEditorDialog extends JDialog
 {
 
-    /**
-     * -- GETTER --
-     *  Gets the editor panel.
-     */
-    private final ScriptEditorPanel editorPanel;
+    private final ScriptEditorPanel editorPanel = new ScriptEditorPanel();
 
     /**
-     * Builds the modeless editor window, which hides rather than closes.
+     * Creates the window, which is not shown yet.
      *
-     * @param parent the window it belongs to and centers on
+     * @param owner the window it belongs to
      */
-    public ScriptEditorDialog(MainFrame parent)
+    public ScriptEditorDialog(Frame owner)
     {
-        super(parent, "JStudio Script Editor", false);
-
-        editorPanel = new ScriptEditorPanel();
-
+        super(owner, "Script Editor", false);
         setContentPane(editorPanel);
         setSize(1200, 800);
-        setLocationRelativeTo(parent);
-
-        getContentPane().setBackground(JStudioTheme.getBgTertiary());
-
-        setDefaultCloseOperation(JDialog.HIDE_ON_CLOSE);
-        addWindowListener(new WindowAdapter()
-        {
-            @Override
-            public void windowClosing(WindowEvent e)
-            {
-            }
-        });
+        setLocationRelativeTo(owner);
+        setDefaultCloseOperation(HIDE_ON_CLOSE);
     }
-
-    /**
-     * Fills the editor's class picker from a project.
-     *
-     * @param model the project; null empties the picker
-     */
-    public void setProjectModel(ProjectModel model)
-    {
-        editorPanel.setProjectModel(model);
-    }
-
-    /**
-     * Selects the class scripts run against.
-     *
-     * @param classEntry the class; null leaves the selection unchanged
-     */
-    public void setClass(ClassEntryModel classEntry)
-    {
-        editorPanel.setClass(classEntry);
-    }
-
-    /**
-     * Sets what runs after a script transforms code.
-     *
-     * @param callback the callback, or null for none
-     */
-    public void setOnTransformComplete(Runnable callback)
-    {
-        editorPanel.setOnTransformComplete(callback);
-    }
-
 }

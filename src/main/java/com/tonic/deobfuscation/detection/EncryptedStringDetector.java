@@ -1,32 +1,38 @@
 package com.tonic.deobfuscation.detection;
 
+import com.tonic.yabr.analysis.BootstrapFamilies;
+import com.tonic.yabr.analysis.Bootstraps;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ConstPool;
+import com.tonic.yabr.parser.attribute.BootstrapMethodsAttribute;
 import com.tonic.yabr.parser.constpool.Item;
 import com.tonic.yabr.parser.constpool.StringRefItem;
 import com.tonic.yabr.parser.constpool.Utf8Item;
 import com.tonic.deobfuscation.model.SuspiciousString;
-import com.tonic.deobfuscation.model.SuspiciousString.SuspicionReason;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
-/** Flags constant-pool strings that look encrypted or encoded: Base64, hex, high entropy or non-printable text. */
-@SuppressWarnings("FieldCanBeLocal")
+/** Flags constant-pool strings that look encrypted or encoded: Base64, hex, high entropy, characters that do not print or letters no language puts together. */
 public class EncryptedStringDetector
 {
 
     private static final Pattern BASE64_PATTERN = Pattern.compile("^[A-Za-z0-9+/]{4,}={0,2}$");
     private static final Pattern HEX_PATTERN = Pattern.compile("^[0-9A-Fa-f]{8,}$");
 
-    private final double entropyThreshold = 4.0;
-    private final int minLength = 4;
-    private final int maxLength = 1000;
-    private final boolean detectBase64 = true;
-    private final boolean detectHighEntropy = true;
-    private final boolean detectNonPrintable = true;
-    private final boolean detectHex = true;
+    private static final Pattern RECIPE_MARKS = Pattern.compile("[\\x01\\x02]");
+
+    private static final double ENTROPY_THRESHOLD = 4.0;
+    private static final double MOST_ACCENTED = 0.4;
+    private static final int MOST_SCRIPTS = 2;
+    private static final Set<Integer> NOT_PRINTED = Set.of((int) Character.CONTROL, (int) Character.PRIVATE_USE, (int) Character.SURROGATE, (int) Character.UNASSIGNED);
+    private static final Set<Character.UnicodeScript> SCRIPTS_USED_TOGETHER = Set.of(Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA, Character.UnicodeScript.COMMON);
+    private static final int MIN_LENGTH = 4;
+    private static final int MAX_LENGTH = 1000;
 
     /**
      * Checks every string constant in a class.
@@ -39,6 +45,7 @@ public class EncryptedStringDetector
         List<SuspiciousString> suspicious = new ArrayList<>();
         ConstPool cp = classFile.getConstPool();
         List<Item<?>> items = cp.getItems();
+        Set<Integer> recipes = findConcatenationRecipes(classFile);
 
         for (int i = 1; i < items.size(); i++)
         {
@@ -55,7 +62,7 @@ public class EncryptedStringDetector
                     if (utf8Item instanceof Utf8Item)
                     {
                         String value = ((Utf8Item) utf8Item).getValue();
-                        SuspiciousString result = analyzeString(classFile, i, value);
+                        SuspiciousString result = analyzeString(i, value, recipes.contains(i) ? RECIPE_MARKS.matcher(value).replaceAll("") : value);
                         if (result != null)
                         {
                             suspicious.add(result);
@@ -69,9 +76,16 @@ public class EncryptedStringDetector
         return suspicious;
     }
 
-    private SuspiciousString analyzeString(ClassFile classFile, int cpIndex, String value)
+    private static Set<Integer> findConcatenationRecipes(ClassFile classFile)
     {
-        if (value == null || value.length() < minLength || value.length() > maxLength)
+        BootstrapMethodsAttribute bootstraps = classFile.getBootstrapMethodsAttribute();
+        int count = bootstraps == null ? 0 : bootstraps.getBootstrapMethods().size();
+        return IntStream.range(0, count).mapToObj(index -> Bootstraps.resolve(classFile, index)).filter(bootstrap -> bootstrap != null && BootstrapFamilies.isStringConcat(bootstrap.getOwner())).flatMap(bootstrap -> bootstrap.getArgCpIndices().stream()).collect(Collectors.toSet());
+    }
+
+    private SuspiciousString analyzeString(int cpIndex, String text, String value)
+    {
+        if (value == null || value.length() < MIN_LENGTH || value.length() > MAX_LENGTH)
         {
             return null;
         }
@@ -81,34 +95,25 @@ public class EncryptedStringDetector
             return null;
         }
 
-        if (detectBase64 && isBase64Encoded(value))
+        if (isBase64Encoded(value))
         {
             double score = 0.8 + (value.length() > 20 ? 0.1 : 0);
-            return new SuspiciousString(classFile, cpIndex, value, SuspicionReason.BASE64_PATTERN, score);
+            return new SuspiciousString(cpIndex, text, score);
         }
 
-        if (detectHex && isHexEncoded(value))
+        if (isHexEncoded(value))
         {
             double score = 0.7 + (value.length() > 16 ? 0.1 : 0);
-            return new SuspiciousString(classFile, cpIndex, value, SuspicionReason.HEX_PATTERN, score);
+            return new SuspiciousString(cpIndex, text, score);
         }
 
-        if (detectNonPrintable && hasNonPrintable(value))
+        if (hasNonPrintable(value) || isScrambled(value))
         {
-            return new SuspiciousString(classFile, cpIndex, value, SuspicionReason.NON_PRINTABLE, 0.9);
+            return new SuspiciousString(cpIndex, text, 0.9);
         }
 
-        if (detectHighEntropy)
-        {
-            double entropy = calculateEntropy(value);
-            if (entropy > entropyThreshold)
-            {
-                double score = Math.min(1.0, entropy / 6.0);
-                return new SuspiciousString(classFile, cpIndex, value, SuspicionReason.HIGH_ENTROPY, score);
-            }
-        }
-
-        return null;
+        double entropy = calculateEntropy(value);
+        return entropy > ENTROPY_THRESHOLD ? new SuspiciousString(cpIndex, text, Math.min(1.0, entropy / 6.0)) : null;
     }
 
     private boolean isBase64Encoded(String value)
@@ -129,18 +134,14 @@ public class EncryptedStringDetector
 
     private boolean hasNonPrintable(String value)
     {
-        for (char c : value.toCharArray())
-        {
-            if (c < 32 && c != '\n' && c != '\r' && c != '\t')
-            {
-                return true;
-            }
-            if (c > 126 && c < 160)
-            {
-                return true;
-            }
-        }
-        return false;
+        return value.codePoints().anyMatch(character -> NOT_PRINTED.contains(Character.getType(character)) && "\n\r\t".indexOf(character) < 0);
+    }
+
+    private boolean isScrambled(String value)
+    {
+        long accented = value.codePoints().filter(character -> character > 126 && (character < 256 || Character.UnicodeScript.of(character) == Character.UnicodeScript.LATIN)).count();
+        long scripts = value.codePoints().filter(Character::isLetter).mapToObj(Character.UnicodeScript::of).filter(script -> !SCRIPTS_USED_TOGETHER.contains(script)).distinct().count();
+        return accented > MOST_ACCENTED * value.length() || scripts > MOST_SCRIPTS;
     }
 
     private double calculateEntropy(String value)

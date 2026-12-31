@@ -1,5 +1,8 @@
 package com.tonic.ui.theme;
 
+import com.formdev.flatlaf.FlatDarkLaf;
+import com.formdev.flatlaf.FlatLaf;
+import com.formdev.flatlaf.FlatLightLaf;
 import com.tonic.util.Settings;
 import lombok.Getter;
 
@@ -7,14 +10,17 @@ import javax.swing.BorderFactory;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import java.awt.Color;
-import java.awt.Window;
+import java.awt.Component;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** The singleton holder of the registered themes and the current one; switching themes saves the choice, reapplies the look and feel and notifies listeners. */
+/** The singleton holder of the registered themes and the current one; switching themes saves the choice, gives every window the new look and notifies the listeners. */
 public class ThemeManager
 {
 
@@ -22,8 +28,9 @@ public class ThemeManager
 
     private final Map<String, Theme> themes = new LinkedHashMap<>();
     @Getter
-    private Theme currentTheme;
+    private volatile Theme currentTheme;
     private final CopyOnWriteArrayList<ThemeChangeListener> listeners = new CopyOnWriteArrayList<>();
+    private final Set<Component> kept = Collections.newSetFromMap(new WeakHashMap<>());
 
     private ThemeManager()
     {
@@ -65,7 +72,7 @@ public class ThemeManager
     }
 
     /**
-     * Makes a registered theme current, saves it to settings, applies it and notifies listeners; does nothing if the name is unknown or already current.
+     * Makes a registered theme current, saves it to settings, gives every window its look and notifies the listeners; does nothing if the name is unknown or already current.
      *
      * @param themeName the theme's key
      */
@@ -76,9 +83,21 @@ public class ThemeManager
         {
             currentTheme = newTheme;
             Settings.getInstance().setTheme(themeName);
-            applyTheme();
+            install();
+            FlatLaf.updateUI();
+            kept.stream().filter(component -> SwingUtilities.getWindowAncestor(component) == null).forEach(SwingUtilities::updateComponentTreeUI);
             notifyListeners();
         }
+    }
+
+    /**
+     * Gives a component the look of later themes also while it is in no window, as a closed side panel is.
+     *
+     * @param component a component that may be shown again after it was taken out of its window
+     */
+    public void keepStyled(Component component)
+    {
+        kept.add(component);
     }
 
     /**
@@ -91,118 +110,64 @@ public class ThemeManager
         return new ArrayList<>(themes.values());
     }
 
-    /** Pushes the current theme's colors into the UIManager defaults and refreshes every window. */
-    public void applyTheme()
+    /** Makes the colors of the theme those of every component that is not given others. What the theme does not name is derived from the colors that it does. */
+    public void install()
     {
-        Theme theme = currentTheme;
+        FlatLaf.setGlobalExtraDefaults(Map.of(
+                "@background", hex(currentTheme.getBgPrimary()),
+                "@foreground", hex(currentTheme.getTextPrimary()),
+                "@disabledForeground", hex(currentTheme.getTextDisabled()),
+                "@componentBackground", hex(currentTheme.getBgTertiary()),
+                "@buttonBackground", hex(currentTheme.getBgSecondary()),
+                "@menuBackground", hex(currentTheme.getBgSecondary()),
+                "@selectionBackground", hex(currentTheme.getSelection()),
+                "@selectionForeground", hex(currentTheme.getTextPrimary()),
+                "@accentColor", hex(currentTheme.getAccent())));
+        FlatLaf.setup(isDark(currentTheme.getBgPrimary()) ? new FlatDarkLaf() : new FlatLightLaf());
 
         UIManager.put("Component.arc", 6);
         UIManager.put("Button.arc", 6);
         UIManager.put("TextComponent.arc", 4);
-
-        UIManager.put("Panel.background", theme.getBgPrimary());
-        UIManager.put("SplitPane.background", theme.getBgPrimary());
-        UIManager.put("TabbedPane.background", theme.getBgSecondary());
-
-        UIManager.put("TextField.background", theme.getBgTertiary());
-        UIManager.put("TextArea.background", theme.getBgTertiary());
-        UIManager.put("EditorPane.background", theme.getBgTertiary());
-        UIManager.put("TextPane.background", theme.getBgTertiary());
-        UIManager.put("FormattedTextField.background", theme.getBgTertiary());
-        UIManager.put("PasswordField.background", theme.getBgTertiary());
-
-        UIManager.put("TextField.selectionBackground", theme.getSelection());
-        UIManager.put("TextArea.selectionBackground", theme.getSelection());
-        UIManager.put("List.selectionBackground", theme.getSelection());
-        UIManager.put("Tree.selectionBackground", theme.getSelection());
-        UIManager.put("Table.selectionBackground", theme.getSelection());
-        UIManager.put("ComboBox.selectionBackground", theme.getSelection());
-
-        UIManager.put("Label.foreground", theme.getTextPrimary());
-        UIManager.put("TextField.foreground", theme.getTextPrimary());
-        UIManager.put("TextArea.foreground", theme.getTextPrimary());
-        UIManager.put("Tree.foreground", theme.getTextPrimary());
-        UIManager.put("List.foreground", theme.getTextPrimary());
-        UIManager.put("Table.foreground", theme.getTextPrimary());
-        UIManager.put("ComboBox.foreground", theme.getTextPrimary());
-        UIManager.put("TabbedPane.foreground", theme.getTextPrimary());
-
-        UIManager.put("TextField.caretForeground", theme.getTextPrimary());
-        UIManager.put("TextArea.caretForeground", theme.getTextPrimary());
-        UIManager.put("EditorPane.caretForeground", theme.getTextPrimary());
-        UIManager.put("TextPane.caretForeground", theme.getTextPrimary());
-
-        UIManager.put("Component.borderColor", theme.getBorder());
-        UIManager.put("Component.focusedBorderColor", theme.getBorderFocus());
-        UIManager.put("TitledBorder.titleColor", theme.getTextSecondary());
-
-        UIManager.put("Button.background", theme.getBgSecondary());
-        UIManager.put("Button.foreground", theme.getTextPrimary());
-        UIManager.put("Button.hoverBackground", theme.getHover());
-        UIManager.put("Button.pressedBackground", theme.getSelection());
-        UIManager.put("Button.focusedBorderColor", theme.getAccent());
-
-        UIManager.put("Tree.background", theme.getBgSecondary());
-        UIManager.put("Tree.selectionBackground", theme.getSelection());
-        UIManager.put("Tree.selectionForeground", theme.getTextPrimary());
-        UIManager.put("Tree.hash", theme.getBorder());
-
-        UIManager.put("List.background", theme.getBgSecondary());
-        UIManager.put("List.selectionBackground", theme.getSelection());
-        UIManager.put("List.selectionForeground", theme.getTextPrimary());
-
-        UIManager.put("Table.background", theme.getBgSecondary());
-        UIManager.put("Table.alternateRowColor", theme.getBgTertiary());
-        UIManager.put("TableHeader.background", theme.getBgPrimary());
-        UIManager.put("TableHeader.foreground", theme.getTextSecondary());
-
-        UIManager.put("TabbedPane.selectedBackground", theme.getBgPrimary());
-        UIManager.put("TabbedPane.hoverColor", theme.getHover());
-        UIManager.put("TabbedPane.underlineColor", theme.getAccent());
-        UIManager.put("TabbedPane.inactiveUnderlineColor", theme.getBorder());
-        UIManager.put("TabbedPane.contentAreaColor", theme.getBgPrimary());
-
-        UIManager.put("ScrollBar.track", theme.getBgSecondary());
-        UIManager.put("ScrollBar.thumb", darker(theme.getBgSurface(), 0.8f));
-        UIManager.put("ScrollBar.thumbInactiveColor", darker(theme.getBgSurface(), 0.9f));
         UIManager.put("ScrollBar.width", 12);
 
-        UIManager.put("Menu.background", theme.getBgSecondary());
-        UIManager.put("Menu.foreground", theme.getTextPrimary());
-        UIManager.put("MenuItem.background", theme.getBgSecondary());
-        UIManager.put("MenuItem.foreground", theme.getTextPrimary());
-        UIManager.put("MenuItem.selectionBackground", theme.getSelection());
-        UIManager.put("MenuBar.background", theme.getBgPrimary());
-        UIManager.put("PopupMenu.background", theme.getBgSecondary());
-        UIManager.put("PopupMenu.borderColor", theme.getBorder());
+        put(JStudioTheme.getBgPrimary(), "Panel.background", "SplitPane.background", "SplitPane.dividerColor", "MenuBar.background", "TabbedPane.selectedBackground", "TabbedPane.contentAreaColor");
+        put(JStudioTheme.getBgSecondary(), "ToolBar.background", "TabbedPane.background", "Button.background", "ToggleButton.background", "Tree.background", "List.background", "Table.background", "Viewport.background");
+        put(JStudioTheme.getBgSecondary(), "Menu.background", "MenuItem.background", "CheckBoxMenuItem.background", "RadioButtonMenuItem.background", "PopupMenu.background");
+        put(JStudioTheme.getBgTertiary(), "TextField.background", "TextArea.background", "EditorPane.background", "TextPane.background", "FormattedTextField.background", "PasswordField.background", "ComboBox.background", "Spinner.background", "ProgressBar.background", "ProgressBar.selectionForeground", "TableHeader.background");
+        put(JStudioTheme.getBgTertiary(), "TextField.inactiveBackground", "TextArea.inactiveBackground", "EditorPane.inactiveBackground", "TextPane.inactiveBackground", "FormattedTextField.inactiveBackground", "PasswordField.inactiveBackground");
+        put(JStudioTheme.getBgSurface(), "ToolTip.background");
 
-        UIManager.put("Separator.foreground", theme.getBorder());
+        put(JStudioTheme.getTextPrimary(), "Label.foreground", "TextField.foreground", "TextArea.foreground", "EditorPane.foreground", "TextPane.foreground", "FormattedTextField.foreground", "PasswordField.foreground", "ComboBox.foreground", "Spinner.foreground");
+        put(JStudioTheme.getTextPrimary(), "Button.foreground", "ToggleButton.foreground", "CheckBox.foreground", "RadioButton.foreground", "Tree.foreground", "List.foreground", "Table.foreground", "TabbedPane.foreground", "ToolTip.foreground");
+        put(JStudioTheme.getTextPrimary(), "Menu.foreground", "MenuItem.foreground", "CheckBoxMenuItem.foreground", "RadioButtonMenuItem.foreground");
+        put(JStudioTheme.getTextPrimary(), "TextField.caretForeground", "TextArea.caretForeground", "EditorPane.caretForeground", "TextPane.caretForeground");
+        put(JStudioTheme.getTextPrimary(), "Tree.selectionForeground", "List.selectionForeground", "Table.selectionForeground", "ProgressBar.selectionBackground");
+        put(JStudioTheme.getTextSecondary(), "TableHeader.foreground", "TitledBorder.titleColor");
 
-        UIManager.put("ToolTip.background", theme.getBgSurface());
-        UIManager.put("ToolTip.foreground", theme.getTextPrimary());
-        UIManager.put("ToolTip.border", BorderFactory.createLineBorder(theme.getBorder()));
+        put(JStudioTheme.getSelection(), "TextField.selectionBackground", "TextArea.selectionBackground", "TextPane.selectionBackground", "EditorPane.selectionBackground", "List.selectionBackground", "Tree.selectionBackground", "Table.selectionBackground", "ComboBox.selectionBackground", "MenuItem.selectionBackground", "Button.pressedBackground");
+        put(JStudioTheme.getHover(), "Button.hoverBackground", "TabbedPane.hoverColor");
+        put(JStudioTheme.getAccent(), "Button.focusedBorderColor", "TabbedPane.underlineColor", "ProgressBar.foreground", "SplitPaneDivider.draggingColor");
+        put(JStudioTheme.getBorder(), "Component.borderColor", "Tree.hash", "Table.gridColor", "TabbedPane.inactiveUnderlineColor", "PopupMenu.borderColor", "Separator.foreground");
+        put(new ThemeColor(Theme::getBorderFocus), "Component.focusedBorderColor");
+        UIManager.put("ToolTip.border", BorderFactory.createLineBorder(JStudioTheme.getBorder()));
+    }
 
-        UIManager.put("ProgressBar.background", theme.getBgTertiary());
-        UIManager.put("ProgressBar.foreground", theme.getAccent());
-        UIManager.put("ProgressBar.selectionBackground", theme.getTextPrimary());
-        UIManager.put("ProgressBar.selectionForeground", theme.getBgTertiary());
-
-        UIManager.put("ComboBox.background", theme.getBgTertiary());
-        UIManager.put("Spinner.background", theme.getBgTertiary());
-
-        UIManager.put("SplitPane.dividerColor", theme.getBgPrimary());
-        UIManager.put("SplitPaneDivider.draggingColor", theme.getAccent());
-
-        for (Window window : Window.getWindows())
+    private static void put(Color color, String... keys)
+    {
+        for (String key : keys)
         {
-            SwingUtilities.updateComponentTreeUI(window);
-            window.repaint();
+            UIManager.put(key, new ThemeDefault(color));
         }
     }
 
-    private Color darker(Color color, float factor)
+    private static String hex(Color color)
     {
-        return new Color(Math.max((int) (color.getRed() * factor), 0), Math.max((int) (color.getGreen() * factor), 0), Math.max((int) (color.getBlue() * factor), 0), color.getAlpha());
+        return String.format("#%06x%02x", color.getRGB() & 0xffffff, color.getAlpha());
+    }
+
+    private static boolean isDark(Color color)
+    {
+        return color.getRed() * 0.299 + color.getGreen() * 0.587 + color.getBlue() * 0.114 < 128;
     }
 
     /**

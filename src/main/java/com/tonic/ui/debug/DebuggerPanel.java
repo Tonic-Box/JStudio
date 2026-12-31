@@ -1,237 +1,374 @@
 package com.tonic.ui.debug;
 
 import com.tonic.event.EventBus;
-import com.tonic.event.events.DebugFrameSelectedEvent;
-import com.tonic.event.events.DebugPausedEvent;
-import com.tonic.event.events.DebugResumedEvent;
 import com.tonic.event.events.DebugSessionEvent;
-import com.tonic.live.debug.DebugFrame;
-import com.tonic.live.debug.DebugVariable;
-import com.tonic.ui.MainFrame;
+import com.tonic.model.CodePlace;
+import com.tonic.service.ProjectService;
+import com.tonic.service.debug.DebugFrame;
+import com.tonic.service.debug.DebugService;
+import com.tonic.service.debug.DebugSession;
+import com.tonic.service.debug.DebugStop;
+import com.tonic.service.debug.DebugTarget.Move;
+import com.tonic.service.debug.DebugThread;
+import com.tonic.service.debug.Trace;
+import com.tonic.service.debug.Variable;
+import com.tonic.ui.core.component.ThemedJPanel;
+import com.tonic.ui.core.component.ThemedJScrollPane;
+import com.tonic.ui.core.component.ThemedJTextArea;
+import com.tonic.ui.core.component.WrapLayout;
+import com.tonic.ui.file.FileExports;
+import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.JStudioTheme;
-import com.tonic.ui.theme.ThemeStyles;
+import com.tonic.util.DescriptorParser;
+import com.tonic.util.Failures;
 
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
-import javax.swing.JComponent;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JList;
-import javax.swing.JPanel;
-import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
-import javax.swing.JTable;
-import javax.swing.JToolBar;
+import javax.swing.JTabbedPane;
+import javax.swing.JToggleButton;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
-import javax.swing.table.DefaultTableModel;
+import javax.swing.Timer;
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.awt.FlowLayout;
 import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 
-/** The Debugger tool window: a Resume toolbar with a status label, the paused thread's call stack, and a read-only variables table, all driven by EventBus debug events. */
-public final class DebuggerPanel extends JPanel
+/** Shows and moves the debugged program, whether it runs in JStudio's own VM or in another JVM: its call stack, its variables, its code, the breakpoints and what it printed. */
+public final class DebuggerPanel extends ThemedJPanel
 {
+    /** The name of the tab the panel is shown in. */
+    public static final String TITLE = "Debugger";
 
-    private final MainFrame mainFrame;
+    private static final int QUICK_STEP_MILLIS = 150;
 
-    private final DefaultListModel<DebugFrame> stackModel = new DefaultListModel<>();
-    private final JList<DebugFrame> stackList = new JList<>(stackModel);
-    private final DefaultTableModel varsModel = new DefaultTableModel(new Object[]{"Name", "Type", "Value"}, 0)
-    {
-        @Override
-        public boolean isCellEditable(int row, int column)
-        {
-            return false;
-        }
-    };
-    private final JTable varsTable = new JTable(varsModel);
-    private final JButton resumeButton = new JButton("Resume");
-    private final JLabel status = new JLabel("Running.");
+    private final transient DebugCommands commands;
+    private final JButton resume = new JButton("Resume", Icons.getIcon("run"));
+    private final JButton pause = new JButton("Pause");
+    private final JButton stop = new JButton("Stop", Icons.getIcon("stop"));
+    private final JButton into = new JButton("Step Into");
+    private final JButton over = new JButton("Step Over");
+    private final JButton out = new JButton("Step Out");
+    private final JButton instruction = new JButton("Step Instruction");
+    private final JToggleButton record = new JToggleButton("Record");
+    private final JButton export = new JButton("Export Trace...");
+    private final JComboBox<DebugSession> sessions = new JComboBox<>();
+    private final JComboBox<DebugThread> threads = new JComboBox<>();
+    private final JLabel status = new JLabel();
+
+    private final DefaultListModel<DebugFrame> frames = new DefaultListModel<>();
+    private final JList<DebugFrame> callStack = new JList<>(frames);
+    private final VariablesTree variables = new VariablesTree(this::readFrame);
+    private final MethodCodeView code = new MethodCodeView();
+    private final ThemedJTextArea output = new ThemedJTextArea();
+    private final JTabbedPane tabs = new JTabbedPane();
+    private final Timer moving = new Timer(QUICK_STEP_MILLIS, event -> showMoving());
+    private transient DebugSession shown;
+    private transient CodePlace shownMethod;
+    private boolean filling;
 
     /**
-     * Builds the panel and subscribes it to debug events.
+     * Creates the panel, which follows the debugging sessions from now on.
      *
-     * @param mainFrame the main window, used to navigate to a selected frame
+     * @param commands moves the program and shows places in the editors
      */
-    public DebuggerPanel(MainFrame mainFrame)
+    public DebuggerPanel(DebugCommands commands)
     {
-        super(new BorderLayout());
-        this.mainFrame = mainFrame;
-        setBackground(JStudioTheme.getBgSecondary());
-        add(buildToolbar(), BorderLayout.NORTH);
-        add(buildBody(), BorderLayout.CENTER);
-        registerEvents();
-        updateButtons(false);
+        super(BackgroundStyle.SECONDARY, new BorderLayout());
+        this.commands = commands;
+        add(createToolbar(), BorderLayout.NORTH);
+        add(createBody(), BorderLayout.CENTER);
+        moving.setRepeats(false);
+        listen();
+        EventBus.getInstance().register(DebugSessionEvent.class, event -> refresh());
+        refresh();
     }
 
-    private JComponent buildToolbar()
+    private Component createToolbar()
     {
-        JToolBar bar = new JToolBar();
-        bar.setFloatable(false);
-        bar.setBackground(JStudioTheme.getBgSecondary());
-        resumeButton.setToolTipText("Resume the target");
-        resumeButton.addActionListener(e -> DebugManager.getInstance().resume());
-        ThemeStyles.styleButton(resumeButton, false);
-        status.setForeground(JStudioTheme.getTextSecondary());
-        status.setFont(JStudioTheme.getUIFont(11));
-        bar.add(resumeButton);
-        bar.addSeparator();
+        ThemedJPanel bar = new ThemedJPanel(BackgroundStyle.PRIMARY, new WrapLayout(FlowLayout.LEFT, 4, 2));
+        for (JButton button : new JButton[]{resume, pause, stop, into, over, out, instruction})
+        {
+            button.setFocusable(false);
+            bar.add(button);
+        }
+        record.setFocusable(false);
+        export.setFocusable(false);
+        bar.add(record);
+        bar.add(export);
+        bar.add(sessions);
         bar.add(status);
+        resume.setToolTipText("Run to the next breakpoint (F9)");
+        pause.setToolTipText("Stop the program where it is");
+        into.setToolTipText("Run to the next line, or into a method it calls (F7)");
+        over.setToolTipText("Run to the next line (F8)");
+        out.setToolTipText("Run until the method has returned (Shift+F8)");
+        instruction.setToolTipText("Run one bytecode instruction");
+        record.setToolTipText("Record every instruction the program runs, up to " + Trace.MOST_STEPS + ", which makes it slow");
         return bar;
     }
 
-    private JComponent buildBody()
+    private Component createBody()
     {
-        stackList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        stackList.setBackground(JStudioTheme.getBgSecondary());
-        stackList.setForeground(JStudioTheme.getTextPrimary());
-        stackList.setSelectionBackground(JStudioTheme.getSelection());
-        stackList.setSelectionForeground(JStudioTheme.getTextPrimary());
-        stackList.setFont(JStudioTheme.getCodeFont(12));
-        stackList.setCellRenderer(new DefaultListCellRenderer()
+        callStack.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        callStack.setCellRenderer(new FrameRenderer());
+        ThemedJPanel stack = new ThemedJPanel(BackgroundStyle.SECONDARY, new BorderLayout());
+        stack.add(threads, BorderLayout.NORTH);
+        stack.add(new ThemedJScrollPane(callStack), BorderLayout.CENTER);
+
+        output.setEditable(false);
+        tabs.addTab("Bytecode", code);
+        tabs.addTab("Breakpoints", new BreakpointsPanel(commands::show));
+        tabs.addTab("Output", new ThemedJScrollPane(output));
+
+        JSplitPane right = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new ThemedJScrollPane(variables), tabs);
+        right.setResizeWeight(0.5);
+        JSplitPane all = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, stack, right);
+        all.setResizeWeight(0.25);
+        return all;
+    }
+
+    private void listen()
+    {
+        resume.addActionListener(event -> commands.resume());
+        pause.addActionListener(event -> shown.pause());
+        stop.addActionListener(event -> shown.close());
+        into.addActionListener(event -> commands.step(Move.INTO));
+        over.addActionListener(event -> commands.step(Move.OVER));
+        out.addActionListener(event -> commands.step(Move.OUT));
+        instruction.addActionListener(event -> commands.step(Move.INSTRUCTION));
+        record.addActionListener(event -> setRecording(record.isSelected()));
+        export.addActionListener(event -> exportTrace());
+        sessions.addActionListener(event ->
         {
-            @Override
-            public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focused)
+            if (!filling)
             {
-                super.getListCellRendererComponent(list, value, index, selected, focused);
-                if (value instanceof DebugFrame)
-                {
-                    setText(((DebugFrame) value).getDisplay());
-                }
-                return this;
+                DebugService.getInstance().setCurrent((DebugSession) sessions.getSelectedItem());
             }
         });
-        stackList.addListSelectionListener(e ->
+        threads.addActionListener(event ->
         {
-            if (!e.getValueIsAdjusting())
+            if (!filling)
             {
-                onFrameSelected();
+                shown.select((DebugThread) threads.getSelectedItem());
             }
         });
-        varsTable.setFillsViewportHeight(true);
-        ThemeStyles.styleTable(varsTable);
-        ThemeStyles.styleTableHeader(varsTable);
-        JScrollPane stackScroll = new JScrollPane(stackList);
-        JScrollPane varsScroll = new JScrollPane(varsTable);
-        stackScroll.setBorder(null);
-        varsScroll.setBorder(null);
-        stackScroll.getViewport().setBackground(JStudioTheme.getBgSecondary());
-        varsScroll.getViewport().setBackground(JStudioTheme.getBgSecondary());
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, stackScroll, varsScroll);
-        split.setResizeWeight(0.4);
-        split.setBorder(null);
-        return split;
-    }
-
-    private void registerEvents()
-    {
-        EventBus.getInstance().register(DebugPausedEvent.class, e -> SwingUtilities.invokeLater(() -> onPaused(e.getFrames())));
-        EventBus.getInstance().register(DebugResumedEvent.class, e -> SwingUtilities.invokeLater(this::onResumed));
-        EventBus.getInstance().register(DebugSessionEvent.class, e -> SwingUtilities.invokeLater(() ->
+        callStack.addListSelectionListener(event ->
         {
-            if (!e.isConnected())
+            if (!filling && !event.getValueIsAdjusting() && callStack.getSelectedValue() != null)
             {
-                onResumed();
+                showCode(callStack.getSelectedValue());
+                readFrame();
             }
-        }));
+        });
     }
 
-    private void onPaused(List<DebugFrame> frames)
+    private void refresh()
     {
-        stackModel.clear();
-        for (DebugFrame f : frames)
+        DebugSession before = shown;
+        shown = DebugService.getInstance().getCurrent();
+        listSessions();
+        if (shown == null)
         {
-            stackModel.addElement(f);
+            moving.stop();
+            showNothing("No program is debugged. Set a breakpoint and run a class, or choose Debug Method.");
         }
-        status.setText("Paused.");
-        updateButtons(true);
-        if (!stackModel.isEmpty())
+        else if (shown.isPaused())
         {
-            stackList.setSelectedIndex(0);
+            moving.stop();
+            showPaused();
         }
-        else
+        else if (shown.isEnded())
         {
-            varsModel.setRowCount(0);
+            moving.stop();
+            showNothing(shown.getEnding());
+        }
+        else if (shown != before)
+        {
+            showMoving();
+        }
+        else if (!moving.isRunning())
+        {
+            moving.start();
         }
     }
 
-    private void onResumed()
+    private void listSessions()
     {
-        status.setText("Running.");
-        updateButtons(false);
-        stackModel.clear();
-        varsModel.setRowCount(0);
+        filling = true;
+        sessions.setModel(new DefaultComboBoxModel<>(DebugService.getInstance().getSessions().toArray(new DebugSession[0])));
+        sessions.setSelectedItem(shown);
+        sessions.setVisible(sessions.getItemCount() > 1);
+        filling = false;
     }
 
-    private void onFrameSelected()
+    private void showPaused()
     {
-        DebugFrame frame = stackList.getSelectedValue();
-        if (frame == null)
+        DebugStop.Reason reason = shown.getReason();
+        List<DebugFrame> stack = shown.getFrames();
+        if (reason == null)
         {
             return;
         }
-        mainFrame.navigateToDebugLocation(frame.getLocation());
-        EventBus.getInstance().post(new DebugFrameSelectedEvent(this, frame));
-        varsModel.setRowCount(0);
-        for (DebugVariable v : DebugManager.getInstance().variables(frame.getIndex()))
+        filling = true;
+        frames.clear();
+        frames.addAll(stack);
+        threads.setModel(new DefaultComboBoxModel<>(shown.getThreads().toArray(new DebugThread[0])));
+        threads.setSelectedItem(shown.getThread());
+        threads.setVisible(threads.getItemCount() > 1);
+        filling = false;
+
+        status.setText(reason == DebugStop.Reason.BREAKPOINT ? shown + ": stopped at a breakpoint" : shown + ": paused");
+        showOutput();
+        updateButtons();
+        if (stack.isEmpty())
         {
-            varsModel.addRow(new Object[]{v.getName(), prettyType(v.getTypeDescriptor()), v.getDisplay()});
+            clearFrame();
+        }
+        else
+        {
+            callStack.setSelectedIndex(0);
         }
     }
 
-    private void updateButtons(boolean paused)
+    private void showMoving()
     {
-        resumeButton.setEnabled(paused);
+        if (shown != null && !shown.isPaused() && !shown.isEnded())
+        {
+            showNothing(shown + ": running");
+        }
     }
 
-    private static String prettyType(String desc)
+    private void showNothing(String text)
     {
-        if (desc == null || desc.isEmpty())
+        filling = true;
+        frames.clear();
+        threads.setVisible(false);
+        filling = false;
+        clearFrame();
+        status.setText(text);
+        showOutput();
+        updateButtons();
+    }
+
+    private void clearFrame()
+    {
+        variables.clear();
+        shownMethod = null;
+        DebugService.getInstance().show(null, List.of());
+    }
+
+    private void showOutput()
+    {
+        String printed = shown == null ? null : shown.getOutput();
+        String text = printed == null ? "" : printed;
+        if (!text.equals(output.getText()))
         {
-            return "";
+            output.setText(text);
         }
-        int arrays = 0;
-        int i = 0;
-        while (i < desc.length() && desc.charAt(i) == '[')
+        tabs.setEnabledAt(tabs.getTabCount() - 1, printed != null);
+    }
+
+    private void updateButtons()
+    {
+        boolean open = shown != null && !shown.isEnded();
+        boolean paused = open && shown.isPaused();
+        for (JButton button : new JButton[]{resume, into, over, out, instruction})
         {
-            arrays++;
-            i++;
+            button.setEnabled(paused);
         }
-        String base;
-        switch (desc.charAt(i))
+        pause.setEnabled(open && !paused);
+        stop.setEnabled(open);
+        stop.setText(shown == null || shown.getTarget().endsWhenClosed() ? "Stop" : "Disconnect");
+        record.setEnabled(open);
+        record.setSelected(open && shown.isRecording());
+        export.setEnabled(shown != null && shown.getTrace() != null && (paused || shown.isEnded()));
+    }
+
+    private void showCode(DebugFrame frame)
+    {
+        if (frame.isOfCurrentCode())
         {
-            case 'L':
-                String cn = desc.substring(i + 1, desc.endsWith(";") ? desc.length() - 1 : desc.length());
-                base = cn.substring(cn.lastIndexOf('/') + 1);
-                break;
-            case 'Z':
-                base = "boolean";
-                break;
-            case 'B':
-                base = "byte";
-                break;
-            case 'C':
-                base = "char";
-                break;
-            case 'S':
-                base = "short";
-                break;
-            case 'I':
-                base = "int";
-                break;
-            case 'J':
-                base = "long";
-                break;
-            case 'F':
-                base = "float";
-                break;
-            case 'D':
-                base = "double";
-                break;
-            default:
-                base = desc;
+            commands.show(frame.getPlace());
         }
-        return base + "[]".repeat(Math.max(0, arrays));
+    }
+
+    private void readFrame()
+    {
+        DebugFrame frame = callStack.getSelectedValue();
+        DebugSession session = shown;
+        if (frame == null || !session.isPaused())
+        {
+            return;
+        }
+        CompletableFuture<List<Variable>> operands = session.getTarget().hasOperandStack() ? session.operandsOf(frame) : CompletableFuture.completedFuture(null);
+        session.variablesOf(frame).thenCombine(operands, (values, stack) -> (Runnable) () -> showFrame(session, frame, values, stack)).thenAccept(SwingUtilities::invokeLater).exceptionally(this::fail);
+        session.methodOf(frame).thenAccept(method -> SwingUtilities.invokeLater(() -> code.show(method, frame))).exceptionally(this::fail);
+    }
+
+    private Void fail(Throwable failure)
+    {
+        Throwable cause = failure.getCause() == null ? failure : failure.getCause();
+        if (!(cause instanceof CancellationException))
+        {
+            SwingUtilities.invokeLater(() -> status.setText("The variables cannot be read: " + Failures.describe(cause)));
+        }
+        return null;
+    }
+
+    private void showFrame(DebugSession session, DebugFrame frame, List<Variable> values, List<Variable> stack)
+    {
+        if (session != shown || callStack.getSelectedValue() != frame)
+        {
+            return;
+        }
+        if (shownMethod == null || !shownMethod.getMethod().equals(frame.getPlace().getMethod()))
+        {
+            variables.forgetValues();
+        }
+        shownMethod = frame.getPlace();
+        variables.show(session, values, stack);
+        DebugService.getInstance().show(frame, values);
+    }
+
+    private void setRecording(boolean on)
+    {
+        shown.setRecording(on);
+        updateButtons();
+    }
+
+    private void exportTrace()
+    {
+        Trace trace = shown.getTrace();
+        FileExports.saveText(this, "Export Trace", "trace.txt", "Text files", List.of("txt"), file -> trace.write(), file -> FileExports.showWritten(this, "Export Trace", file));
+    }
+
+    /** Names an activation by its class, method and instruction. */
+    private static final class FrameRenderer extends DefaultListCellRenderer
+    {
+        @Override
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focused)
+        {
+            super.getListCellRendererComponent(list, value, index, selected, focused);
+            DebugFrame frame = (DebugFrame) value;
+            CodePlace place = frame.getPlace();
+            String owner = place.getMethod().getOwner();
+            boolean own = ProjectService.getInstance().getCurrentProject().isUserClass(owner);
+            setText(DescriptorParser.extractSimpleName(owner) + "." + place.getMethod().getName() + " @" + place.getOffset() + (own && !frame.isOfCurrentCode() ? " (replaced code)" : ""));
+            setToolTipText(owner.replace('/', '.') + "." + place.getMethod().getName() + "(" + DescriptorParser.formatMethodParams(place.getMethod().getDescriptor()) + ")");
+            if (!selected && !own)
+            {
+                setForeground(JStudioTheme.getTextSecondary());
+            }
+            return this;
+        }
     }
 }

@@ -4,42 +4,41 @@ import com.tonic.plugin.result.ResultCollector;
 
 import java.io.File;
 import java.util.Map;
-import java.util.Optional;
 
-/** What a plugin gets from JStudio: its logger, config and results plus the project, analysis, bytecode, VM, live and refactor APIs; in the GUI the project-bound APIs follow the currently open project. */
+/** What a plugin gets from JStudio: its logger, settings and results plus the project, analysis, bytecode, VM, live and refactor APIs. The project, analysis and bytecode APIs belong to the project that is open when they are asked for, so ask again after another project was opened. */
 public interface PluginContext
 {
 
     /**
      * Returns the plugin's logger.
      *
-     * @return the logger, which writes to the console prefixed with the plugin name
+     * @return the logger, which writes to the Console panel, or in a headless run to standard error
      */
     PluginLogger getLogger();
 
     /**
      * Returns the plugin's configuration.
      *
-     * @return the configuration; neither the CLI nor the GUI supplies values yet, so it is empty
+     * @return the settings in ~/.jstudio/plugins, in the properties file named after the plugin id, as they were when the plugin was started, and over them those given with -P on the command line
      */
     PluginConfig getConfig();
 
     /**
-     * Returns the project API; in the GUI it is built fresh on each call from the currently open project, or from an empty project when none is open, so do not cache it across project changes.
+     * Returns the project API of the open project, or of an empty project when none is open.
      *
      * @return the project API, never null
      */
     ProjectApi getProject();
 
     /**
-     * Returns the analysis API; in the GUI it is built fresh on each call from the currently open project, or from an empty project when none is open.
+     * Returns the analysis API of the open project, or of an empty project when none is open.
      *
      * @return the analysis API, never null
      */
     AnalysisApi getAnalysis();
 
     /**
-     * Returns direct access to the YABR bytecode model; in the GUI it is built fresh on each call from the currently open project, or from an empty project when none is open.
+     * Returns direct access to the YABR bytecode model of the open project, or of an empty project when none is open.
      *
      * @return the bytecode access, never null
      */
@@ -48,28 +47,28 @@ public interface PluginContext
     /**
      * Returns the bytecode VM debugging API.
      *
-     * @return the API, never null; in the GUI a new instance on each call
+     * @return the API, the same one for the plugin's lifetime
      */
     VmDebugApi getVmDebug();
 
     /**
      * Returns the API for the attached live JVM.
      *
-     * @return the API, never null; in the GUI a new instance on each call
+     * @return the API, the same one for the plugin's lifetime
      */
     LiveApi getLive();
 
     /**
      * Returns the script-running API.
      *
-     * @return the API, never null; in the GUI a new instance on each call
+     * @return the API, the same one for the plugin's lifetime
      */
     ScriptApi getScript();
 
     /**
      * Returns the refactoring API.
      *
-     * @return the API, never null; in the GUI a new instance on each call
+     * @return the API, the same one for the plugin's lifetime
      */
     RefactorApi getRefactor();
 
@@ -79,14 +78,6 @@ public interface PluginContext
      * @return the collector, the same one for the plugin's lifetime
      */
     ResultCollector getResults();
-
-    /**
-     * Looks up a named service; no services are registered yet, so this always returns empty.
-     *
-     * @param name the service name
-     * @return the service, or empty when none is registered under the name
-     */
-    Optional<Object> getService(String name);
 
     /**
      * Returns the plugin's environment values.

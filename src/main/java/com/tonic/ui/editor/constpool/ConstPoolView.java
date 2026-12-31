@@ -1,376 +1,147 @@
 package com.tonic.ui.editor.constpool;
 
 import com.tonic.model.ClassEntryModel;
+import com.tonic.ui.core.component.ResultsColumn;
+import com.tonic.ui.core.component.ResultsTable;
+import com.tonic.ui.core.component.ThemedJPanel;
+import com.tonic.ui.core.component.ThemedJScrollPane;
+import com.tonic.ui.core.component.Typing;
 import com.tonic.ui.editor.view.AbstractEditorView;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.theme.SyntaxColors;
 
-import javax.swing.*;
-import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.TableColumn;
-import java.awt.*;
-import java.awt.datatransfer.StringSelection;
-import java.awt.event.KeyAdapter;
-import java.awt.event.KeyEvent;
+import javax.swing.BorderFactory;
+import javax.swing.JComboBox;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JTextField;
+import javax.swing.ListSelectionModel;
+import javax.swing.SwingConstants;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 
-/** The constant pool view of a class: a filterable, searchable table of every pool entry. */
+/** The constants of a class, in a table that can be filtered. */
 public class ConstPoolView extends AbstractEditorView
 {
 
-    private final ClassEntryModel classEntry;
-    private final JTable table;
-    private final ConstPoolTableModel tableModel;
-    private final JComboBox<String> typeFilter;
-    private final JTextField searchField;
-    private final JLabel statusLabel;
-    private final JScrollPane scrollPane;
+    private static final String ANY_TYPE = "All";
+    private static final String[] TYPES = {ANY_TYPE, "Utf8", "Integer", "Float", "Long", "Double", "Class", "String", "FieldRef", "MethodRef", "InterfaceRef", "NameAndType", "MethodHandle", "MethodType", "Dynamic", "InvokeDynamic", "Package", "Module"};
 
-    private static final String[] TYPE_OPTIONS =
-            {
-                    "All",
-                    "Utf8",
-                    "Integer", "Float", "Long", "Double",
-                    "Class", "String",
-                    "FieldRef", "MethodRef", "InterfaceRef",
-                    "NameAndType",
-                    "MethodHandle", "MethodType",
-                    "Dynamic", "InvokeDynamic",
-                    "Package", "Module"
-            };
+    private static final Map<String, Color> TYPE_COLORS = Map.ofEntries(
+            Map.entry("Utf8", SyntaxColors.getJavaString()),
+            Map.entry("String", SyntaxColors.getJavaString()),
+            Map.entry("Integer", SyntaxColors.getJavaNumber()),
+            Map.entry("Float", SyntaxColors.getJavaNumber()),
+            Map.entry("Long", SyntaxColors.getJavaNumber()),
+            Map.entry("Double", SyntaxColors.getJavaNumber()),
+            Map.entry("Class", SyntaxColors.getJavaType()),
+            Map.entry("FieldRef", SyntaxColors.getBcField()),
+            Map.entry("MethodRef", SyntaxColors.getBcInvoke()),
+            Map.entry("InterfaceRef", SyntaxColors.getBcInvoke()),
+            Map.entry("NameAndType", JStudioTheme.getInfo()),
+            Map.entry("MethodHandle", SyntaxColors.getJavaKeyword()),
+            Map.entry("MethodType", SyntaxColors.getJavaKeyword()),
+            Map.entry("Dynamic", JStudioTheme.getWarning()),
+            Map.entry("InvokeDynamic", JStudioTheme.getWarning()));
+
+    private final ClassEntryModel classEntry;
+    private final JComboBox<String> typeFilter = new JComboBox<>(TYPES);
+    private final JTextField searchField = new JTextField(20);
+    private final JLabel status = new JLabel(" ");
+    private final ResultsTable<ConstPoolEntry> table = new ResultsTable<>(List.of(
+            ResultsColumn.number("#", 60, ConstPoolEntry::getIndex, (cell, entry) -> cell.setHorizontalAlignment(SwingConstants.TRAILING)),
+            ResultsColumn.text("Type", 110, ConstPoolEntry::getType, (cell, entry) -> cell.setForeground(TYPE_COLORS.getOrDefault(entry.getType(), JStudioTheme.getTextPrimary()))),
+            ResultsColumn.text("Value", 700, ConstPoolEntry::getValue)));
 
     /**
-     * Creates the view; the table fills on refresh.
+     * Creates the view; the constants are read when it is shown.
      *
      * @param classEntry the class to show
      */
     public ConstPoolView(ClassEntryModel classEntry)
     {
         this.classEntry = classEntry;
-
-        setBackground(JStudioTheme.getBgPrimary());
-
-        JPanel toolbar = createToolbar();
-        add(toolbar, BorderLayout.NORTH);
-
-        tableModel = new ConstPoolTableModel();
-        table = new JTable(tableModel);
-        configureTable();
-
-        scrollPane = new JScrollPane(table);
-        scrollPane.setBorder(null);
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgPrimary());
-
-        add(overlayWrap(scrollPane), BorderLayout.CENTER);
-
-        statusLabel = new JLabel("No entries");
-        statusLabel.setForeground(JStudioTheme.getTextSecondary());
-        statusLabel.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
-        statusLabel.setFont(JStudioTheme.getUIFont(11));
-        add(statusLabel, BorderLayout.SOUTH);
-
-        typeFilter = (JComboBox<String>) ((JPanel) toolbar.getComponent(0)).getComponent(1);
-        searchField = (JTextField) ((JPanel) toolbar.getComponent(0)).getComponent(3);
+        table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+        table.onArranged(this::showStatus);
+        status.setForeground(JStudioTheme.getTextSecondary());
+        status.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
+        add(createToolbar(), BorderLayout.NORTH);
+        add(loadingOverlay.over(new ThemedJScrollPane(table)), BorderLayout.CENTER);
+        add(status, BorderLayout.SOUTH);
     }
 
     private JPanel createToolbar()
     {
-        JPanel toolbar = new JPanel(new BorderLayout());
-        toolbar.setBackground(JStudioTheme.getBgSecondary());
-        toolbar.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
+        typeFilter.setPreferredSize(new Dimension(130, 24));
+        typeFilter.addActionListener(e -> filter());
+        Typing.onTyped(searchField, this::filter);
 
-        JPanel leftPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        leftPanel.setOpaque(false);
-
-        JLabel filterLabel = new JLabel("Type:");
-        filterLabel.setForeground(JStudioTheme.getTextPrimary());
-        filterLabel.setFont(JStudioTheme.getUIFont(12));
-        leftPanel.add(filterLabel);
-
-        JComboBox<String> filter = new JComboBox<>(TYPE_OPTIONS);
-        filter.setBackground(JStudioTheme.getBgTertiary());
-        filter.setForeground(JStudioTheme.getTextPrimary());
-        filter.setFont(JStudioTheme.getUIFont(12));
-        filter.setPreferredSize(new Dimension(120, 24));
-        filter.addActionListener(e ->
-        {
-            String selected = (String) filter.getSelectedItem();
-            if (selected != null)
-            {
-                tableModel.setTypeFilter(selected);
-                updateStatus();
-            }
-        });
-        leftPanel.add(filter);
-
-        JLabel searchLabel = new JLabel("Search:");
-        searchLabel.setForeground(JStudioTheme.getTextPrimary());
-        searchLabel.setFont(JStudioTheme.getUIFont(12));
-        leftPanel.add(searchLabel);
-
-        JTextField search = new JTextField(20);
-        search.setBackground(JStudioTheme.getBgTertiary());
-        search.setForeground(JStudioTheme.getTextPrimary());
-        search.setCaretColor(JStudioTheme.getTextPrimary());
-        search.setFont(JStudioTheme.getUIFont(12));
-        search.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(2, 4, 2, 4)));
-        search.addKeyListener(new KeyAdapter()
-        {
-            @Override
-            public void keyReleased(KeyEvent e)
-            {
-                tableModel.setSearchText(search.getText());
-                updateStatus();
-            }
-        });
-        leftPanel.add(search);
-
-        toolbar.add(leftPanel, BorderLayout.WEST);
-
+        JPanel toolbar = new ThemedJPanel(BackgroundStyle.SECONDARY, new FlowLayout(FlowLayout.LEFT, 8, 4));
+        toolbar.add(new JLabel("Type:"));
+        toolbar.add(typeFilter);
+        toolbar.add(new JLabel("Search:"));
+        toolbar.add(searchField);
         return toolbar;
     }
 
-    private void configureTable()
-    {
-        table.setBackground(JStudioTheme.getBgPrimary());
-        table.setForeground(JStudioTheme.getTextPrimary());
-        table.setSelectionBackground(JStudioTheme.getSelection());
-        table.setSelectionForeground(JStudioTheme.getTextPrimary());
-        table.setGridColor(JStudioTheme.getBorder());
-        table.setFont(JStudioTheme.getCodeFont(12));
-        table.setRowHeight(22);
-        table.setShowGrid(true);
-        table.setShowHorizontalLines(true);
-        table.setShowVerticalLines(false);
-        table.setIntercellSpacing(new Dimension(0, 1));
-        table.getTableHeader().setBackground(JStudioTheme.getBgSecondary());
-        table.getTableHeader().setForeground(JStudioTheme.getTextPrimary());
-        table.getTableHeader().setFont(JStudioTheme.getUIFont(12));
-        table.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);
-
-        TableColumn indexCol = table.getColumnModel().getColumn(0);
-        indexCol.setPreferredWidth(50);
-        indexCol.setMaxWidth(80);
-
-        TableColumn typeCol = table.getColumnModel().getColumn(1);
-        typeCol.setPreferredWidth(100);
-        typeCol.setMaxWidth(150);
-
-        DefaultTableCellRenderer indexRenderer = new DefaultTableCellRenderer();
-        indexRenderer.setHorizontalAlignment(SwingConstants.RIGHT);
-        indexCol.setCellRenderer(indexRenderer);
-
-        DefaultTableCellRenderer typeRenderer = new DefaultTableCellRenderer()
-        {
-            @Override
-            public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column)
-            {
-                Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-                if (!isSelected)
-                {
-                    setForeground(getTypeColor((String) value));
-                }
-                return c;
-            }
-        };
-        typeCol.setCellRenderer(typeRenderer);
-
-        DefaultTableCellRenderer valueRenderer = new DefaultTableCellRenderer()
-        {
-            @Override
-            public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column)
-            {
-                Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-                setFont(JStudioTheme.getCodeFont(12));
-                if (value != null)
-                {
-                    setToolTipText(value.toString());
-                }
-                return c;
-            }
-        };
-        table.getColumnModel().getColumn(2).setCellRenderer(valueRenderer);
-    }
-
-    private Color getTypeColor(String type)
-    {
-        if (type == null) return JStudioTheme.getTextPrimary();
-        switch (type)
-        {
-            case "Utf8":
-                return new Color(152, 195, 121);
-            case "Integer":
-            case "Float":
-            case "Long":
-            case "Double":
-                return new Color(209, 154, 102);
-            case "Class":
-                return new Color(229, 192, 123);
-            case "String":
-                return new Color(152, 195, 121);
-            case "FieldRef":
-                return new Color(86, 182, 194);
-            case "MethodRef":
-            case "InterfaceRef":
-                return new Color(198, 120, 221);
-            case "NameAndType":
-                return new Color(97, 175, 239);
-            case "MethodHandle":
-            case "MethodType":
-                return new Color(224, 108, 117);
-            case "Dynamic":
-            case "InvokeDynamic":
-                return new Color(255, 165, 0);
-            default:
-                return JStudioTheme.getTextPrimary();
-        }
-    }
-
     @Override
-    public void refresh()
+    protected void startLoading()
     {
-        if (loaded)
-        {
-            return;
-        }
-        cancelCurrentWorker();
-
-        loadingOverlay.showLoading("Loading constant pool...");
-
-        SwingWorker<List<ConstPoolEntry>, Void> worker = new SwingWorker<>()
-        {
-            @Override
-            protected List<ConstPoolEntry> doInBackground()
-            {
-                return ConstPoolTableModel.buildEntries(classEntry);
-            }
-
-            @Override
-            protected void done()
-            {
-                loadingOverlay.hideLoading();
-                if (isCancelled())
-                {
-                    return;
-                }
-                try
-                {
-                    List<ConstPoolEntry> entries = get();
-                    tableModel.setEntries(entries);
-                    updateStatus();
-                    loaded = true;
-                }
-                catch (Exception e)
-                {
-                    statusLabel.setText("Failed to read the constant pool: " + e.getMessage());
-                }
-            }
-        };
-        currentWorker = worker;
-        worker.execute();
+        load("Reading the constant pool...", load -> ConstPoolReader.read(classEntry.getClassFile().getConstPool()), table::setResults);
     }
 
-    private void updateStatus()
+    private void filter()
     {
-        int total = tableModel.getTotalCount();
-        int filtered = tableModel.getFilteredCount();
-        if (total == 0)
-        {
-            statusLabel.setText("No entries");
-        }
-        else if (filtered == total)
-        {
-            statusLabel.setText(total + " entries");
-        }
-        else
-        {
-            statusLabel.setText(total + " entries (" + filtered + " shown)");
-        }
+        String type = (String) typeFilter.getSelectedItem();
+        String text = searchField.getText().toLowerCase(Locale.ROOT);
+        table.setFilter(ANY_TYPE.equals(type) && text.isEmpty() ? null : entry -> (ANY_TYPE.equals(type) || entry.getType().equals(type)) && entry.contains(text));
     }
 
-    @Override
-    public String getText()
+    private void showStatus()
     {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Constant Pool for ").append(classEntry.getClassName()).append("\n");
-        sb.append("=".repeat(60)).append("\n\n");
-
-        for (int i = 0; i < tableModel.getRowCount(); i++)
-        {
-            sb.append(String.format("#%-4s  %-15s  %s%n", tableModel.getValueAt(i, 0), tableModel.getValueAt(i, 1), tableModel.getValueAt(i, 2)));
-        }
-        return sb.toString();
+        int total = table.getResults().size();
+        int shown = table.getRowCount();
+        status.setText(shown == total ? String.format("%,d entries", total) : String.format("%,d entries (%,d shown)", total, shown));
     }
 
     @Override
     public void copySelection()
     {
-        int[] rows = table.getSelectedRows();
-        if (rows.length == 0) return;
-
-        StringBuilder sb = new StringBuilder();
-        for (int row : rows)
-        {
-            sb.append(String.format("#%-4s  %-15s  %s%n", tableModel.getValueAt(row, 0), tableModel.getValueAt(row, 1), tableModel.getValueAt(row, 2)));
-        }
-        StringSelection selection = new StringSelection(sb.toString());
-        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(selection, null);
+        copyToClipboard(table.getChosen().stream().map(entry -> String.format("#%-4d  %-15s  %s%n", entry.getIndex(), entry.getType(), entry.getValue())).collect(Collectors.joining()));
     }
 
     @Override
     public String getSelectedText()
     {
-        int[] rows = table.getSelectedRows();
-        if (rows.length == 0) return null;
-
-        StringBuilder sb = new StringBuilder();
-        for (int row : rows)
-        {
-            if (sb.length() > 0) sb.append("\n");
-            sb.append(tableModel.getValueAt(row, 2));
-        }
-        return sb.toString();
+        List<ConstPoolEntry> chosen = table.getChosen();
+        return chosen.isEmpty() ? null : chosen.stream().map(ConstPoolEntry::getValue).collect(Collectors.joining("\n"));
     }
 
     @Override
     public void goToLine(int line)
     {
-        for (int i = 0; i < tableModel.getRowCount(); i++)
-        {
-            Object val = tableModel.getValueAt(i, 0);
-            if (val instanceof Integer && (Integer) val == line)
-            {
-                table.setRowSelectionInterval(i, i);
-                table.scrollRectToVisible(table.getCellRect(i, 0, true));
-                return;
-            }
-        }
+        whenLoaded(() -> table.getResults().stream().filter(entry -> entry.getIndex() == line).findFirst().ifPresent(table::reveal));
     }
 
     @Override
     public void showFindDialog()
     {
-        String input = JOptionPane.showInputDialog(this, "Search:", "Find", JOptionPane.PLAIN_MESSAGE);
-        if (input != null && !input.isEmpty())
-        {
-            searchField.setText(input);
-            tableModel.setSearchText(input);
-            updateStatus();
-        }
+        searchField.requestFocusInWindow();
+        searchField.selectAll();
     }
 
     @Override
     public void scrollToText(String text)
     {
-        if (text == null || text.isEmpty()) return;
-
-        searchField.setText(text);
-        tableModel.setSearchText(text);
-        updateStatus();
-
-        if (tableModel.getRowCount() > 0)
+        if (text != null && !text.isEmpty())
         {
-            table.setRowSelectionInterval(0, 0);
-            table.scrollRectToVisible(table.getCellRect(0, 0, true));
+            searchField.setText(text);
         }
     }
 
@@ -379,32 +150,5 @@ public class ConstPoolView extends AbstractEditorView
     {
         table.setFont(JStudioTheme.getCodeFont(size));
         table.setRowHeight(size + 10);
-    }
-
-    @Override
-    protected void applyChildThemes()
-    {
-        setBackground(JStudioTheme.getBgPrimary());
-
-        table.setBackground(JStudioTheme.getBgPrimary());
-        table.setForeground(JStudioTheme.getTextPrimary());
-        table.setSelectionBackground(JStudioTheme.getSelection());
-        table.setSelectionForeground(JStudioTheme.getTextPrimary());
-        table.setGridColor(JStudioTheme.getBorder());
-        table.getTableHeader().setBackground(JStudioTheme.getBgSecondary());
-        table.getTableHeader().setForeground(JStudioTheme.getTextPrimary());
-
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgPrimary());
-
-        statusLabel.setForeground(JStudioTheme.getTextSecondary());
-
-        typeFilter.setBackground(JStudioTheme.getBgTertiary());
-        typeFilter.setForeground(JStudioTheme.getTextPrimary());
-
-        searchField.setBackground(JStudioTheme.getBgTertiary());
-        searchField.setForeground(JStudioTheme.getTextPrimary());
-        searchField.setCaretColor(JStudioTheme.getTextPrimary());
-
-        repaint();
     }
 }

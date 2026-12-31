@@ -1,9 +1,6 @@
 package com.tonic.ui.editor.statistics.charts;
 
 import com.tonic.ui.theme.JStudioTheme;
-import com.tonic.ui.theme.Theme;
-import com.tonic.ui.theme.ThemeChangeListener;
-import com.tonic.ui.theme.ThemeManager;
 
 import javax.swing.*;
 import java.awt.*;
@@ -12,12 +9,12 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
 
 /** A rounded card showing one figure and its label, with an accent colour and a hover highlight. */
-public class StatCard extends JPanel implements ThemeChangeListener
+public class StatCard extends JPanel
 {
 
     private String value;
-    private String label;
-    private Color accentColor;
+    private final String label;
+    private final Color accentColor;
     private boolean hovered = false;
 
     private static final int ARC_SIZE = 12;
@@ -55,7 +52,6 @@ public class StatCard extends JPanel implements ThemeChangeListener
                 repaint();
             }
         });
-
     }
 
     /**
@@ -66,28 +62,6 @@ public class StatCard extends JPanel implements ThemeChangeListener
     public void setValue(String value)
     {
         this.value = value;
-        repaint();
-    }
-
-    /**
-     * Replaces the caption.
-     *
-     * @param label the caption under the figure
-     */
-    public void setLabel(String label)
-    {
-        this.label = label;
-        repaint();
-    }
-
-    /**
-     * Replaces the accent colour.
-     *
-     * @param accentColor the new accent colour
-     */
-    public void setAccentColor(Color accentColor)
-    {
-        this.accentColor = accentColor;
         repaint();
     }
 
@@ -113,8 +87,7 @@ public class StatCard extends JPanel implements ThemeChangeListener
         g2.setStroke(new BasicStroke(1f));
         g2.draw(bg);
 
-        Color valueColor = accentColor != null ? accentColor : JStudioTheme.getAccent();
-        g2.setColor(valueColor);
+        g2.setColor(accentColor);
         Font valueFont = JStudioTheme.getCodeFont(24).deriveFont(Font.BOLD);
         g2.setFont(valueFont);
 
@@ -143,26 +116,5 @@ public class StatCard extends JPanel implements ThemeChangeListener
         int g = Math.min(255, (int) (color.getGreen() * factor));
         int b = Math.min(255, (int) (color.getBlue() * factor));
         return new Color(r, g, b);
-    }
-
-    @Override
-    public void addNotify()
-    {
-        super.addNotify();
-        ThemeManager.getInstance().addThemeChangeListener(this);
-        onThemeChanged(ThemeManager.getInstance().getCurrentTheme());
-    }
-
-    @Override
-    public void removeNotify()
-    {
-        super.removeNotify();
-        ThemeManager.getInstance().removeThemeChangeListener(this);
-    }
-
-    @Override
-    public void onThemeChanged(Theme newTheme)
-    {
-        repaint();
     }
 }

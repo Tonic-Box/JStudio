@@ -1,357 +1,143 @@
 package com.tonic.script.bridge;
 
+import com.tonic.model.ProjectModel;
+import com.tonic.script.engine.ScriptFunction;
+import com.tonic.script.engine.ScriptObject;
+import com.tonic.script.engine.ScriptValue;
+import com.tonic.util.NamePatterns;
 import com.tonic.yabr.analysis.callgraph.CallGraph;
 import com.tonic.yabr.analysis.callgraph.CallGraphNode;
 import com.tonic.yabr.analysis.common.MethodReference;
-import com.tonic.yabr.parser.ClassPool;
-import com.tonic.model.ProjectModel;
-import com.tonic.script.engine.ScriptFunction;
-import com.tonic.script.engine.ScriptInterpreter;
-import com.tonic.script.engine.ScriptValue;
-import lombok.Getter;
+import java.util.ArrayDeque;
+import java.util.Collection;
+import java.util.Deque;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
-import java.util.*;
-
-/** The callgraph script global: builds the project call graph on demand and answers caller, callee, reachability and dead-code queries. */
-@Getter
-public class CallGraphBridge extends AbstractBridge
+/** Tells scripts which methods call which. */
+public final class CallGraphBridge extends AbstractBridge
 {
 
-    private CallGraph callGraph;
+    private static final String MAIN_DESCRIPTOR = "([Ljava/lang/String;)V";
+
+    private final ProjectModel project;
+    private final ProjectReferences references;
 
     /**
-     * Creates a bridge whose graph is not built yet.
+     * Creates the bridge.
      *
-     * @param interpreter the interpreter that runs script callbacks
-     * @param projectModel the project to graph
+     * @param project the project
      */
-    public CallGraphBridge(ScriptInterpreter interpreter, ProjectModel projectModel)
+    public CallGraphBridge(ProjectModel project)
     {
-        super(interpreter, projectModel);
+        super("callgraph");
+        this.project = project;
+        this.references = new ProjectReferences(project);
     }
 
     @Override
-    public ScriptValue createBridgeObject()
+    protected void addMembers(ScriptObject object)
     {
-        return createCallGraphObject();
+        object.function("build", () -> graph() != null);
+        object.function("methodCount", () -> graph().size());
+        object.function("edgeCount", () -> graph().edgeCount());
+        object.function("getAllMethods", () -> wrapAll(projectMethods()));
+        object.function("findMethods", this::findMethods);
+        object.function("getCallers", method -> wrapAll(neighbours(method, graph()::getCallers)));
+        object.function("getCallees", method -> wrapAll(neighbours(method, graph()::getCallees)));
+        object.function("getTransitiveCallers", method -> wrapAll(reach(find(method), graph()::getCallers)));
+        object.function("getTransitiveCallees", method -> wrapAll(reach(find(method), graph()::getCallees)));
+        object.function("getReachableFrom", this::getReachableFrom);
+        object.function("canReach", (from, to) -> canReach(find(from), find(to)));
+        object.function("findEntryPoints", () -> wrapAll(graph().getPoolNodes().stream().filter(CallGraphBridge::isEntryPoint).map(CallGraphNode::getReference)));
+        object.function("findDeadMethods", () -> wrapAll(graph().findMethodsWithNoCallers().stream()));
     }
 
-    /**
-     * Builds the callgraph script object: build, caller and callee queries, reachability, entry points and dead methods.
-     *
-     * @return the object, ready to bind as a global
-     */
-    public ScriptValue createCallGraphObject()
+    private CallGraph graph()
     {
-        Map<String, ScriptValue> props = new HashMap<>();
-
-        props.put("build", ScriptValue.function(ScriptFunction.native0("build", this::build)));
-
-        props.put("isBuilt", ScriptValue.function(ScriptFunction.native0("isBuilt", () -> ScriptValue.bool(callGraph != null))));
-
-        props.put("getCallers", ScriptValue.function(ScriptFunction.native1("getCallers", this::getCallers)));
-
-        props.put("getCallees", ScriptValue.function(ScriptFunction.native1("getCallees", this::getCallees)));
-
-        props.put("canReach", ScriptValue.function(ScriptFunction.native2("canReach", this::canReach)));
-
-        props.put("findEntryPoints", ScriptValue.function(ScriptFunction.native0("findEntryPoints", this::findEntryPoints)));
-
-        props.put("getTransitiveCallees", ScriptValue.function(ScriptFunction.native1("getTransitiveCallees", this::getTransitiveCallees)));
-
-        props.put("getTransitiveCallers", ScriptValue.function(ScriptFunction.native1("getTransitiveCallers", this::getTransitiveCallers)));
-
-        props.put("findDeadMethods", ScriptValue.function(ScriptFunction.native0("findDeadMethods", this::findDeadMethods)));
-
-        props.put("getReachableFrom", ScriptValue.function(ScriptFunction.native1("getReachableFrom", this::getReachableFrom)));
-
-        props.put("methodCount", ScriptValue.function(ScriptFunction.native0("methodCount", () -> ScriptValue.number(callGraph != null ? callGraph.size() : 0))));
-
-        props.put("edgeCount", ScriptValue.function(ScriptFunction.native0("edgeCount", () -> ScriptValue.number(callGraph != null ? callGraph.edgeCount() : 0))));
-
-        props.put("getAllMethods", ScriptValue.function(ScriptFunction.native0("getAllMethods", this::getAllMethods)));
-
-        props.put("findMethods", ScriptValue.function(ScriptFunction.native1("findMethods", this::findMethods)));
-
-        return ScriptValue.object(props);
+        return project.callGraph();
     }
 
-    private ScriptValue build()
+    private List<MethodReference> find(ScriptValue method)
     {
-        ClassPool classPool = projectModel.getClassPool();
-        if (classPool == null)
+        return references.references(method, graph());
+    }
+
+    private Stream<MethodReference> projectMethods()
+    {
+        return graph().getPoolNodes().stream().map(CallGraphNode::getReference);
+    }
+
+    private Stream<MethodReference> neighbours(ScriptValue method, Function<MethodReference, Set<MethodReference>> next)
+    {
+        return find(method).stream().flatMap(each -> next.apply(each).stream()).distinct();
+    }
+
+    private static Stream<MethodReference> reach(List<MethodReference> start, Function<MethodReference, Set<MethodReference>> next)
+    {
+        Set<MethodReference> reached = new LinkedHashSet<>(start);
+        Deque<MethodReference> open = new ArrayDeque<>(start);
+        while (!open.isEmpty())
         {
-            log("No class pool available");
-            return ScriptValue.bool(false);
+            next.apply(open.remove()).stream().filter(reached::add).forEach(open::add);
         }
-
-        log("Building call graph...");
-        callGraph = CallGraph.build(classPool);
-        log("Call graph built: " + callGraph.size() + " methods, " + callGraph.edgeCount() + " edges");
-        return ScriptValue.bool(true);
+        return reached.stream().filter(method -> !start.contains(method));
     }
 
-    private void ensureBuilt()
+    private List<ScriptObject> getReachableFrom(ScriptValue methods)
     {
-        if (callGraph == null)
-        {
-            build();
-        }
+        List<ScriptValue> starts = methods.isArray() ? methods.asArray() : List.of(methods);
+        return wrapAll(graph().getReachableFrom(starts.stream().flatMap(start -> find(start).stream()).collect(Collectors.toList())).stream());
     }
 
-    private ScriptValue getCallers(ScriptValue methodRef)
+    private boolean canReach(Collection<MethodReference> from, Collection<MethodReference> to)
     {
-        ensureBuilt();
-        MethodReference ref = parseMethodRef(methodRef);
-        if (ref == null) return ScriptValue.array(new ArrayList<>());
-
-        Set<MethodReference> callers = callGraph.getCallers(ref);
-        return wrapMethodRefs(callers);
+        return from.stream().anyMatch(start -> to.stream().anyMatch(end -> graph().canReach(start, end)));
     }
 
-    private ScriptValue getCallees(ScriptValue methodRef)
+    private static boolean isEntryPoint(CallGraphNode node)
     {
-        ensureBuilt();
-        MethodReference ref = parseMethodRef(methodRef);
-        if (ref == null) return ScriptValue.array(new ArrayList<>());
-
-        Set<MethodReference> callees = callGraph.getCallees(ref);
-        return wrapMethodRefs(callees);
+        MethodReference method = node.getReference();
+        return "main".equals(method.getName()) && MAIN_DESCRIPTOR.equals(method.getDescriptor()) || method.isStaticInitializer() || method.isConstructor() && !node.hasCaller();
     }
 
-    private ScriptValue canReach(ScriptValue from, ScriptValue to)
+    private List<ScriptObject> findMethods(ScriptValue filter)
     {
-        ensureBuilt();
-        MethodReference fromRef = parseMethodRef(from);
-        MethodReference toRef = parseMethodRef(to);
-        if (fromRef == null || toRef == null) return ScriptValue.bool(false);
-
-        return ScriptValue.bool(callGraph.canReach(fromRef, toRef));
-    }
-
-    private ScriptValue findEntryPoints()
-    {
-        ensureBuilt();
-        List<ScriptValue> entries = new ArrayList<>();
-
-        for (CallGraphNode node : callGraph.getPoolNodes())
-        {
-            MethodReference ref = node.getReference();
-            if ("main".equals(ref.getName()) && "([Ljava/lang/String;)V".equals(ref.getDescriptor()))
-            {
-                entries.add(wrapMethodRef(ref));
-            }
-            if ("<clinit>".equals(ref.getName()))
-            {
-                entries.add(wrapMethodRef(ref));
-            }
-            if ("<init>".equals(ref.getName()) && !node.hasCaller())
-            {
-                entries.add(wrapMethodRef(ref));
-            }
-        }
-
-        return ScriptValue.array(entries);
-    }
-
-    private ScriptValue getTransitiveCallees(ScriptValue methodRef)
-    {
-        ensureBuilt();
-        MethodReference ref = parseMethodRef(methodRef);
-        if (ref == null) return ScriptValue.array(new ArrayList<>());
-
-        Set<MethodReference> reachable = callGraph.getReachableFrom(Collections.singleton(ref));
-        reachable.remove(ref);
-        return wrapMethodRefs(reachable);
-    }
-
-    private ScriptValue getTransitiveCallers(ScriptValue methodRef)
-    {
-        ensureBuilt();
-        MethodReference ref = parseMethodRef(methodRef);
-        if (ref == null) return ScriptValue.array(new ArrayList<>());
-
-        Set<MethodReference> callers = new LinkedHashSet<>();
-        Deque<MethodReference> worklist = new ArrayDeque<>();
-        worklist.add(ref);
-
-        while (!worklist.isEmpty())
-        {
-            MethodReference current = worklist.poll();
-            if (!callers.add(current)) continue;
-
-            for (MethodReference caller : callGraph.getCallers(current))
-            {
-                if (!callers.contains(caller))
-                {
-                    worklist.add(caller);
-                }
-            }
-        }
-
-        callers.remove(ref);
-        return wrapMethodRefs(callers);
-    }
-
-    private ScriptValue findDeadMethods()
-    {
-        ensureBuilt();
-        Set<MethodReference> dead = callGraph.findMethodsWithNoCallers();
-        return wrapMethodRefs(dead);
-    }
-
-    private ScriptValue getReachableFrom(ScriptValue entryPoints)
-    {
-        ensureBuilt();
-        List<MethodReference> refs = new ArrayList<>();
-
-        if (entryPoints.isArray())
-        {
-            for (ScriptValue val : entryPoints.asArray())
-            {
-                MethodReference ref = parseMethodRef(val);
-                if (ref != null) refs.add(ref);
-            }
-        }
-        else
-        {
-            MethodReference ref = parseMethodRef(entryPoints);
-            if (ref != null) refs.add(ref);
-        }
-
-        Set<MethodReference> reachable = callGraph.getReachableFrom(refs);
-        return wrapMethodRefs(reachable);
-    }
-
-    private ScriptValue getAllMethods()
-    {
-        ensureBuilt();
-        List<ScriptValue> methods = new ArrayList<>();
-        for (CallGraphNode node : callGraph.getPoolNodes())
-        {
-            methods.add(wrapMethodRef(node.getReference()));
-        }
-        return ScriptValue.array(methods);
-    }
-
-    private ScriptValue findMethods(ScriptValue filter)
-    {
-        ensureBuilt();
-        List<ScriptValue> result = new ArrayList<>();
-
         if (filter.isFunction())
         {
-            ScriptFunction fn = filter.asFunction();
-            for (CallGraphNode node : callGraph.getPoolNodes())
-            {
-                List<ScriptValue> args = new ArrayList<>();
-                args.add(wrapMethodRef(node.getReference()));
-                if (fn.call(interpreter, args).asBoolean())
-                {
-                    result.add(wrapMethodRef(node.getReference()));
-                }
-            }
+            ScriptFunction test = filter.asFunction();
+            return wrapAll(projectMethods()).stream().filter(method -> test.callWith(method).asBoolean()).collect(Collectors.toList());
         }
-        else if (filter.isObject())
-        {
-            Map<String, ScriptValue> criteria = filter.asObject();
-            String namePattern = criteria.containsKey("name") ? criteria.get("name").asString() : null;
-            String ownerPattern = criteria.containsKey("owner") ? criteria.get("owner").asString() : null;
-
-            for (CallGraphNode node : callGraph.getPoolNodes())
-            {
-                MethodReference ref = node.getReference();
-                boolean matches = namePattern == null || matchesPattern(ref.getName(), namePattern);
-
-                if (ownerPattern != null && !matchesPattern(ref.getOwner(), ownerPattern))
-                {
-                    matches = false;
-                }
-
-                if (matches)
-                {
-                    result.add(wrapMethodRef(ref));
-                }
-            }
-        }
-
-        return ScriptValue.array(result);
+        Predicate<String> name = matcher(filter.asObject().get("name"), NamePatterns::forMembers);
+        Predicate<String> owner = matcher(filter.asObject().get("owner"), NamePatterns::forClasses);
+        return wrapAll(projectMethods().filter(method -> name.test(method.getName()) && owner.test(method.getOwner())));
     }
 
-    private MethodReference parseMethodRef(ScriptValue value)
+    private static Predicate<String> matcher(ScriptValue wanted, Function<String, Pattern> read)
     {
-        if (value.isString())
+        if (wanted.isNull())
         {
-            String s = value.asString();
-            int dotIdx = s.lastIndexOf('.');
-            if (dotIdx > 0)
-            {
-                String owner = s.substring(0, dotIdx).replace('.', '/');
-                String rest = s.substring(dotIdx + 1);
-                int parenIdx = rest.indexOf('(');
-                if (parenIdx > 0)
-                {
-                    return new MethodReference(owner, rest.substring(0, parenIdx), rest.substring(parenIdx));
-                }
-                return new MethodReference(owner, rest, "");
-            }
+            return name -> true;
         }
-        else if (value.isObject())
-        {
-            Map<String, ScriptValue> obj = value.asObject();
-            String owner = obj.containsKey("className") ? obj.get("className").asString() :
-                    (obj.containsKey("owner") ? obj.get("owner").asString() : null);
-            String name = obj.containsKey("name") ? obj.get("name").asString() : null;
-            String desc = obj.containsKey("desc") ? obj.get("desc").asString() : "";
-
-            if (owner != null && name != null)
-            {
-                return new MethodReference(owner, name, desc);
-            }
-        }
-        return null;
+        Pattern pattern = read.apply(wanted.asString());
+        return name -> pattern.matcher(name).matches();
     }
 
-    private ScriptValue wrapMethodRef(MethodReference ref)
+    private static List<ScriptObject> wrapAll(Stream<MethodReference> methods)
     {
-        Map<String, ScriptValue> props = new HashMap<>();
-        props.put("owner", ScriptValue.string(ref.getOwner()));
-        props.put("className", ScriptValue.string(ref.getOwner()));
-        props.put("name", ScriptValue.string(ref.getName()));
-        props.put("desc", ScriptValue.string(ref.getDescriptor()));
-        props.put("fullName", ScriptValue.string(ref.getOwner() + "." + ref.getName() + ref.getDescriptor()));
-        props.put("signature", ScriptValue.string(ref.getName() + ref.getDescriptor()));
-        return ScriptValue.object(props);
+        return methods.map(CallGraphBridge::wrap).collect(Collectors.toList());
     }
 
-    private ScriptValue wrapMethodRefs(Set<MethodReference> refs)
+    private static ScriptObject wrap(MethodReference method)
     {
-        List<ScriptValue> list = new ArrayList<>();
-        for (MethodReference ref : refs)
-        {
-            list.add(wrapMethodRef(ref));
-        }
-        return ScriptValue.array(list);
+        String signature = method.getName() + method.getDescriptor();
+        ScriptObject object = new ScriptObject(method).value("owner", method.getOwner()).value("className", method.getOwner()).value("name", method.getName());
+        return object.value("desc", method.getDescriptor()).value("fullName", method.getOwner() + "." + signature).value("signature", signature);
     }
-
-    private boolean matchesPattern(String text, String pattern)
-    {
-        if (pattern.startsWith("*") && pattern.endsWith("*"))
-        {
-            return text.contains(pattern.substring(1, pattern.length() - 1));
-        }
-        else if (pattern.startsWith("*"))
-        {
-            return text.endsWith(pattern.substring(1));
-        }
-        else if (pattern.endsWith("*"))
-        {
-            return text.startsWith(pattern.substring(0, pattern.length() - 1));
-        }
-        else
-        {
-            return text.equals(pattern) || text.matches(pattern);
-        }
-    }
-
 }

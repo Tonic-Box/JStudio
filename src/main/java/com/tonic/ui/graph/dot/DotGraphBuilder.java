@@ -1,15 +1,18 @@
 package com.tonic.ui.graph.dot;
 
-import com.mxgraph.layout.hierarchical.mxHierarchicalLayout;
 import com.mxgraph.util.mxConstants;
 import com.mxgraph.view.mxGraph;
 import com.tonic.graph.dot.DotGraph;
+import com.tonic.ui.graph.diagram.HierarchicalLayout;
+import com.tonic.ui.graph.diagram.ReadOnlyGraph;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.util.Html;
 
 import javax.swing.SwingConstants;
 import java.awt.Color;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 /** Turns a parsed DOT graph into a laid-out, read-only mxGraph with inline styles, so DOT colors are kept and missing ones come from the theme. */
 public final class DotGraphBuilder
@@ -30,17 +33,12 @@ public final class DotGraphBuilder
      * Inserts the nodes and edges in one model update and applies a hierarchical layout.
      *
      * @param dot the parsed graph
+     * @param cancelled tells whether the graph is no longer wanted, which throws a cancellation exception
      * @return the laid-out graph
      */
-    public static mxGraph build(DotGraph dot)
+    public static mxGraph build(DotGraph dot, BooleanSupplier cancelled)
     {
-        mxGraph graph = new mxGraph();
-        graph.setHtmlLabels(false);
-        graph.setCellsEditable(false);
-        graph.setCellsResizable(false);
-        graph.setCellsMovable(false);
-        graph.setAllowDanglingEdges(false);
-
+        mxGraph graph = new ReadOnlyGraph();
         Object parent = graph.getDefaultParent();
         graph.getModel().beginUpdate();
         try
@@ -62,7 +60,7 @@ public final class DotGraphBuilder
                 }
                 graph.insertEdge(parent, null, edge.getLabel() == null ? "" : edge.getLabel(), src, tgt, edgeStyle(edge));
             }
-            applyLayout(graph, parent, dot.getRankdir());
+            applyLayout(graph, parent, dot.getRankdir(), cancelled);
         }
         finally
         {
@@ -71,13 +69,12 @@ public final class DotGraphBuilder
         return graph;
     }
 
-    private static void applyLayout(mxGraph graph, Object parent, DotGraph.Rankdir rankdir)
+    private static void applyLayout(mxGraph graph, Object parent, DotGraph.Rankdir rankdir, BooleanSupplier cancelled)
     {
-        mxHierarchicalLayout layout = new mxHierarchicalLayout(graph, orientation(rankdir));
+        HierarchicalLayout layout = new HierarchicalLayout(graph, orientation(rankdir), cancelled);
         layout.setInterRankCellSpacing(55);
         layout.setIntraCellSpacing(30);
         layout.setParallelEdgeSpacing(10);
-        layout.setFineTuning(true);
         layout.execute(parent);
     }
 
@@ -105,7 +102,7 @@ public final class DotGraphBuilder
                 .append(color(node.getFillColor(), JStudioTheme.getGraphNodeFill())).append(';');
         sb.append(mxConstants.STYLE_STROKECOLOR).append('=')
                 .append(color(node.getStrokeColor(), JStudioTheme.getGraphNodeStroke())).append(';');
-        sb.append(mxConstants.STYLE_FONTCOLOR).append('=').append(toHex(JStudioTheme.getTextPrimary())).append(';');
+        sb.append(mxConstants.STYLE_FONTCOLOR).append('=').append(Html.color(JStudioTheme.getTextPrimary())).append(';');
         sb.append(mxConstants.STYLE_FONTSIZE).append("=11;");
         sb.append(mxConstants.STYLE_VERTICAL_ALIGN).append('=').append(mxConstants.ALIGN_MIDDLE).append(';');
         sb.append(mxConstants.STYLE_ALIGN).append('=').append(mxConstants.ALIGN_CENTER).append(';');
@@ -124,8 +121,8 @@ public final class DotGraphBuilder
     private static String edgeStyle(DotGraph.Edge edge)
     {
         StringBuilder sb = new StringBuilder();
-        sb.append(mxConstants.STYLE_STROKECOLOR).append('=').append(toHex(JStudioTheme.getTextSecondary())).append(';');
-        sb.append(mxConstants.STYLE_FONTCOLOR).append('=').append(toHex(JStudioTheme.getTextSecondary())).append(';');
+        sb.append(mxConstants.STYLE_STROKECOLOR).append('=').append(Html.color(JStudioTheme.getTextSecondary())).append(';');
+        sb.append(mxConstants.STYLE_FONTCOLOR).append('=').append(Html.color(JStudioTheme.getTextSecondary())).append(';');
         sb.append(mxConstants.STYLE_FONTSIZE).append("=9;");
         sb.append(mxConstants.STYLE_ROUNDED).append("=1;");
         sb.append(mxConstants.STYLE_EDGE).append('=').append(mxConstants.EDGESTYLE_ORTHOGONAL).append(';');
@@ -186,7 +183,7 @@ public final class DotGraphBuilder
     {
         if (dotColor == null || dotColor.trim().isEmpty())
         {
-            return toHex(fallback);
+            return Html.color(fallback);
         }
         String c = dotColor.trim();
         if (c.startsWith("#"))
@@ -194,12 +191,7 @@ public final class DotGraphBuilder
             return c;
         }
         String named = NAMED_COLORS.get(c.toLowerCase());
-        return named != null ? named : toHex(fallback);
-    }
-
-    private static String toHex(Color c)
-    {
-        return String.format("#%02X%02X%02X", c.getRed(), c.getGreen(), c.getBlue());
+        return named != null ? named : Html.color(fallback);
     }
 
     private static final Map<String, String> NAMED_COLORS = new HashMap<>();

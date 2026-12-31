@@ -1,6 +1,5 @@
 package com.tonic.model;
 
-import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -9,8 +8,6 @@ import java.util.NavigableMap;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.*;
 
 class SourceLineMapsTest
 {
@@ -80,9 +77,9 @@ class SourceLineMapsTest
     @Test
     void methodKeyForSourceLineFindsContainingSpan()
     {
-        Map<String, DecompileResult.MethodSpan> spans = new LinkedHashMap<>();
-        spans.put("a()V", span(5, 10));
-        spans.put("b()V", span(12, 20));
+        Map<String, LineSpan> spans = new LinkedHashMap<>();
+        spans.put("a()V", new LineSpan(5, 10));
+        spans.put("b()V", new LineSpan(12, 20));
 
         assertEquals("a()V", SourceLineMaps.methodKeyForSourceLine(spans, 7));
         assertEquals("b()V", SourceLineMaps.methodKeyForSourceLine(spans, 12));
@@ -94,22 +91,9 @@ class SourceLineMapsTest
     @Test
     void methodKeyForSourceLinePicksInnermostOnOverlap()
     {
-        Map<String, DecompileResult.MethodSpan> spans = new LinkedHashMap<>();
-        spans.put("outer()V", span(5, 30));
-        spans.put("inner()V", span(10, 20));
+        Map<String, LineSpan> spans = new LinkedHashMap<>();
+        spans.put("outer()V", new LineSpan(5, 30));
+        spans.put("inner()V", new LineSpan(10, 20));
         assertEquals("inner()V", SourceLineMaps.methodKeyForSourceLine(spans, 15));
-    }
-
-    private static DecompileResult.MethodSpan span(int start, int end)
-    {
-        DecompileResult.MethodSpan span = mock(DecompileResult.MethodSpan.class);
-        when(span.getStartLine()).thenReturn(start);
-        when(span.getEndLine()).thenReturn(end);
-        when(span.contains(anyInt())).thenAnswer(inv ->
-        {
-            int line = inv.getArgument(0);
-            return line >= start && line <= end;
-        });
-        return span;
     }
 }

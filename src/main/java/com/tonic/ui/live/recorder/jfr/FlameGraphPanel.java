@@ -1,9 +1,9 @@
 package com.tonic.ui.live.recorder.jfr;
 
+import com.tonic.service.recording.JfrFormat;
+import com.tonic.model.MemberName;
+import com.tonic.service.recording.CallTreeNode;
 import com.tonic.ui.theme.JStudioTheme;
-import com.tonic.ui.theme.Theme;
-import com.tonic.ui.theme.ThemeChangeListener;
-import com.tonic.ui.theme.ThemeManager;
 
 import javax.swing.JComponent;
 import javax.swing.Scrollable;
@@ -27,7 +27,7 @@ import java.util.function.Consumer;
 import java.util.function.LongFunction;
 
 /** A top-down flame graph of a call tree where a click zooms into a bar, a click on the top bar steps out, and a double-click activates the frame. */
-public final class FlameGraphPanel extends JComponent implements ThemeChangeListener, Scrollable
+public final class FlameGraphPanel extends JComponent implements Scrollable
 {
 
     private static final int ROW_HEIGHT = 20;
@@ -52,7 +52,7 @@ public final class FlameGraphPanel extends JComponent implements ThemeChangeList
      * @param weightFormat renders a weight as samples, bytes or time
      * @param onActivate receives a frame the user double-clicks
      */
-    public FlameGraphPanel(CallTreeNode root, LongFunction<String> weightFormat, Consumer<FrameKey> onActivate)
+    public FlameGraphPanel(CallTreeNode root, LongFunction<String> weightFormat, Consumer<MemberName> onActivate)
     {
         this.trueRoot = root;
         this.weightFormat = weightFormat;
@@ -85,9 +85,9 @@ public final class FlameGraphPanel extends JComponent implements ThemeChangeList
                 {
                     clickTimer.stop();
                     pendingZoom = null;
-                    if (box.node.getFrame() != null && onActivate != null)
+                    if (box.node.getMethod() != null && onActivate != null)
                     {
-                        onActivate.accept(box.node.getFrame());
+                        onActivate.accept(box.node.getMethod());
                     }
                 }
                 else
@@ -162,7 +162,7 @@ public final class FlameGraphPanel extends JComponent implements ThemeChangeList
         StringBuilder sb = new StringBuilder("All");
         for (int i = 1; i < path.size(); i++)
         {
-            sb.append("  >  ").append(path.get(i).getFrame().displayLabel());
+            sb.append("  >  ").append(JfrFormat.method(path.get(i).getMethod()));
         }
         return sb.toString();
     }
@@ -298,7 +298,7 @@ public final class FlameGraphPanel extends JComponent implements ThemeChangeList
             g2.setColor(new Color(28, 28, 30));
             g2.setFont(getFont());
             FontMetrics fm = g2.getFontMetrics();
-            String label = node.getFrame() != null ? node.getFrame().displayLabel()
+            String label = node.getMethod() != null ? JfrFormat.method(node.getMethod())
                     : "All (" + weightFormat.apply(node.getTotalWeight()) + ")";
             label = ellipsize(label, fm, bw - 10);
             int baseline = y + (bh - fm.getHeight()) / 2 + fm.getAscent();
@@ -322,15 +322,15 @@ public final class FlameGraphPanel extends JComponent implements ThemeChangeList
 
     private static Color barColor(CallTreeNode node)
     {
-        if (node.getFrame() == null)
+        if (node.getMethod() == null)
         {
             return new Color(150, 150, 155);
         }
-        String cls = node.getFrame().getClassInternal();
+        String cls = node.getMethod().getOwner();
         int slash = cls.lastIndexOf('/');
         String pkg = slash >= 0 ? cls.substring(0, slash) : cls;
         float hue = (Math.abs(pkg.hashCode()) % 360) / 360f;
-        float brightness = 0.88f + (Math.abs(node.getFrame().getMethod().hashCode()) % 7) / 100f;
+        float brightness = 0.88f + (Math.abs(node.getMethod().getName().hashCode()) % 7) / 100f;
         return Color.getHSBColor(hue, 0.42f, brightness);
     }
 
@@ -349,7 +349,7 @@ public final class FlameGraphPanel extends JComponent implements ThemeChangeList
         }
         long total = trueRoot.getTotalWeight();
         double pct = total > 0 ? 100.0 * box.node.getTotalWeight() / total : 0;
-        String label = box.node.getFrame() != null ? box.node.getFrame().displayLabel() : "All";
+        String label = box.node.getMethod() != null ? JfrFormat.method(box.node.getMethod()) : "All";
         return String.format("%s  -  %s (%.1f%%)", label, weightFormat.apply(box.node.getTotalWeight()), pct);
     }
 
@@ -396,24 +396,9 @@ public final class FlameGraphPanel extends JComponent implements ThemeChangeList
     }
 
     @Override
-    public void onThemeChanged(Theme newTheme)
-    {
-        repaint();
-    }
-
-    @Override
-    public void addNotify()
-    {
-        super.addNotify();
-        ThemeManager.getInstance().addThemeChangeListener(this);
-        onThemeChanged(ThemeManager.getInstance().getCurrentTheme());
-    }
-
-    @Override
     public void removeNotify()
     {
         clickTimer.stop();
-        ThemeManager.getInstance().removeThemeChangeListener(this);
         super.removeNotify();
     }
 

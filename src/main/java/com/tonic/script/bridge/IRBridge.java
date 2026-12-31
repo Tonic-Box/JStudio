@@ -1,404 +1,175 @@
 package com.tonic.script.bridge;
 
+import com.tonic.script.engine.ScriptException;
+import com.tonic.script.engine.ScriptFunction;
+import com.tonic.script.engine.ScriptObject;
+import com.tonic.script.engine.ScriptValue;
 import com.tonic.yabr.analysis.ssa.cfg.IRBlock;
 import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
-import com.tonic.yabr.analysis.ssa.ir.*;
-import com.tonic.yabr.analysis.ssa.value.*;
-import com.tonic.script.engine.*;
+import com.tonic.yabr.analysis.ssa.ir.BinaryOpInstruction;
+import com.tonic.yabr.analysis.ssa.ir.BranchInstruction;
+import com.tonic.yabr.analysis.ssa.ir.ConstantInstruction;
+import com.tonic.yabr.analysis.ssa.ir.FieldAccessInstruction;
+import com.tonic.yabr.analysis.ssa.ir.IRInstruction;
+import com.tonic.yabr.analysis.ssa.ir.InvokeInstruction;
+import com.tonic.yabr.analysis.ssa.ir.ReturnInstruction;
+import com.tonic.yabr.analysis.ssa.ir.UnaryOpInstruction;
+import com.tonic.yabr.analysis.ssa.type.IRType;
+import com.tonic.yabr.analysis.ssa.value.Constant;
+import com.tonic.yabr.analysis.ssa.value.DoubleConstant;
+import com.tonic.yabr.analysis.ssa.value.FloatConstant;
+import com.tonic.yabr.analysis.ssa.value.IntConstant;
+import com.tonic.yabr.analysis.ssa.value.LongConstant;
+import com.tonic.yabr.analysis.ssa.value.NullConstant;
+import com.tonic.yabr.analysis.ssa.value.StringConstant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
 
-import java.util.*;
-import java.util.function.Consumer;
-
-/** The ir script global: registers script handlers over SSA IR instructions and blocks and offers constant factories. */
-public class IRBridge
+/** Lets scripts change methods instruction by instruction, in the lifted form. */
+public final class IRBridge extends AbstractHandlerBridge
 {
 
-    private static final Object REMOVE_SENTINEL = new Object();
+    private static final Map<String, Predicate<IRInstruction>> EVENTS = new LinkedHashMap<>();
 
-    private final ScriptInterpreter interpreter;
-    private final List<HandlerRegistration> handlers = new ArrayList<>();
-    private Consumer<String> logCallback;
-
-    /**
-     * Creates a bridge with no handlers.
-     *
-     * @param interpreter the interpreter that runs handler functions
-     */
-    public IRBridge(ScriptInterpreter interpreter)
+    static
     {
-        this.interpreter = interpreter;
+        EVENTS.put("forEachInstruction", instruction -> true);
+        EVENTS.put("onBinaryOp", BinaryOpInstruction.class::isInstance);
+        EVENTS.put("onUnaryOp", UnaryOpInstruction.class::isInstance);
+        EVENTS.put("onInvoke", InvokeInstruction.class::isInstance);
+        EVENTS.put("onGetField", instruction -> instruction instanceof FieldAccessInstruction && ((FieldAccessInstruction) instruction).isLoad());
+        EVENTS.put("onPutField", instruction -> instruction instanceof FieldAccessInstruction && ((FieldAccessInstruction) instruction).isStore());
+        EVENTS.put("onConstant", ConstantInstruction.class::isInstance);
+        EVENTS.put("onBranch", BranchInstruction.class::isInstance);
+        EVENTS.put("onReturn", ReturnInstruction.class::isInstance);
     }
 
     /**
-     * Sets where the bridge's log messages go.
+     * Creates the bridge.
      *
-     * @param callback receives each log message, or null to drop them
+     * @param target the class and method being worked on, handed to every handler
      */
-    public void setLogCallback(Consumer<String> callback)
+    public IRBridge(ScriptValue target)
     {
-        this.logCallback = callback;
+        super("ir", target);
     }
 
-    /**
-     * Builds the ir script object: handler registration per instruction kind, block and instruction iteration, and constant factories.
-     *
-     * @return the object, ready to bind as a global
-     */
-    public ScriptValue createIRObject()
+    @Override
+    protected void addMembers(ScriptObject object)
     {
-        Map<String, ScriptValue> props = new HashMap<>();
-
-        props.put("remove", ScriptValue.function(ScriptFunction.native0("remove", () -> ScriptValue.native_(REMOVE_SENTINEL))));
-
-        props.put("onBinaryOp", ScriptValue.function(ScriptFunction.native1("onBinaryOp", this::registerBinaryOpHandler)));
-
-        props.put("onUnaryOp", ScriptValue.function(ScriptFunction.native1("onUnaryOp", this::registerUnaryOpHandler)));
-
-        props.put("onInvoke", ScriptValue.function(ScriptFunction.native1("onInvoke", this::registerInvokeHandler)));
-
-        props.put("onGetField", ScriptValue.function(ScriptFunction.native1("onGetField", this::registerGetFieldHandler)));
-
-        props.put("onPutField", ScriptValue.function(ScriptFunction.native1("onPutField", this::registerPutFieldHandler)));
-
-        props.put("onConstant", ScriptValue.function(ScriptFunction.native1("onConstant", this::registerConstantHandler)));
-
-        props.put("onBranch", ScriptValue.function(ScriptFunction.native1("onBranch", this::registerBranchHandler)));
-
-        props.put("onReturn", ScriptValue.function(ScriptFunction.native1("onReturn", this::registerReturnHandler)));
-
-        props.put("forEachBlock", ScriptValue.function(ScriptFunction.native1("forEachBlock", this::registerBlockHandler)));
-
-        props.put("forEachInstruction", ScriptValue.function(ScriptFunction.native1("forEachInstruction", this::registerInstructionHandler)));
-
-        props.put("constant", ScriptValue.function(ScriptFunction.native2("constant", this::createConstant)));
-
-        props.put("intConstant", ScriptValue.function(ScriptFunction.native1("intConstant", arg ->
-        {
-            int val = (int) arg.asNumber();
-            return ScriptValue.native_(new IntConstant(val));
-        })));
-
-        props.put("longConstant", ScriptValue.function(ScriptFunction.native1("longConstant", arg ->
-        {
-            long val = (long) arg.asNumber();
-            return ScriptValue.native_(new LongConstant(val));
-        })));
-
-        props.put("stringConstant", ScriptValue.function(ScriptFunction.native1("stringConstant", arg -> ScriptValue.native_(new StringConstant(arg.asString())))));
-
-        props.put("nullConstant", ScriptValue.function(ScriptFunction.native0("nullConstant", () -> ScriptValue.native_(NullConstant.INSTANCE))));
-
-        return ScriptValue.object(props);
+        addEvents(object, "forEachBlock");
+        addEvents(object, EVENTS.keySet().toArray(new String[0]));
+        object.function("constant", IRBridge::constant);
+        object.function("intConstant", value -> IrNodes.wrap(new IntConstant(value.asInt())));
+        object.function("longConstant", value -> IrNodes.wrap(new LongConstant(value.asLong())));
+        object.function("stringConstant", value -> IrNodes.wrap(new StringConstant(value.asString())));
+        object.function("nullConstant", () -> IrNodes.wrap(NullConstant.INSTANCE));
     }
 
-    private ScriptValue createConstant(ScriptValue value, ScriptValue type)
+    private static ScriptValue constant(ScriptValue value, ScriptValue type)
     {
-        String typeStr = type.isNull() ? "int" : type.asString().toLowerCase();
+        return IrNodes.wrap(value.isNull() ? NullConstant.INSTANCE : constant(value, type.isNull() ? "int" : type.asString()));
+    }
 
-        if (value.isNull())
+    private static Constant constant(ScriptValue value, String type)
+    {
+        switch (type)
         {
-            return ScriptValue.native_(NullConstant.INSTANCE);
-        }
-
-        switch (typeStr)
-        {
+            case "int":
+                return new IntConstant(value.asInt());
             case "long":
-                return ScriptValue.native_(new LongConstant((long) value.asNumber()));
+                return new LongConstant(value.asLong());
             case "float":
-                return ScriptValue.native_(new FloatConstant((float) value.asNumber()));
+                return new FloatConstant((float) value.asNumber());
             case "double":
-                return ScriptValue.native_(new DoubleConstant(value.asNumber()));
+                return new DoubleConstant(value.asNumber());
             case "string":
-                return ScriptValue.native_(new StringConstant(value.asString()));
+                return new StringConstant(value.asString());
             default:
-                return ScriptValue.native_(new IntConstant((int) value.asNumber()));
+                throw new ScriptException("There are no constants of type '" + type + "', only int, long, float, double and string");
         }
-    }
-
-    private ScriptValue registerBinaryOpHandler(ScriptValue callback)
-    {
-        if (!callback.isFunction())
-        {
-            throw new RuntimeException("onBinaryOp requires a function argument");
-        }
-        handlers.add(new HandlerRegistration(HandlerType.BINARY_OP, callback.asFunction()));
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerUnaryOpHandler(ScriptValue callback)
-    {
-        if (!callback.isFunction())
-        {
-            throw new RuntimeException("onUnaryOp requires a function argument");
-        }
-        handlers.add(new HandlerRegistration(HandlerType.UNARY_OP, callback.asFunction()));
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerInvokeHandler(ScriptValue callback)
-    {
-        if (!callback.isFunction())
-        {
-            throw new RuntimeException("onInvoke requires a function argument");
-        }
-        handlers.add(new HandlerRegistration(HandlerType.INVOKE, callback.asFunction()));
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerGetFieldHandler(ScriptValue callback)
-    {
-        if (!callback.isFunction())
-        {
-            throw new RuntimeException("onGetField requires a function argument");
-        }
-        handlers.add(new HandlerRegistration(HandlerType.GET_FIELD, callback.asFunction()));
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerPutFieldHandler(ScriptValue callback)
-    {
-        if (!callback.isFunction())
-        {
-            throw new RuntimeException("onPutField requires a function argument");
-        }
-        handlers.add(new HandlerRegistration(HandlerType.PUT_FIELD, callback.asFunction()));
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerConstantHandler(ScriptValue callback)
-    {
-        if (!callback.isFunction())
-        {
-            throw new RuntimeException("onConstant requires a function argument");
-        }
-        handlers.add(new HandlerRegistration(HandlerType.CONSTANT, callback.asFunction()));
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerBranchHandler(ScriptValue callback)
-    {
-        if (!callback.isFunction())
-        {
-            throw new RuntimeException("onBranch requires a function argument");
-        }
-        handlers.add(new HandlerRegistration(HandlerType.BRANCH, callback.asFunction()));
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerReturnHandler(ScriptValue callback)
-    {
-        if (!callback.isFunction())
-        {
-            throw new RuntimeException("onReturn requires a function argument");
-        }
-        handlers.add(new HandlerRegistration(HandlerType.RETURN, callback.asFunction()));
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerBlockHandler(ScriptValue callback)
-    {
-        if (!callback.isFunction())
-        {
-            throw new RuntimeException("forEachBlock requires a function argument");
-        }
-        handlers.add(new HandlerRegistration(HandlerType.BLOCK, callback.asFunction()));
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerInstructionHandler(ScriptValue callback)
-    {
-        if (!callback.isFunction())
-        {
-            throw new RuntimeException("forEachInstruction requires a function argument");
-        }
-        handlers.add(new HandlerRegistration(HandlerType.INSTRUCTION, callback.asFunction()));
-        return ScriptValue.NULL;
     }
 
     /**
-     * Runs every registered handler over the method, in registration order.
+     * Calls the handlers for what a method's code contains and changes the code as they ask.
      *
-     * @param method the IR method to process
-     * @return how many instructions the handlers replaced or removed
+     * @param method the lifted method
+     * @return how many changes were made
      */
     public int applyTo(IRMethod method)
     {
-        int modCount = 0;
-
-        for (HandlerRegistration reg : handlers)
-        {
-            switch (reg.type)
-            {
-                case BLOCK:
-                    for (IRBlock block : method.getBlocks())
-                    {
-                        ScriptValue wrapped = new IRNodeWrapper(block).toScriptValue();
-                        callHandler(reg.function, wrapped);
-                    }
-                    break;
-
-                case INSTRUCTION:
-                    for (IRBlock block : method.getBlocks())
-                    {
-                        List<IRInstruction> instructions = new ArrayList<>(block.getInstructions());
-                        for (IRInstruction instr : instructions)
-                        {
-                            ScriptValue wrapped = new IRNodeWrapper(instr).toScriptValue();
-                            ScriptValue result = callHandler(reg.function, wrapped);
-                            modCount += processResult(result, instr, block);
-                        }
-                    }
-                    break;
-
-                default:
-                    modCount += processTypedHandler(reg, method);
-                    break;
-            }
-        }
-
-        return modCount;
+        handlersOf("forEachBlock").forEach(handler -> List.copyOf(method.getBlocks()).forEach(block -> call(handler, ScriptValue.of(IrNodes.wrap(block)))));
+        return EVENTS.keySet().stream().mapToInt(event -> handlersOf(event).stream().mapToInt(handler -> apply(handler, EVENTS.get(event), method)).sum()).sum();
     }
 
-    private int processTypedHandler(HandlerRegistration reg, IRMethod method)
+    private int apply(ScriptFunction handler, Predicate<IRInstruction> wanted, IRMethod method)
     {
-        int modCount = 0;
-
+        int changes = 0;
         for (IRBlock block : method.getBlocks())
         {
-            List<IRInstruction> instructions = new ArrayList<>(block.getInstructions());
-
-            for (IRInstruction instr : instructions)
+            for (IRInstruction instruction : List.copyOf(block.getInstructions()))
             {
-                boolean matches = false;
-
-                switch (reg.type)
+                if (wanted.test(instruction) && isChanged(instruction, block, call(handler, ScriptValue.of(IrNodes.wrap(instruction)))))
                 {
-                    case BINARY_OP:
-                        matches = instr instanceof BinaryOpInstruction;
-                        break;
-                    case UNARY_OP:
-                        matches = instr instanceof UnaryOpInstruction;
-                        break;
-                    case INVOKE:
-                        matches = instr instanceof InvokeInstruction;
-                        break;
-                    case GET_FIELD:
-                        matches = instr instanceof FieldAccessInstruction && ((FieldAccessInstruction) instr).isLoad();
-                        break;
-                    case PUT_FIELD:
-                        matches = instr instanceof FieldAccessInstruction && ((FieldAccessInstruction) instr).isStore();
-                        break;
-                    case CONSTANT:
-                        matches = instr instanceof ConstantInstruction;
-                        break;
-                    case BRANCH:
-                        matches = instr instanceof BranchInstruction;
-                        break;
-                    case RETURN:
-                        matches = instr instanceof ReturnInstruction;
-                        break;
-                }
-
-                if (matches)
-                {
-                    ScriptValue wrapped = new IRNodeWrapper(instr).toScriptValue();
-                    ScriptValue result = callHandler(reg.function, wrapped);
-                    modCount += processResult(result, instr, block);
+                    changes++;
                 }
             }
         }
-
-        return modCount;
+        return changes;
     }
 
-    private ScriptValue callHandler(ScriptFunction function, ScriptValue arg)
+    private static boolean isChanged(IRInstruction instruction, IRBlock block, ScriptValue result)
     {
-        List<ScriptValue> args = new ArrayList<>();
-        args.add(arg);
-        try
+        if (isRemoval(result))
         {
-            return function.call(interpreter, args);
+            remove(instruction, block);
+            return true;
         }
-        catch (Exception e)
+
+        Constant constant = result.asJava(Constant.class);
+        if (constant != null)
         {
-            if (logCallback != null)
-            {
-                logCallback.accept("Handler error: " + e.getMessage());
-            }
-            return ScriptValue.NULL;
+            replace(instruction, block, constant);
+            return true;
         }
+        return false;
     }
 
-    private int processResult(ScriptValue result, IRInstruction original, IRBlock block)
+    private static void remove(IRInstruction instruction, IRBlock block)
     {
-        if (isRemoveSentinel(result))
+        if (instruction.isTerminator())
         {
-            block.removeInstruction(original);
-            return 1;
+            throw new ScriptException("'" + instruction + "' ends its block and cannot be removed");
         }
-
-        if (result != null && result.isNative())
+        if (instruction.getResult() != null && instruction.getResult().hasUses())
         {
-            Object obj = result.unwrap();
-
-            if (obj instanceof Constant && original.getResult() != null)
-            {
-                ConstantInstruction newInstr = new ConstantInstruction(original.getResult(), (Constant) obj);
-                newInstr.setBlock(block);
-                int idx = block.getInstructions().indexOf(original);
-                if (idx >= 0)
-                {
-                    block.removeInstruction(original);
-                    block.insertInstruction(idx, newInstr);
-                    return 1;
-                }
-            }
-
-            if (obj instanceof IRInstruction && obj != original)
-            {
-                IRInstruction replacement = (IRInstruction) obj;
-                replacement.setBlock(block);
-                int idx = block.getInstructions().indexOf(original);
-                if (idx >= 0)
-                {
-                    block.removeInstruction(original);
-                    block.insertInstruction(idx, replacement);
-                    return 1;
-                }
-            }
+            throw new ScriptException("'" + instruction + "' cannot be removed, because its result is used. A constant can take its place");
         }
-
-        return 0;
+        block.discardInstruction(instruction);
     }
 
-    private static boolean isRemoveSentinel(ScriptValue result)
+    private static void replace(IRInstruction instruction, IRBlock block, Constant constant)
     {
-        return result != null && result.isNative() && result.unwrap() == REMOVE_SENTINEL;
-    }
-
-    private enum HandlerType
-    {
-        BINARY_OP,
-        UNARY_OP,
-        INVOKE,
-        GET_FIELD,
-        PUT_FIELD,
-        CONSTANT,
-        BRANCH,
-        RETURN,
-        BLOCK,
-        INSTRUCTION
-    }
-
-    private static class HandlerRegistration
-    {
-        final HandlerType type;
-        final ScriptFunction function;
-
-        HandlerRegistration(HandlerType type, ScriptFunction function)
+        if (instruction.getResult() == null || !kindOf(constant.getType()).equals(kindOf(instruction.getResult().getType())))
         {
-            this.type = type;
-            this.function = function;
+            throw new ScriptException("The constant " + constant + " cannot take the place of '" + instruction + "'");
         }
+
+        int index = block.getInstructions().indexOf(instruction);
+        ConstantInstruction replacement = new ConstantInstruction(instruction.getResult(), constant);
+        block.discardInstruction(instruction);
+        block.insertInstruction(index, replacement);
+    }
+
+    private static String kindOf(IRType type)
+    {
+        if (type.isReference())
+        {
+            return "reference";
+        }
+        String descriptor = type.getDescriptor();
+        return "ZBSC".contains(descriptor) ? "I" : descriptor;
     }
 }

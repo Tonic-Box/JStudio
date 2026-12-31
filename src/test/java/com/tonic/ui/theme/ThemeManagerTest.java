@@ -264,7 +264,6 @@ class ThemeManagerTest
             assertNotNull(theme.getJavaNumber(), theme.getName() + " missing javaNumber");
             assertNotNull(theme.getJavaComment(), theme.getName() + " missing javaComment");
             assertNotNull(theme.getJavaMethod(), theme.getName() + " missing javaMethod");
-            assertNotNull(theme.getJavaField(), theme.getName() + " missing javaField");
             assertNotNull(theme.getJavaAnnotation(), theme.getName() + " missing javaAnnotation");
         }
     }
@@ -292,8 +291,6 @@ class ThemeManagerTest
             assertNotNull(theme.getIrBinaryOp(), theme.getName() + " missing irBinaryOp");
             assertNotNull(theme.getIrConstant(), theme.getName() + " missing irConstant");
             assertNotNull(theme.getIrInvoke(), theme.getName() + " missing irInvoke");
-            assertNotNull(theme.getIrReturn(), theme.getName() + " missing irReturn");
-            assertNotNull(theme.getIrBranch(), theme.getName() + " missing irBranch");
         }
     }
 

@@ -71,13 +71,13 @@ public class TaintTrackingListener extends AbstractListener
         String desc = instr.getDescriptor();
 
         String origin = taintOf(instr.getOperands());
-        TaintSinkInfo sink = detectSink(owner, name, desc);
+        TaintFlow.TaintCategory sink = detectSink(owner, name, desc);
         if (origin != null && sink != null)
         {
             String sinkDesc = formatMethodRef(owner, name, desc);
             List<String> path = new ArrayList<>(sourcesSeen);
             path.add("-> " + sinkDesc);
-            taintFlows.add(new TaintFlowResult(instr, origin, sinkDesc, path, sink.category));
+            taintFlows.add(new TaintFlowResult(instr, origin, sinkDesc, path, sink));
         }
 
         if (isTaintSource(owner, name))
@@ -161,7 +161,7 @@ public class TaintTrackingListener extends AbstractListener
         return false;
     }
 
-    private TaintSinkInfo detectSink(String owner, String name, String desc)
+    private TaintFlow.TaintCategory detectSink(String owner, String name, String desc)
     {
         if (owner == null) return null;
 
@@ -170,7 +170,7 @@ public class TaintTrackingListener extends AbstractListener
             if ("executeQuery".equals(name) || "executeUpdate".equals(name) ||
                     "execute".equals(name) || "prepareStatement".equals(name))
             {
-                return new TaintSinkInfo(TaintFlow.TaintCategory.SQL_INJECTION, "SQL query execution");
+                return TaintFlow.TaintCategory.SQL_INJECTION;
             }
         }
 
@@ -178,7 +178,7 @@ public class TaintTrackingListener extends AbstractListener
         {
             if ("exec".equals(name) || "command".equals(name) || "start".equals(name))
             {
-                return new TaintSinkInfo(TaintFlow.TaintCategory.COMMAND_INJECTION, "Command execution");
+                return TaintFlow.TaintCategory.COMMAND_INJECTION;
             }
         }
 
@@ -187,7 +187,7 @@ public class TaintTrackingListener extends AbstractListener
             if ("new".equals(name) || "<init>".equals(name) ||
                     "get".equals(name) || "resolve".equals(name))
             {
-                return new TaintSinkInfo(TaintFlow.TaintCategory.PATH_TRAVERSAL, "File path construction");
+                return TaintFlow.TaintCategory.PATH_TRAVERSAL;
             }
         }
 
@@ -195,7 +195,7 @@ public class TaintTrackingListener extends AbstractListener
         {
             if ("write".equals(name) || "print".equals(name) || "println".equals(name))
             {
-                return new TaintSinkInfo(TaintFlow.TaintCategory.FILE_WRITE, "File/output write");
+                return TaintFlow.TaintCategory.FILE_WRITE;
             }
         }
 
@@ -204,7 +204,7 @@ public class TaintTrackingListener extends AbstractListener
             if ("write".equals(name) || "getOutputStream".equals(name) ||
                     "openConnection".equals(name) || "send".equals(name))
             {
-                return new TaintSinkInfo(TaintFlow.TaintCategory.NETWORK_OUTPUT, "Network output");
+                return TaintFlow.TaintCategory.NETWORK_OUTPUT;
             }
         }
 
@@ -214,7 +214,7 @@ public class TaintTrackingListener extends AbstractListener
             if ("init".equals(name) || "doFinal".equals(name) ||
                     "update".equals(name) || "generateSecret".equals(name))
             {
-                return new TaintSinkInfo(TaintFlow.TaintCategory.CRYPTO_LEAK, "Cryptographic operation");
+                return TaintFlow.TaintCategory.CRYPTO_LEAK;
             }
         }
 
@@ -248,18 +248,6 @@ public class TaintTrackingListener extends AbstractListener
         return taintFlows.size();
     }
 
-    private static class TaintSinkInfo
-    {
-        final TaintFlow.TaintCategory category;
-        final String description;
-
-        TaintSinkInfo(TaintFlow.TaintCategory category, String description)
-        {
-            this.category = category;
-            this.description = description;
-        }
-    }
-
     /** One tainted value reaching a sink: the sink call, where the value came from, its category, and the source calls seen before it. */
     @Getter
     public static class TaintFlowResult
@@ -286,20 +274,6 @@ public class TaintTrackingListener extends AbstractListener
             this.sinkDescription = sinkDescription;
             this.flowPath = flowPath;
             this.category = category;
-        }
-
-        /**
-         * Returns the id of the IR block holding the sink call.
-         *
-         * @return the block id, or -1 if the instruction or its block is missing
-         */
-        public int getBlockId()
-        {
-            if (sinkInstruction != null && sinkInstruction.getBlock() != null)
-            {
-                return sinkInstruction.getBlock().getId();
-            }
-            return -1;
         }
     }
 }

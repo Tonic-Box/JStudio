@@ -7,7 +7,7 @@ public interface RefactorApi
 {
 
     /**
-     * Renames a class and every reference to it, then posts a ProjectRenamedEvent so the UI refreshes.
+     * Renames a class and every reference to it as one edit, which is kept in the local history and shown in the app.
      *
      * @param oldName the class, internal or dotted
      * @param newName the full new name with package, internal or dotted; a bare simple name moves the class to the default package
@@ -16,7 +16,7 @@ public interface RefactorApi
     RenameResult renameClass(String oldName, String newName);
 
     /**
-     * Renames a method and every call site, then posts a ProjectRenamedEvent so the UI refreshes.
+     * Renames a method and every call site as one edit, which is kept in the local history and shown in the app.
      *
      * @param className the declaring class, internal or dotted
      * @param name the method's current name
@@ -27,7 +27,7 @@ public interface RefactorApi
     RenameResult renameMethod(String className, String name, String descriptor, String newName);
 
     /**
-     * Renames a field and every access, then posts a ProjectRenamedEvent so the UI refreshes.
+     * Renames a field and every access as one edit, which is kept in the local history and shown in the app.
      *
      * @param className the declaring class, internal or dotted
      * @param name the field's current name

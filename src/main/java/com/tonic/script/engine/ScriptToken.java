@@ -1,5 +1,7 @@
 package com.tonic.script.engine;
 
+import java.util.EnumSet;
+import java.util.Set;
 import lombok.Getter;
 
 /** A token from the script lexer: its type, text, and source line and column. */
@@ -7,7 +9,7 @@ import lombok.Getter;
 public class ScriptToken
 {
 
-    /** The kinds of script token: literals, keywords, operators, punctuation, EOF and error. */
+    /** The kinds of script token: literals, keywords, operators, punctuation and the end. */
     public enum Type
     {
         IDENTIFIER,
@@ -73,9 +75,10 @@ public class ScriptToken
         SEMICOLON,
         ARROW,
 
-        EOF,
-        ERROR
+        EOF
     }
+
+    private static final Set<Type> KEYWORDS = EnumSet.range(Type.NULL, Type.THROW);
 
     private final Type type;
     private final String value;
@@ -104,6 +107,12 @@ public class ScriptToken
         return String.format("%s(%s) at %d:%d", type, value, line, column);
     }
 
+    /** @return whether the token is a word of the language, which can still name an object's member */
+    public boolean isKeyword()
+    {
+        return KEYWORDS.contains(type);
+    }
+
     /**
      * Tells whether the token is any of the given kinds.
      *
@@ -114,7 +123,10 @@ public class ScriptToken
     {
         for (Type t : types)
         {
-            if (this.type == t) return true;
+            if (this.type == t)
+            {
+                return true;
+            }
         }
         return false;
     }

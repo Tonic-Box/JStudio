@@ -1,451 +1,250 @@
 package com.tonic.script.bridge;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import com.tonic.script.engine.ScriptConsole;
+import com.tonic.script.engine.ScriptException;
 import com.tonic.script.engine.ScriptFunction;
-import com.tonic.script.engine.ScriptInterpreter;
+import com.tonic.script.engine.ScriptObject;
 import com.tonic.script.engine.ScriptValue;
-
-import java.io.FileWriter;
+import com.tonic.util.Failures;
+import com.tonic.util.SafeFiles;
+import java.io.File;
 import java.io.IOException;
-import java.util.*;
-import java.util.function.Consumer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
-/** The results script global: accumulates findings a script reports and filters, groups, sorts and exports them. */
-public class ResultsBridge
+/** Collects what a script finds, sorts it and writes it to files. */
+public final class ResultsBridge extends AbstractBridge
 {
 
-    private final ScriptInterpreter interpreter;
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
+    private static final int WIDEST_COLUMN = 50;
+    private static final int DEEPEST_NESTING = 100;
+
     private final List<ScriptValue> findings = new ArrayList<>();
-    private Consumer<String> logCallback;
+    private final ScriptConsole console;
+    private final File folder;
+    private final boolean confined;
 
     /**
-     * Creates a bridge with no findings.
+     * Creates the bridge.
      *
-     * @param interpreter the interpreter that runs script callbacks
+     * @param console where written files are named
+     * @param folder where files with a relative name go, or null for the working directory
+     * @param confined whether files may only be written below the folder
      */
-    public ResultsBridge(ScriptInterpreter interpreter)
+    public ResultsBridge(ScriptConsole console, File folder, boolean confined)
     {
-        this.interpreter = interpreter;
+        super("results");
+        this.console = console;
+        this.folder = folder == null ? new File("") : folder;
+        this.confined = confined;
     }
 
-    /**
-     * Sets where the bridge's log messages go.
-     *
-     * @param callback receives each log message, or null to drop them
-     */
-    public void setLogCallback(Consumer<String> callback)
+    @Override
+    protected void addMembers(ScriptObject object)
     {
-        this.logCallback = callback;
-    }
-
-    private void log(String message)
-    {
-        if (logCallback != null)
+        object.function("add", finding ->
         {
-            logCallback.accept(message);
-        }
-    }
-
-    /**
-     * Builds the results script object: adding, counting, filtering, grouping, sorting and exporting findings.
-     *
-     * @return the object, ready to bind as a global
-     */
-    public ScriptValue createResultsObject()
-    {
-        Map<String, ScriptValue> props = new HashMap<>();
-
-        props.put("add", ScriptValue.function(ScriptFunction.native1("add", this::addFinding)));
-
-        props.put("count", ScriptValue.function(ScriptFunction.native0("count", this::getCount)));
-
-        props.put("clear", ScriptValue.function(ScriptFunction.native0("clear", this::clearFindings)));
-
-        props.put("all", ScriptValue.function(ScriptFunction.native0("all", this::getAllFindings)));
-
-        props.put("filter", ScriptValue.function(ScriptFunction.native1("filter", this::filterFindings)));
-
-        props.put("groupBy", ScriptValue.function(ScriptFunction.native1("groupBy", this::groupBy)));
-
-        props.put("sortBy", ScriptValue.function(ScriptFunction.native1("sortBy", this::sortBy)));
-
-        props.put("toTable", ScriptValue.function(ScriptFunction.native0("toTable", this::toTable)));
-
-        props.put("exportJson", ScriptValue.function(ScriptFunction.native1("exportJson", this::exportJson)));
-
-        props.put("exportCsv", ScriptValue.function(ScriptFunction.native1("exportCsv", this::exportCsv)));
-
-        props.put("unique", ScriptValue.function(ScriptFunction.native1("unique", this::uniqueBy)));
-
-        props.put("summary", ScriptValue.function(ScriptFunction.native0("summary", this::getSummary)));
-
-        return ScriptValue.object(props);
-    }
-
-    private ScriptValue addFinding(ScriptValue finding)
-    {
-        findings.add(finding);
-        return ScriptValue.number(findings.size());
-    }
-
-    private ScriptValue getCount()
-    {
-        return ScriptValue.number(findings.size());
-    }
-
-    private ScriptValue clearFindings()
-    {
-        findings.clear();
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue getAllFindings()
-    {
-        return ScriptValue.array(new ArrayList<>(findings));
-    }
-
-    private ScriptValue filterFindings(ScriptValue callback)
-    {
-        if (!callback.isFunction())
-        {
-            throw new RuntimeException("filter requires a function argument");
-        }
-        ScriptFunction fn = callback.asFunction();
-        List<ScriptValue> filtered = new ArrayList<>();
-        for (int i = 0; i < findings.size(); i++)
-        {
-            List<ScriptValue> args = new ArrayList<>();
-            args.add(findings.get(i));
-            args.add(ScriptValue.number(i));
-            if (fn.call(interpreter, args).asBoolean())
-            {
-                filtered.add(findings.get(i));
-            }
-        }
-        return ScriptValue.array(filtered);
-    }
-
-    private ScriptValue groupBy(ScriptValue keyExtractor)
-    {
-        if (!keyExtractor.isFunction())
-        {
-            throw new RuntimeException("groupBy requires a function argument");
-        }
-        ScriptFunction fn = keyExtractor.asFunction();
-        Map<String, List<ScriptValue>> groups = new LinkedHashMap<>();
-
-        for (ScriptValue finding : findings)
-        {
-            List<ScriptValue> args = new ArrayList<>();
-            args.add(finding);
-            String key = fn.call(interpreter, args).asString();
-            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(finding);
-        }
-
-        Map<String, ScriptValue> result = new HashMap<>();
-        for (Map.Entry<String, List<ScriptValue>> entry : groups.entrySet())
-        {
-            result.put(entry.getKey(), ScriptValue.array(entry.getValue()));
-        }
-        return ScriptValue.object(result);
-    }
-
-    private ScriptValue sortBy(ScriptValue keyExtractor)
-    {
-        if (!keyExtractor.isFunction())
-        {
-            throw new RuntimeException("sortBy requires a function argument");
-        }
-        ScriptFunction fn = keyExtractor.asFunction();
-        List<ScriptValue> sorted = new ArrayList<>(findings);
-
-        sorted.sort((a, b) ->
-        {
-            List<ScriptValue> argsA = new ArrayList<>();
-            argsA.add(a);
-            ScriptValue keyA = fn.call(interpreter, argsA);
-
-            List<ScriptValue> argsB = new ArrayList<>();
-            argsB.add(b);
-            ScriptValue keyB = fn.call(interpreter, argsB);
-
-            return keyA.asString().compareTo(keyB.asString());
+            findings.add(finding);
+            return findings.size();
         });
-
-        return ScriptValue.array(sorted);
+        object.function("count", findings::size);
+        object.function("clear", () ->
+        {
+            findings.clear();
+            return null;
+        });
+        object.function("all", () -> List.copyOf(findings));
+        object.function("filter", this::filter);
+        object.function("groupBy", this::groupBy);
+        object.function("sortBy", this::sortBy);
+        object.function("unique", this::unique);
+        object.function("summary", this::summarize);
+        object.function("toTable", () -> toTable(findings.size()));
+        object.function("exportJson", path -> write(path, GSON.toJson(toJson(ScriptValue.of(findings), 0)) + "\n"));
+        object.function("exportCsv", path -> write(path, toCsv()));
     }
 
-    private ScriptValue uniqueBy(ScriptValue keyExtractor)
+    /** @return the findings, in the order they were added */
+    public List<ScriptValue> getFindings()
     {
-        if (!keyExtractor.isFunction())
-        {
-            throw new RuntimeException("unique requires a function argument");
-        }
-        ScriptFunction fn = keyExtractor.asFunction();
+        return Collections.unmodifiableList(findings);
+    }
+
+    private List<ScriptValue> filter(ScriptValue test)
+    {
+        ScriptFunction keeps = test.asFunction();
+        return IntStream.range(0, findings.size()).filter(index -> keeps.callWith(findings.get(index), index).asBoolean()).mapToObj(findings::get).collect(Collectors.toList());
+    }
+
+    private Map<String, List<ScriptValue>> groupBy(ScriptValue key)
+    {
+        ScriptFunction keyOf = key.asFunction();
+        return findings.stream().collect(Collectors.groupingBy(finding -> keyOf.callWith(finding).asString(), LinkedHashMap::new, Collectors.toList()));
+    }
+
+    private List<ScriptValue> sortBy(ScriptValue key)
+    {
+        ScriptFunction keyOf = key.asFunction();
+        Map<Integer, ScriptValue> keys = new LinkedHashMap<>();
+        IntStream.range(0, findings.size()).forEach(index -> keys.put(index, keyOf.callWith(findings.get(index))));
+        return keys.entrySet().stream().sorted((first, second) -> compare(first.getValue(), second.getValue())).map(entry -> findings.get(entry.getKey())).collect(Collectors.toList());
+    }
+
+    private static int compare(ScriptValue first, ScriptValue second)
+    {
+        boolean numbers = first.isNumber() && second.isNumber();
+        return numbers ? Double.compare(first.asNumber(), second.asNumber()) : first.asString().compareTo(second.asString());
+    }
+
+    private List<ScriptValue> unique(ScriptValue key)
+    {
+        ScriptFunction keyOf = key.asFunction();
         Set<String> seen = new HashSet<>();
-        List<ScriptValue> unique = new ArrayList<>();
-
-        for (ScriptValue finding : findings)
-        {
-            List<ScriptValue> args = new ArrayList<>();
-            args.add(finding);
-            String key = fn.call(interpreter, args).asString();
-            if (seen.add(key))
-            {
-                unique.add(finding);
-            }
-        }
-
-        return ScriptValue.array(unique);
+        return findings.stream().filter(finding -> seen.add(keyOf.callWith(finding).asString())).collect(Collectors.toList());
     }
 
-    private ScriptValue toTable()
+    private ScriptObject summarize()
+    {
+        Map<String, Integer> types = new TreeMap<>();
+        findings.forEach(finding -> types.merge(finding.isObject() && finding.asObject().has("type") ? finding.asObject().get("type").asString() : "unknown", 1, Integer::sum));
+        return new ScriptObject().value("total", findings.size()).value("byType", types);
+    }
+
+    /**
+     * Lays the first findings out as a table.
+     *
+     * @param limit how many to show
+     * @return the table, one line per finding
+     */
+    public String toTable(int limit)
     {
         if (findings.isEmpty())
         {
-            return ScriptValue.string("(no results)");
+            return "(no results)";
         }
 
-        Set<String> allKeys = new LinkedHashSet<>();
-        for (ScriptValue finding : findings)
-        {
-            if (finding.isObject())
-            {
-                allKeys.addAll(finding.asObject().keySet());
-            }
-        }
-
-        if (allKeys.isEmpty())
-        {
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < findings.size(); i++)
-            {
-                sb.append(i + 1).append(". ").append(findings.get(i).asString()).append("\n");
-            }
-            return ScriptValue.string(sb.toString());
-        }
-
-        List<String> keys = new ArrayList<>(allKeys);
-        Map<String, Integer> widths = new HashMap<>();
-        for (String key : keys)
-        {
-            widths.put(key, key.length());
-        }
-        for (ScriptValue finding : findings)
-        {
-            if (finding.isObject())
-            {
-                Map<String, ScriptValue> obj = finding.asObject();
-                for (String key : keys)
-                {
-                    ScriptValue val = obj.get(key);
-                    int len = val != null ? val.asString().length() : 4;
-                    widths.put(key, Math.max(widths.get(key), Math.min(len, 50)));
-                }
-            }
-        }
-
-        StringBuilder sb = new StringBuilder();
-        for (String key : keys)
-        {
-            sb.append(String.format("%-" + widths.get(key) + "s", key)).append(" | ");
-        }
-        sb.append("\n");
-        for (String key : keys)
-        {
-            sb.append("-".repeat(widths.get(key))).append("-+-");
-        }
-        sb.append("\n");
-
-        for (ScriptValue finding : findings)
-        {
-            if (finding.isObject())
-            {
-                Map<String, ScriptValue> obj = finding.asObject();
-                for (String key : keys)
-                {
-                    ScriptValue val = obj.get(key);
-                    String str = val != null ? val.asString() : "null";
-                    if (str.length() > 50) str = str.substring(0, 47) + "...";
-                    sb.append(String.format("%-" + widths.get(key) + "s", str)).append(" | ");
-                }
-                sb.append("\n");
-            }
-            else
-            {
-                sb.append(finding.asString()).append("\n");
-            }
-        }
-
-        return ScriptValue.string(sb.toString());
+        List<ScriptValue> shown = findings.subList(0, Math.min(limit, findings.size()));
+        List<String> columns = columnsOf(shown);
+        List<List<String>> rows = new ArrayList<>();
+        rows.add(columns);
+        shown.forEach(finding -> rows.add(columns.stream().map(column -> shorten(cell(finding, column))).collect(Collectors.toList())));
+        List<Integer> widths = IntStream.range(0, columns.size()).mapToObj(column -> rows.stream().mapToInt(row -> row.get(column).length()).max().orElse(0)).collect(Collectors.toList());
+        rows.add(1, widths.stream().map("-"::repeat).collect(Collectors.toList()));
+        return rows.stream().map(row -> IntStream.range(0, row.size()).mapToObj(column -> row.get(column) + " ".repeat(widths.get(column) - row.get(column).length())).collect(Collectors.joining(" | ")).stripTrailing()).collect(Collectors.joining("\n"));
     }
 
-    private ScriptValue exportJson(ScriptValue pathValue)
+    private static List<String> columnsOf(List<ScriptValue> shown)
     {
-        String path = pathValue.asString();
-        try (FileWriter writer = new FileWriter(path))
+        List<String> columns = shown.stream().filter(ScriptValue::isObject).flatMap(finding -> finding.asObject().names().stream().filter(name -> !finding.asObject().get(name).isFunction())).distinct().collect(Collectors.toList());
+        if (columns.isEmpty() || !shown.stream().allMatch(ScriptValue::isObject))
         {
-            writer.write("[\n");
-            for (int i = 0; i < findings.size(); i++)
+            columns.add("value");
+        }
+        return columns;
+    }
+
+    private static String cell(ScriptValue finding, String column)
+    {
+        ScriptValue value = !finding.isObject() ? column.equals("value") ? finding : ScriptValue.NULL : finding.asObject().get(column);
+        return value.isNull() ? "" : value.asString();
+    }
+
+    private static String shorten(String text)
+    {
+        String line = text.replaceAll("\\s+", " ");
+        return line.length() <= WIDEST_COLUMN ? line : line.substring(0, WIDEST_COLUMN - 3) + "...";
+    }
+
+    private String toCsv()
+    {
+        List<String> columns = columnsOf(findings);
+        List<List<String>> rows = new ArrayList<>();
+        rows.add(columns);
+        findings.forEach(finding -> rows.add(columns.stream().map(column -> cell(finding, column)).collect(Collectors.toList())));
+        return rows.stream().map(row -> row.stream().map(ResultsBridge::quote).collect(Collectors.joining(","))).collect(Collectors.joining("\n", "", "\n"));
+    }
+
+    private static String quote(String text)
+    {
+        return text.matches("[^\",\r\n]*") ? text : "\"" + text.replace("\"", "\"\"") + "\"";
+    }
+
+    private static JsonElement toJson(ScriptValue value, int depth)
+    {
+        if (depth > DEEPEST_NESTING)
+        {
+            throw new ScriptException("The findings are nested too deeply to be written, perhaps because one contains itself");
+        }
+        switch (value.getType())
+        {
+            case NULL:
+            case FUNCTION:
+                return JsonNull.INSTANCE;
+            case BOOLEAN:
+                return new JsonPrimitive(value.asBoolean());
+            case NUMBER:
+                return Double.isFinite(value.asNumber()) ? new JsonPrimitive(value.asExactNumber()) : new JsonPrimitive(value.asString());
+            case ARRAY:
+                JsonArray array = new JsonArray();
+                value.asArray().forEach(element -> array.add(toJson(element, depth + 1)));
+                return array;
+            case OBJECT:
+                return toJson(value.asObject(), depth);
+            default:
+                return new JsonPrimitive(value.asString());
+        }
+    }
+
+    private static JsonObject toJson(ScriptObject object, int depth)
+    {
+        JsonObject json = new JsonObject();
+        for (String name : object.names())
+        {
+            ScriptValue member = object.get(name);
+            boolean plain = !member.isFunction() && !member.isObject() && !member.isArray();
+            if (plain || object.getOrigin() == null && !member.isFunction())
             {
-                writer.write("  ");
-                writer.write(toJson(findings.get(i)));
-                if (i < findings.size() - 1)
-                {
-                    writer.write(",");
-                }
-                writer.write("\n");
+                json.add(name, toJson(member, depth + 1));
             }
-            writer.write("]\n");
-            log("Exported " + findings.size() + " findings to " + path);
-            return ScriptValue.bool(true);
+        }
+        return json;
+    }
+
+    private String write(ScriptValue path, String text)
+    {
+        Path directory = folder.toPath().toAbsolutePath().normalize();
+        Path file = directory.resolve(path.asString()).normalize();
+        if (confined && !file.startsWith(directory))
+        {
+            throw new ScriptException("This script may only write files below " + directory);
+        }
+        try
+        {
+            SafeFiles.write(file, out -> out.write(text.getBytes(StandardCharsets.UTF_8)));
         }
         catch (IOException e)
         {
-            log("Export failed: " + e.getMessage());
-            return ScriptValue.bool(false);
+            throw new ScriptException("The findings could not be written to " + file + ": " + Failures.describe(e));
         }
+        console.info("Wrote " + findings.size() + " findings to " + file);
+        return file.toString();
     }
-
-    private ScriptValue exportCsv(ScriptValue pathValue)
-    {
-        String path = pathValue.asString();
-
-        if (findings.isEmpty())
-        {
-            log("No findings to export");
-            return ScriptValue.bool(false);
-        }
-
-        Set<String> allKeys = new LinkedHashSet<>();
-        for (ScriptValue finding : findings)
-        {
-            if (finding.isObject())
-            {
-                allKeys.addAll(finding.asObject().keySet());
-            }
-        }
-
-        try (FileWriter writer = new FileWriter(path))
-        {
-            List<String> keys = new ArrayList<>(allKeys);
-            writer.write(String.join(",", keys) + "\n");
-
-            for (ScriptValue finding : findings)
-            {
-                if (finding.isObject())
-                {
-                    Map<String, ScriptValue> obj = finding.asObject();
-                    List<String> values = new ArrayList<>();
-                    for (String key : keys)
-                    {
-                        ScriptValue val = obj.get(key);
-                        String str = val != null ? val.asString() : "";
-                        str = str.replace("\"", "\"\"");
-                        if (str.contains(",") || str.contains("\"") || str.contains("\n"))
-                        {
-                            str = "\"" + str + "\"";
-                        }
-                        values.add(str);
-                    }
-                    writer.write(String.join(",", values) + "\n");
-                }
-            }
-            log("Exported " + findings.size() + " findings to " + path);
-            return ScriptValue.bool(true);
-        }
-        catch (IOException e)
-        {
-            log("Export failed: " + e.getMessage());
-            return ScriptValue.bool(false);
-        }
-    }
-
-    private ScriptValue getSummary()
-    {
-        Map<String, ScriptValue> summary = new HashMap<>();
-        summary.put("total", ScriptValue.number(findings.size()));
-
-        Map<String, Integer> typeCounts = new HashMap<>();
-        for (ScriptValue finding : findings)
-        {
-            if (finding.isObject())
-            {
-                ScriptValue typeVal = finding.asObject().get("type");
-                String type = typeVal != null ? typeVal.asString() : "unknown";
-                typeCounts.merge(type, 1, Integer::sum);
-            }
-        }
-
-        Map<String, ScriptValue> byType = new HashMap<>();
-        for (Map.Entry<String, Integer> entry : typeCounts.entrySet())
-        {
-            byType.put(entry.getKey(), ScriptValue.number(entry.getValue()));
-        }
-        summary.put("byType", ScriptValue.object(byType));
-
-        return ScriptValue.object(summary);
-    }
-
-    private String toJson(ScriptValue value)
-    {
-        if (value.isNull())
-        {
-            return "null";
-        }
-        if (value.isBoolean())
-        {
-            return value.asBoolean() ? "true" : "false";
-        }
-        if (value.isNumber())
-        {
-            double d = value.asNumber();
-            if (d == (long) d)
-            {
-                return String.valueOf((long) d);
-            }
-            return String.valueOf(d);
-        }
-        if (value.isString())
-        {
-            return "\"" + escapeJson(value.asString()) + "\"";
-        }
-        if (value.isArray())
-        {
-            List<ScriptValue> arr = value.asArray();
-            StringBuilder sb = new StringBuilder("[");
-            for (int i = 0; i < arr.size(); i++)
-            {
-                if (i > 0) sb.append(", ");
-                sb.append(toJson(arr.get(i)));
-            }
-            sb.append("]");
-            return sb.toString();
-        }
-        if (value.isObject())
-        {
-            Map<String, ScriptValue> obj = value.asObject();
-            StringBuilder sb = new StringBuilder("{");
-            boolean first = true;
-            for (Map.Entry<String, ScriptValue> entry : obj.entrySet())
-            {
-                if (!first) sb.append(", ");
-                first = false;
-                sb.append("\"").append(escapeJson(entry.getKey())).append("\": ");
-                sb.append(toJson(entry.getValue()));
-            }
-            sb.append("}");
-            return sb.toString();
-        }
-        return "\"" + escapeJson(value.asString()) + "\"";
-    }
-
-    private String escapeJson(String s)
-    {
-        return s.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t");
-    }
-
 }

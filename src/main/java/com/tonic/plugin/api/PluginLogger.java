@@ -1,6 +1,6 @@
 package com.tonic.plugin.api;
 
-/** A plugin's logger; every line carries a timestamp, level and the plugin name, info and warn go to standard out and error to standard error. */
+/** A plugin's logger; every line carries a timestamp, level and the plugin name and goes to the Console panel, or in a headless run to standard error. */
 public interface PluginLogger
 {
 

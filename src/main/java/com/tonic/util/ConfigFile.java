@@ -2,10 +2,8 @@ package com.tonic.util;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 
 /** UTF-8 file access under ~/.jstudio that replaces a file only once its new contents are complete. */
 public final class ConfigFile
@@ -25,21 +23,7 @@ public final class ConfigFile
     {
         try
         {
-            final Path parent = file.getParent();
-            if (parent != null)
-            {
-                Files.createDirectories(parent);
-            }
-            final Path beside = file.resolveSibling(file.getFileName() + ".writing");
-            Files.write(beside, contents.getBytes(StandardCharsets.UTF_8));
-            try
-            {
-                Files.move(beside, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            }
-            catch (AtomicMoveNotSupportedException notAtomic)
-            {
-                Files.move(beside, file, StandardCopyOption.REPLACE_EXISTING);
-            }
+            SafeFiles.write(file, out -> out.write(contents.getBytes(StandardCharsets.UTF_8)));
         }
         catch (IOException ignored)
         {
@@ -57,7 +41,7 @@ public final class ConfigFile
         try
         {
             return Files.isRegularFile(file)
-                    ? new String(Files.readAllBytes(file), StandardCharsets.UTF_8)
+                    ? Files.readString(file)
                     : "";
         }
         catch (IOException unreadable)

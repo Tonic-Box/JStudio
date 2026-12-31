@@ -2,9 +2,6 @@ package com.tonic.ui.editor.source;
 
 import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.JStudioTheme;
-import com.tonic.ui.theme.Theme;
-import com.tonic.ui.theme.ThemeChangeListener;
-import com.tonic.ui.theme.ThemeManager;
 
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
@@ -26,7 +23,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /** The bar shown over the source editor while it has unsaved edits: compile status, recompile and discard buttons, and an expandable diagnostics list. */
-public class FloatingCompileToolbar extends JPanel implements ThemeChangeListener
+public class FloatingCompileToolbar extends JPanel
 {
 
     private final JButton compileButton;
@@ -41,7 +38,7 @@ public class FloatingCompileToolbar extends JPanel implements ThemeChangeListene
     private Consumer<Integer> lineNavigator;
 
     /**
-     * Creates the toolbar and registers it for theme changes.
+     * Creates the toolbar, which is hidden until the source is changed.
      *
      * @param onCompile run when the recompile button is pressed
      * @param onDiscard run when the discard button is pressed
@@ -133,8 +130,17 @@ public class FloatingCompileToolbar extends JPanel implements ThemeChangeListene
 
         add(errorListPanel, BorderLayout.CENTER);
 
-        applyTheme();
-        ThemeManager.getInstance().addThemeChangeListener(this);
+        setBackground(JStudioTheme.getBgSecondary());
+        setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(4, 8, 4, 8)));
+        statusLabel.setFont(JStudioTheme.getUIFont(11));
+        compileButton.setFont(JStudioTheme.getUIFont(11));
+        compileButton.setBackground(JStudioTheme.getHover());
+        discardButton.setFont(JStudioTheme.getUIFont(11));
+        discardButton.setBackground(JStudioTheme.getHover());
+        toggleButton.setForeground(JStudioTheme.getTextSecondary());
+
+        errorList.setBackground(JStudioTheme.getBgTertiary());
+        errorList.setFont(JStudioTheme.getCodeFont(12));
 
         setVisible(false);
     }
@@ -347,36 +353,6 @@ public class FloatingCompileToolbar extends JPanel implements ThemeChangeListene
         errorListExpanded = false;
         revalidate();
         repaint();
-    }
-
-    @Override
-    public void onThemeChanged(Theme newTheme)
-    {
-        applyTheme();
-    }
-
-    private void applyTheme()
-    {
-        setBackground(JStudioTheme.getBgSecondary());
-        setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(4, 8, 4, 8)));
-        statusLabel.setFont(JStudioTheme.getUIFont(11));
-        compileButton.setFont(JStudioTheme.getUIFont(11));
-        compileButton.setForeground(JStudioTheme.getTextPrimary());
-        compileButton.setBackground(JStudioTheme.getHover());
-        discardButton.setFont(JStudioTheme.getUIFont(11));
-        discardButton.setForeground(JStudioTheme.getTextPrimary());
-        discardButton.setBackground(JStudioTheme.getHover());
-        toggleButton.setForeground(JStudioTheme.getTextSecondary());
-
-        errorList.setBackground(JStudioTheme.getBgTertiary());
-        errorList.setForeground(JStudioTheme.getTextPrimary());
-        errorList.setFont(JStudioTheme.getCodeFont(12));
-    }
-
-    /** Unregisters from theme changes; safe to call more than once. */
-    public void dispose()
-    {
-        ThemeManager.getInstance().removeThemeChangeListener(this);
     }
 
     private static class ErrorCellRenderer extends DefaultListCellRenderer

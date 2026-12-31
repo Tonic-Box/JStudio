@@ -65,16 +65,16 @@ public class CFGDOTExporter
 
         if (block.getStartOffset() == 0)
         {
-            sb.append("entry\\n");
+            sb.append("entry\n");
         }
         if (block.isExceptionHandler())
         {
-            sb.append("catch (").append(block.getHandlerType()).append(")\\n");
+            sb.append("catch (").append(block.getHandlerType()).append(")\n");
         }
 
         sb.append("B").append(block.getId());
         sb.append(" [").append(String.format("%04d", block.getStartOffset()));
-        sb.append("-").append(String.format("%04d", block.getEndOffset())).append("]\\n");
+        sb.append("-").append(String.format("%04d", block.getEndOffset())).append("]\n");
 
         int maxInstr = 8;
         int count = 0;
@@ -82,7 +82,7 @@ public class CFGDOTExporter
         {
             if (count >= maxInstr)
             {
-                sb.append("... (").append(block.getInstructions().size() - maxInstr).append(" more)\\n");
+                sb.append("... (").append(block.getInstructions().size() - maxInstr).append(" more)\n");
                 break;
             }
             String instrStr = instr.toString();
@@ -90,7 +90,7 @@ public class CFGDOTExporter
             {
                 instrStr = instrStr.substring(0, 32) + "...";
             }
-            sb.append(String.format("%04d", instr.getOffset())).append(": ").append(instrStr).append("\\n");
+            sb.append(String.format("%04d", instr.getOffset())).append(": ").append(instrStr).append("\n");
             count++;
         }
 

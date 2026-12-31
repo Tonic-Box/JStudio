@@ -2,28 +2,31 @@ package com.tonic.ui.core.component;
 
 import lombok.Getter;
 
-import javax.swing.*;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
+import javax.swing.DefaultComboBoxModel;
+import javax.swing.JComboBox;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.BasicComboBoxEditor;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Function;
 
 /** An editable combo box whose list narrows to items containing the typed text, ignoring case; Escape restores the last selection. */
 public class FilterableComboBox<T> extends JComboBox<T>
 {
 
-    private List<T> allItems = new ArrayList<>();
     private final Function<T, String> textExtractor;
+    private final JTextField field;
+    private List<T> allItems = List.of();
     @Getter
-    private boolean filtering = false;
-    private boolean selecting = false;
-    private boolean editorFocused = false;
-    private T lastSelectedItem = null;
+    private T chosen;
+    @Getter
+    private boolean filtering;
+    private boolean selecting;
 
     /**
      * Creates an empty combo box.
@@ -34,8 +37,11 @@ public class FilterableComboBox<T> extends JComboBox<T>
     {
         super(new DefaultComboBoxModel<>());
         this.textExtractor = textExtractor;
+        ItemEditor editor = new ItemEditor();
+        field = (JTextField) editor.getEditorComponent();
+        setEditor(editor);
         setEditable(true);
-        setupFilter();
+        listenToField();
     }
 
     /**
@@ -45,119 +51,54 @@ public class FilterableComboBox<T> extends JComboBox<T>
      */
     public void setAllItems(List<T> items)
     {
-        filtering = true;
-        try
-        {
-            allItems = new ArrayList<>(items);
-            refreshModel("");
-            if (!allItems.isEmpty())
-            {
-                T first = allItems.get(0);
-                setSelectedItem(first);
-                lastSelectedItem = first;
-                JTextField editor = (JTextField) getEditor().getEditorComponent();
-                editor.setText(textExtractor.apply(first));
-            }
-            else
-            {
-                JTextField editor = (JTextField) getEditor().getEditorComponent();
-                editor.setText("");
-            }
-        }
-        finally
-        {
-            filtering = false;
-        }
+        allItems = List.copyOf(items);
+        chosen = allItems.isEmpty() ? null : allItems.get(0);
+        showAll();
     }
 
-    private void setupFilter()
+    private void listenToField()
     {
-        JTextField editor = (JTextField) getEditor().getEditorComponent();
-
-        editor.addFocusListener(new FocusAdapter()
+        field.addFocusListener(new FocusAdapter()
         {
-            @Override
-            public void focusGained(FocusEvent e)
-            {
-                editorFocused = true;
-            }
-
             @Override
             public void focusLost(FocusEvent e)
             {
-                editorFocused = false;
-                restoreFullList();
+                showAll();
             }
         });
-
-        editor.getDocument().addDocumentListener(new DocumentListener()
-        {
-            @Override
-            public void insertUpdate(DocumentEvent e)
-            {
-                filter();
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent e)
-            {
-                filter();
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent e)
-            {
-                filter();
-            }
-        });
-
-        editor.addKeyListener(new KeyAdapter()
+        Typing.onTyped(field, this::filter);
+        field.addKeyListener(new KeyAdapter()
         {
             @Override
             public void keyPressed(KeyEvent e)
             {
                 if (e.getKeyCode() == KeyEvent.VK_ESCAPE)
                 {
-                    editor.setText("");
                     hidePopup();
-                    if (lastSelectedItem != null)
-                    {
-                        setSelectedItem(lastSelectedItem);
-                    }
+                    showAll();
                 }
-                else if (e.getKeyCode() == KeyEvent.VK_ENTER)
+                else if (e.getKeyCode() == KeyEvent.VK_ENTER && findItem(getSelectedItem()) != null)
                 {
-                    T selected = findItem(getSelectedItem());
-                    if (selected != null)
-                    {
-                        lastSelectedItem = selected;
-                        hidePopup();
-                        editor.setText(textExtractor.apply(lastSelectedItem));
-                    }
+                    hidePopup();
+                    chosen = findItem(getSelectedItem());
+                    field.setText(textExtractor.apply(chosen));
                 }
-                else if (e.getKeyCode() == KeyEvent.VK_DOWN)
+                else if (e.getKeyCode() == KeyEvent.VK_DOWN && !isPopupVisible() && getItemCount() > 0)
                 {
-                    if (!isPopupVisible() && getModel().getSize() > 0)
-                    {
-                        showPopup();
-                    }
+                    showPopup();
                 }
             }
         });
     }
 
-    private void restoreFullList()
+    private void showAll()
     {
         filtering = true;
         try
         {
-            refreshModel("");
-            if (lastSelectedItem != null)
-            {
-                setSelectedItem(lastSelectedItem);
-                JTextField editor = (JTextField) getEditor().getEditorComponent();
-                editor.setText(textExtractor.apply(lastSelectedItem));
-            }
+            narrowTo("");
+            setSelectedItem(chosen);
+            field.setText(chosen == null ? "" : textExtractor.apply(chosen));
         }
         finally
         {
@@ -167,65 +108,44 @@ public class FilterableComboBox<T> extends JComboBox<T>
 
     private void filter()
     {
-        if (filtering || selecting || !editorFocused) return;
-
-        SwingUtilities.invokeLater(() ->
+        if (!filtering && !selecting && field.isFocusOwner())
         {
-            if (selecting) return;
-            filtering = true;
-            try
-            {
-                JTextField editor = (JTextField) getEditor().getEditorComponent();
-                String text = editor.getText();
-                int caretPosition = editor.getCaretPosition();
-
-                refreshModel(text);
-
-                editor.setText(text);
-                editor.setCaretPosition(Math.min(caretPosition, text.length()));
-
-                if (!text.isEmpty() && getModel().getSize() > 0 && isShowing())
-                {
-                    showPopup();
-                }
-            }
-            finally
-            {
-                filtering = false;
-            }
-        });
+            SwingUtilities.invokeLater(this::showMatches);
+        }
     }
 
-    private void refreshModel(String filterText)
+    private void showMatches()
     {
-        DefaultComboBoxModel<T> model = (DefaultComboBoxModel<T>) getModel();
-        model.removeAllElements();
-
-        String lower = filterText.toLowerCase();
-        for (T item : allItems)
+        filtering = true;
+        try
         {
-            String itemText = textExtractor.apply(item);
-            if (itemText.toLowerCase().contains(lower))
+            String text = field.getText();
+            int caret = field.getCaretPosition();
+            narrowTo(text);
+            field.setText(text);
+            field.setCaretPosition(Math.min(caret, text.length()));
+            if (!text.isEmpty() && getItemCount() > 0 && isShowing())
             {
-                model.addElement(item);
+                showPopup();
             }
         }
+        finally
+        {
+            filtering = false;
+        }
+    }
+
+    private void narrowTo(String text)
+    {
+        String wanted = text.toLowerCase(Locale.ROOT);
+        DefaultComboBoxModel<T> model = (DefaultComboBoxModel<T>) getModel();
+        model.removeAllElements();
+        allItems.stream().filter(item -> textExtractor.apply(item).toLowerCase(Locale.ROOT).contains(wanted)).forEach(model::addElement);
     }
 
     private T findItem(Object candidate)
     {
-        if (candidate == null)
-        {
-            return null;
-        }
-        for (T item : allItems)
-        {
-            if (item.equals(candidate))
-            {
-                return item;
-            }
-        }
-        return null;
+        return allItems.stream().filter(item -> item.equals(candidate)).findFirst().orElse(null);
     }
 
     @Override
@@ -234,18 +154,30 @@ public class FilterableComboBox<T> extends JComboBox<T>
         selecting = true;
         try
         {
-            super.setSelectedItem(item);
             T match = findItem(item);
-            if (match != null)
-            {
-                lastSelectedItem = match;
-                JTextField editor = (JTextField) getEditor().getEditorComponent();
-                editor.setText(textExtractor.apply(lastSelectedItem));
-            }
+            chosen = match != null ? match : chosen;
+            super.setSelectedItem(item);
         }
         finally
         {
             selecting = false;
+        }
+    }
+
+    private final class ItemEditor extends BasicComboBoxEditor
+    {
+        @Override
+        public void setItem(Object item)
+        {
+            T known = findItem(item);
+            super.setItem(known == null ? item : textExtractor.apply(known));
+        }
+
+        @Override
+        public Object getItem()
+        {
+            String text = editor.getText();
+            return chosen != null && textExtractor.apply(chosen).equals(text) ? chosen : allItems.stream().filter(item -> textExtractor.apply(item).equals(text)).findFirst().orElse(chosen);
         }
     }
 }

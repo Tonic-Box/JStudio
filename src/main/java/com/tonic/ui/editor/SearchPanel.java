@@ -1,9 +1,13 @@
 package com.tonic.ui.editor;
 
+import com.tonic.ui.core.component.LatestLoad;
+import com.tonic.ui.core.component.Load;
 import com.tonic.ui.core.component.ThemedJPanel;
+import com.tonic.ui.core.component.Typing;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.theme.ThemeStyles;
 
 import org.fife.ui.rsyntaxtextarea.DocumentRange;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
@@ -17,8 +21,6 @@ import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.JTextField;
-import javax.swing.SwingWorker;
-import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.JViewport;
@@ -33,7 +35,6 @@ import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.ExecutionException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -61,9 +62,8 @@ public class SearchPanel extends ThemedJPanel
     private List<int[]> matches = Collections.emptyList();
     private String cachedText;
 
-    private SwingWorker<List<int[]>, Void> searchWorker;
-    private Timer debounceTimer;
-    private Timer scrollDebounceTimer;
+    private final LatestLoad searches = new LatestLoad();
+    private final LatestLoad highlighting = new LatestLoad();
 
     private int currentMatchIndex = -1;
     private Object currentMatchTag;
@@ -86,25 +86,30 @@ public class SearchPanel extends ThemedJPanel
 
         textArea.setMarkAllHighlightColor(MATCH_COLOR);
 
-        textArea.getDocument().addDocumentListener(new DocumentListener()
+        DocumentListener textListener = new DocumentListener()
         {
             @Override
             public void insertUpdate(DocumentEvent e)
             {
-                cachedText = null;
+                textChanged();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e)
             {
-                cachedText = null;
+                textChanged();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e)
             {
-                cachedText = null;
             }
+        };
+        textArea.getDocument().addDocumentListener(textListener);
+        textArea.addPropertyChangeListener("document", e ->
+        {
+            textArea.getDocument().addDocumentListener(textListener);
+            textChanged();
         });
 
         if (scrollPane != null)
@@ -113,38 +118,15 @@ public class SearchPanel extends ThemedJPanel
         }
 
         JLabel findLabel = new JLabel("Find:");
-        findLabel.setForeground(JStudioTheme.getTextPrimary());
         add(findLabel);
         add(Box.createHorizontalStrut(8));
 
         searchField = new JTextField(20);
         searchField.setMaximumSize(new Dimension(250, 28));
         searchField.setPreferredSize(new Dimension(200, 28));
-        searchField.setBackground(JStudioTheme.getBgTertiary());
-        searchField.setForeground(JStudioTheme.getTextPrimary());
-        searchField.setCaretColor(JStudioTheme.getTextPrimary());
-        searchField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(2, 6, 2, 6)));
+        searchField.setBorder(ThemeStyles.themedInputBorder(2, 6, 2, 6));
 
-        searchField.getDocument().addDocumentListener(new DocumentListener()
-        {
-            @Override
-            public void insertUpdate(DocumentEvent e)
-            {
-                scheduleSearch();
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent e)
-            {
-                scheduleSearch();
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent e)
-            {
-                scheduleSearch();
-            }
-        });
+        Typing.onTyped(searchField, this::scheduleSearch);
 
         searchField.addKeyListener(new KeyAdapter()
         {
@@ -179,15 +161,15 @@ public class SearchPanel extends ThemedJPanel
         add(Box.createHorizontalStrut(16));
 
         caseSensitiveBox = makeCheckBox("Aa", "Case Sensitive");
-        caseSensitiveBox.addActionListener(e -> triggerSearch());
+        caseSensitiveBox.addActionListener(e -> search(true));
         add(caseSensitiveBox);
 
         wholeWordBox = makeCheckBox("W", "Whole Word");
-        wholeWordBox.addActionListener(e -> triggerSearch());
+        wholeWordBox.addActionListener(e -> search(true));
         add(wholeWordBox);
 
         regexBox = makeCheckBox(".*", "Regular Expression");
-        regexBox.addActionListener(e -> triggerSearch());
+        regexBox.addActionListener(e -> search(true));
         add(regexBox);
 
         add(Box.createHorizontalGlue());
@@ -211,15 +193,15 @@ public class SearchPanel extends ThemedJPanel
         }
         if (!searchField.getText().isEmpty())
         {
-            triggerSearch();
+            search(true);
         }
     }
 
     /** Hides the bar, cancels any search in flight, clears highlights and matches, and returns focus to the text. */
     public void hidePanel()
     {
-        cancelWorker();
-        stopTimers();
+        searches.cancel();
+        highlighting.cancel();
         clearCurrentMatchHighlight();
         textArea.clearMarkAllHighlights();
         setVisible(false);
@@ -231,71 +213,60 @@ public class SearchPanel extends ThemedJPanel
 
     private void scheduleSearch()
     {
-        if (debounceTimer != null) debounceTimer.stop();
-        debounceTimer = new Timer(DEBOUNCE_SEARCH_MS, e -> triggerSearch());
-        debounceTimer.setRepeats(false);
-        debounceTimer.start();
+        searches.later(DEBOUNCE_SEARCH_MS, () -> search(true));
     }
 
-    private void triggerSearch()
+    private void textChanged()
     {
-        if (debounceTimer != null) debounceTimer.stop();
+        cachedText = null;
+        if (isVisible())
+        {
+            forgetMatches();
+            searches.later(DEBOUNCE_SEARCH_MS, () -> search(false));
+        }
+    }
 
+    private void forgetMatches()
+    {
+        clearCurrentMatchHighlight();
+        textArea.clearMarkAllHighlights();
+        matches = Collections.emptyList();
+        currentMatchIndex = -1;
+        matchCountLabel.setText("");
+    }
+
+    private void search(boolean moveCaret)
+    {
         String query = searchField.getText();
         if (query.isEmpty())
         {
-            cancelWorker();
-            clearCurrentMatchHighlight();
-            currentMatchIndex = -1;
-            textArea.clearMarkAllHighlights();
-            matches = Collections.emptyList();
-            matchCountLabel.setText("");
+            searches.cancel();
+            forgetMatches();
             return;
         }
 
-        if (cachedText == null) cachedText = textArea.getText();
-        final String snapshot = cachedText;
-        final boolean caseSensitive = caseSensitiveBox.isSelected();
-        final boolean wholeWord = wholeWordBox.isSelected();
-        final boolean useRegex = regexBox.isSelected();
-        final int caretAtLaunch = textArea.getCaretPosition();
-
-        cancelWorker();
-
-        searchWorker = new SwingWorker<>()
+        if (cachedText == null)
         {
-            @Override
-            protected List<int[]> doInBackground()
-            {
-                return scan(snapshot, query, caseSensitive, wholeWord, useRegex);
-            }
+            cachedText = textArea.getText();
+        }
+        String text = cachedText;
+        boolean caseSensitive = caseSensitiveBox.isSelected();
+        boolean wholeWord = wholeWordBox.isSelected();
+        boolean useRegex = regexBox.isSelected();
+        int caret = textArea.getCaretPosition();
 
-            @Override
-            protected void done()
+        searches.run(load -> scan(text, query, caseSensitive, wholeWord, useRegex, load), found ->
+        {
+            clearCurrentMatchHighlight();
+            currentMatchIndex = -1;
+            matches = found;
+            updateMatchLabel();
+            updateHighlights();
+            if (moveCaret && !matches.isEmpty())
             {
-                if (isCancelled()) return;
-                try
-                {
-                    clearCurrentMatchHighlight();
-                    currentMatchIndex = -1;
-                    matches = get();
-                    updateMatchLabel();
-                    updateHighlights();
-                    if (!matches.isEmpty())
-                    {
-                        navigateTo(firstIndexAtOrAfter(caretAtLaunch));
-                    }
-                }
-                catch (InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
-                }
-                catch (ExecutionException ignored)
-                {
-                }
+                navigateTo(firstIndexAtOrAfter(caret));
             }
-        };
-        searchWorker.execute();
+        });
     }
 
     private void updateHighlights()
@@ -344,11 +315,10 @@ public class SearchPanel extends ThemedJPanel
 
     private void scheduleHighlightUpdate()
     {
-        if (matches.isEmpty()) return;
-        if (scrollDebounceTimer != null) scrollDebounceTimer.stop();
-        scrollDebounceTimer = new Timer(DEBOUNCE_SCROLL_MS, e -> updateHighlights());
-        scrollDebounceTimer.setRepeats(false);
-        scrollDebounceTimer.start();
+        if (!matches.isEmpty())
+        {
+            highlighting.later(DEBOUNCE_SCROLL_MS, this::updateHighlights);
+        }
     }
 
     private void findNext()
@@ -418,7 +388,7 @@ public class SearchPanel extends ThemedJPanel
         return idx >= 0 ? idx : matches.size() - 1;
     }
 
-    private List<int[]> scan(String text, String query, boolean caseSensitive, boolean wholeWord, boolean useRegex)
+    private List<int[]> scan(String text, String query, boolean caseSensitive, boolean wholeWord, boolean useRegex, Load load)
     {
         if (text.isEmpty() || query.isEmpty()) return Collections.emptyList();
         List<int[]> result = new ArrayList<>();
@@ -431,7 +401,7 @@ public class SearchPanel extends ThemedJPanel
                 Matcher m = Pattern.compile(query, flags).matcher(text);
                 while (m.find())
                 {
-                    if (Thread.currentThread().isInterrupted()) break;
+                    if (load.isCancelled()) break;
                     if (!wholeWord || isWholeWord(text, m.start(), m.end()))
                         result.add(new int[]{m.start(), m.end()});
                 }
@@ -447,7 +417,7 @@ public class SearchPanel extends ThemedJPanel
             int pos = 0, len = needle.length();
             while ((pos = haystack.indexOf(needle, pos)) >= 0)
             {
-                if (Thread.currentThread().isInterrupted()) break;
+                if (load.isCancelled()) break;
                 if (!wholeWord || isWholeWord(text, pos, pos + len))
                     result.add(new int[]{pos, pos + len});
                 pos++;
@@ -460,18 +430,6 @@ public class SearchPanel extends ThemedJPanel
     {
         if (start > 0 && Character.isLetterOrDigit(text.charAt(start - 1))) return false;
         return end >= text.length() || !Character.isLetterOrDigit(text.charAt(end));
-    }
-
-    private void cancelWorker()
-    {
-        if (searchWorker != null && !searchWorker.isDone())
-            searchWorker.cancel(true);
-    }
-
-    private void stopTimers()
-    {
-        if (debounceTimer != null) debounceTimer.stop();
-        if (scrollDebounceTimer != null) scrollDebounceTimer.stop();
     }
 
     private void updateMatchLabel()
@@ -511,8 +469,6 @@ public class SearchPanel extends ThemedJPanel
         JCheckBox cb = new JCheckBox(text);
         cb.setToolTipText(tooltip);
         cb.setFocusable(false);
-        cb.setBackground(JStudioTheme.getBgSecondary());
-        cb.setForeground(JStudioTheme.getTextPrimary());
         cb.setFont(cb.getFont().deriveFont(11f));
         return cb;
     }

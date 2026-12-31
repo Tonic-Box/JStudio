@@ -1,93 +1,57 @@
 package com.tonic.plugin.context;
 
-import jdk.jfr.consumer.RecordedClass;
-import jdk.jfr.consumer.RecordedEvent;
-import jdk.jfr.consumer.RecordedMethod;
-import jdk.jfr.consumer.RecordedStackTrace;
-import jdk.jfr.consumer.RecordingFile;
+import com.tonic.service.recording.JfrRecording;
+import com.tonic.service.recording.MethodSamples;
+import com.tonic.service.recording.Profile;
+import com.tonic.service.recording.Tally;
+import com.tonic.service.recording.JfrFormat;
 
-import java.io.IOException;
-import java.nio.file.Paths;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.List;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
+/** Puts a Flight Recorder recording into a few lines of text. */
 final class JfrSummary
 {
+
+    private static final int LONGEST_LIST = 15;
 
     private JfrSummary()
     {
     }
 
-    static String summarize(String path)
+    static String describe(JfrRecording recording)
     {
-        Map<String, Integer> hotMethods = new HashMap<>();
-        Map<String, Integer> allocations = new HashMap<>();
-        int samples = 0;
-        int lockEvents = 0;
-        int exceptions = 0;
-
-        try (RecordingFile recording = new RecordingFile(Paths.get(path)))
-        {
-            while (recording.hasMoreEvents())
-            {
-                RecordedEvent event = recording.readEvent();
-                String name = event.getEventType().getName();
-                if (name.equals("jdk.ExecutionSample") || name.equals("jdk.NativeMethodSample"))
-                {
-                    samples++;
-                    RecordedStackTrace stack = event.getStackTrace();
-                    if (stack != null && !stack.getFrames().isEmpty())
-                    {
-                        RecordedMethod method = stack.getFrames().get(0).getMethod();
-                        if (method != null && method.getType() != null)
-                        {
-                            hotMethods.merge(method.getType().getName() + "." + method.getName(), 1, Integer::sum);
-                        }
-                    }
-                }
-                else if (name.startsWith("jdk.ObjectAllocation") && event.hasField("objectClass"))
-                {
-                    Object value = event.getValue("objectClass");
-                    if (value instanceof RecordedClass)
-                    {
-                        allocations.merge(((RecordedClass) value).getName(), 1, Integer::sum);
-                    }
-                }
-                else if (name.equals("jdk.JavaMonitorEnter") || name.equals("jdk.JavaMonitorWait")
-                        || name.equals("jdk.ThreadPark"))
-                {
-                    lockEvents++;
-                }
-                else if (name.equals("jdk.JavaExceptionThrow") || name.equals("jdk.JavaErrorThrow"))
-                {
-                    exceptions++;
-                }
-            }
-        }
-        catch (IOException | RuntimeException e)
-        {
-            return "Could not parse JFR recording: " + e.getMessage();
-        }
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("JFR summary (").append(samples).append(" CPU samples)\n");
-        sb.append("\nHot methods (by sample count):\n").append(top(hotMethods, 15));
-        if (!allocations.isEmpty())
-        {
-            sb.append("\n\nAllocations by type:\n").append(top(allocations, 10));
-        }
-        sb.append("\n\nLock/park events: ").append(lockEvents);
-        sb.append("\nExceptions thrown: ").append(exceptions);
-        return sb.toString();
+        StringBuilder text = new StringBuilder("Recorded ").append(JfrFormat.durationSec(recording.getDuration())).append(", ").append(recording.getEventCount()).append(" events\n");
+        append(text, "CPU samples: " + recording.getCpu().getWeight() + ", by method", recording.getHotMethods().stream().filter(method -> method.getSelf() > 0).collect(Collectors.toList()), JfrSummary::describe);
+        append(text, "Allocated: about " + JfrFormat.bytes(recording.getAllocations().getWeight()) + ", by type", recording.getAllocations().getTallies(), tally -> JfrFormat.bytes(tally.getWeight()) + "  " + tally.getName());
+        appendWaits(text, "Waiting for locks other threads held", recording.getContention());
+        appendWaits(text, "Waiting for something to happen, such as work to do", recording.getWaiting());
+        append(text, "Exceptions and errors created: " + recording.getThrowables().stream().mapToLong(Tally::getCount).sum(), recording.getThrowables(), tally -> tally.getCount() + "  " + tally.getName());
+        return text.toString();
     }
 
-    private static String top(Map<String, Integer> counts, int limit)
+    private static String describe(MethodSamples samples)
     {
-        return counts.entrySet().stream()
-                .sorted((a, b) -> b.getValue() - a.getValue())
-                .limit(limit)
-                .map(e -> "  " + e.getValue() + "  " + e.getKey())
-                .reduce((a, b) -> a + "\n" + b)
-                .orElse("  (none)");
+        return samples.getSelf() + "  " + samples.getMethod().getOwner().replace('/', '.') + "." + samples.getMethod().getName() + samples.getMethod().getDescriptor();
+    }
+
+    private static void appendWaits(StringBuilder text, String title, Profile waits)
+    {
+        append(text, title + ": " + JfrFormat.millisFromNanos(waits.getWeight()) + ", by class", waits.getTallies(), tally -> JfrFormat.millisFromNanos(tally.getWeight()) + " in " + tally.getCount() + "  " + tally.getName());
+    }
+
+    private static <T> void append(StringBuilder text, String title, List<T> items, Function<T, String> line)
+    {
+        if (items.isEmpty())
+        {
+            return;
+        }
+        text.append('\n').append(title).append('\n');
+        items.stream().limit(LONGEST_LIST).forEach(item -> text.append("  ").append(line.apply(item)).append('\n'));
+        if (items.size() > LONGEST_LIST)
+        {
+            text.append("  ... and ").append(items.size() - LONGEST_LIST).append(" more\n");
+        }
     }
 }

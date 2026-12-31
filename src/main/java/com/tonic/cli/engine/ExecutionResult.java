@@ -5,67 +5,47 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.Singular;
 
+import java.io.File;
 import java.util.List;
 
-/** The outcome of a headless run: success flag, class and method counts, duration, summary, findings and error message. */
+/** The outcome of a headless run over one target. */
 @Getter
 @Builder
 public class ExecutionResult
 {
 
-    private final boolean success;
-    private final int classesProcessed;
-    private final int methodsProcessed;
+    private final File target;
+    private final int classCount;
+    private final int methodCount;
     private final long durationMs;
     @Builder.Default
     private final String summary = "";
     @Singular
     private final List<Finding> findings;
-    private final String errorMessage;
+    @Singular
+    private final List<String> errors;
 
-    /**
-     * Counts the findings.
-     *
-     * @return the number of findings, or 0 when there is no findings list
-     */
-    public int getFindingsCount()
+    /** @return whether everything went well */
+    public boolean isSuccess()
     {
-        return findings != null ? findings.size() : 0;
+        return errors.isEmpty();
+    }
+
+    /** @return what went wrong, one failure per line, or empty text */
+    public String getErrorMessage()
+    {
+        return String.join("\n", errors);
     }
 
     /**
-     * Creates a successful result.
+     * Creates the outcome of a target that could not be worked on.
      *
-     * @param classes the number of classes processed
-     * @param methods the number of methods processed
-     * @param durationMs the run time in milliseconds
-     * @param summary the human-readable summary
-     * @param findings the findings the plugin reported
+     * @param target the target
+     * @param reason why not
      * @return the result
      */
-    public static ExecutionResult success(int classes, int methods, long durationMs, String summary, List<Finding> findings)
+    public static ExecutionResult failure(File target, String reason)
     {
-        return ExecutionResult.builder()
-                .success(true)
-                .classesProcessed(classes)
-                .methodsProcessed(methods)
-                .durationMs(durationMs)
-                .summary(summary)
-                .findings(findings)
-                .build();
-    }
-
-    /**
-     * Creates a failed result with no counts or findings.
-     *
-     * @param errorMessage why the run failed
-     * @return the result
-     */
-    public static ExecutionResult failure(String errorMessage)
-    {
-        return ExecutionResult.builder()
-                .success(false)
-                .errorMessage(errorMessage)
-                .build();
+        return builder().target(target).error(reason).build();
     }
 }

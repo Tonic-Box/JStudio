@@ -3,10 +3,9 @@ package com.tonic.model;
 import lombok.Getter;
 
 import java.io.File;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.List;
 
-/** The saved per-target project data (comments, bookmarks, renames and metadata) stored beside the target in a .jstudio file. */
+/** The saved per-target project data (comments, bookmarks and libraries) stored beside the target in a .jstudio file. */
 @Getter
 public class ProjectDatabase
 {
@@ -20,10 +19,15 @@ public class ProjectDatabase
     private long created;
     private long modified;
 
-    private CommentStore comments;
-    private BookmarkStore bookmarks;
-    private Map<String, String> renames;
-    private Map<String, Object> metadata;
+    private final CommentStore comments;
+    private final BookmarkStore bookmarks;
+    private final BreakpointStore breakpoints = new BreakpointStore();
+
+    /** What was renamed from the target to the names the comments and bookmarks go by. */
+    private Renames renames;
+
+    /** The jars and directories to look up missing classes in. */
+    private List<File> libraries;
 
     /** Creates an empty database stamped with the current format version and time. */
     public ProjectDatabase()
@@ -33,8 +37,8 @@ public class ProjectDatabase
         this.modified = this.created;
         this.comments = new CommentStore();
         this.bookmarks = new BookmarkStore();
-        this.renames = new HashMap<>();
-        this.metadata = new HashMap<>();
+        this.renames = Renames.NONE;
+        this.libraries = List.of();
     }
 
     /**
@@ -105,66 +109,40 @@ public class ProjectDatabase
     }
 
     /**
-     * Replaces the comment store.
+     * Moves the comments and bookmarks along with what they are on.
      *
-     * @param comments the store, or null for an empty one
+     * @param since what was renamed
+     * @param now what was renamed from the target to the project as it is
      */
-    public void setComments(CommentStore comments)
+    public void follow(Renames since, Renames now)
     {
-        this.comments = comments != null ? comments : new CommentStore();
+        if (!since.isEmpty())
+        {
+            comments.follow(since);
+            bookmarks.follow(since);
+            breakpoints.move(place -> place.after(since));
+        }
+        renames = now;
     }
 
     /**
-     * Replaces the bookmark store.
+     * Sets what was renamed from the target to the names the comments and bookmarks go by.
      *
-     * @param bookmarks the store, or null for an empty one
+     * @param renames the renames, or null for none
      */
-    public void setBookmarks(BookmarkStore bookmarks)
+    public void setRenames(Renames renames)
     {
-        this.bookmarks = bookmarks != null ? bookmarks : new BookmarkStore();
+        this.renames = renames != null ? renames : Renames.NONE;
     }
 
     /**
-     * Replaces the rename table.
+     * Sets where missing classes are looked up.
      *
-     * @param renames the original to renamed name map, or null for an empty one
+     * @param libraries the jars and directories
      */
-    public void setRenames(Map<String, String> renames)
+    public void setLibraries(List<File> libraries)
     {
-        this.renames = renames != null ? renames : new HashMap<>();
-    }
-
-    /**
-     * Records a rename and touches the modified time.
-     *
-     * @param original the original name
-     * @param renamed the new name
-     */
-    public void addRename(String original, String renamed)
-    {
-        renames.put(original, renamed);
-        touch();
-    }
-
-    /**
-     * Looks up a rename.
-     *
-     * @param original the original name
-     * @return the recorded new name, or the original if it was never renamed
-     */
-    public String getRenamedName(String original)
-    {
-        return renames.getOrDefault(original, original);
-    }
-
-    /**
-     * Replaces the free-form metadata.
-     *
-     * @param metadata the metadata, or null for an empty map
-     */
-    public void setMetadata(Map<String, Object> metadata)
-    {
-        this.metadata = metadata != null ? metadata : new HashMap<>();
+        this.libraries = List.copyOf(libraries);
     }
 
     /**
@@ -217,7 +195,7 @@ public class ProjectDatabase
                 "target=" + getTargetFileName() +
                 ", comments=" + comments.getCommentCount() +
                 ", bookmarks=" + bookmarks.getBookmarkCount() +
-                ", renames=" + renames.size() +
+                ", libraries=" + libraries.size() +
                 '}';
     }
 }

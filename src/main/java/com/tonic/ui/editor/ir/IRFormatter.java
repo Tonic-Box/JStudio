@@ -7,6 +7,7 @@ import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
 import com.tonic.yabr.analysis.ssa.ir.IRInstruction;
 import com.tonic.yabr.analysis.ssa.ir.PhiInstruction;
 import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.util.VisibleText;
 import lombok.Getter;
 
 /** Formats one method's lifted SSA IR as block-structured text for the IR view. */
@@ -52,7 +53,7 @@ public class IRFormatter
         }
         catch (Exception e)
         {
-            return "// Error lifting to IR: " + e.getMessage() + "\n";
+            return "// Error lifting to IR: " + VisibleText.of(e.getMessage()) + "\n";
         }
     }
 
@@ -60,7 +61,7 @@ public class IRFormatter
     {
         StringBuilder sb = new StringBuilder();
 
-        sb.append("// Method: ").append(irMethod.getName()).append(irMethod.getDescriptor()).append("\n");
+        sb.append("// Method: ").append(VisibleText.of(irMethod.getName() + irMethod.getDescriptor())).append("\n");
         sb.append("// Blocks: ").append(irMethod.getBlocks().size()).append("\n");
         sb.append("\n");
 

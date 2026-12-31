@@ -36,7 +36,7 @@ its less obvious choices are recorded here.
   class in place and a later snapshot would record the changed bytes. The pre-edit source is captured too,
   because a successful recompile overwrites it and the live patch diffs against it.
 - After a live patch the in-memory class is replaced with what is now running, so the bytecode view and the next
-  recompile baseline match the live class. A failure to refresh it is swallowed: the patch already succeeded.
+  recompile baseline match the live class.
 
 ## Source navigation
 
@@ -57,18 +57,15 @@ its less obvious choices are recorded here.
 ## Gutters and overlays
 
 - The Run gutter badge listens on the gutter's icon-row child, because AWT dispatches to the deepest component,
-  not the parent gutter; the point is converted into the text area to correct for scrolling. While a run is
-  active it auto-attaches a live session, so the badge stays visible then and turns into a stop control; only a
-  manual attachment hides it.
+  not the parent gutter; the point is converted into the text area to correct for scrolling. While a program
+  that was started with Run goes on, the badge turns into a stop control; it is hidden while attached to another JVM.
 - The breakpoint gutter's click handler is removed before it is added, so there is exactly one listener even after
   a re-decompile re-creates the gutter; otherwise a click toggled twice. The paused line always carries the resume
   badge, so removing its breakpoint mid-pause never removes the way to resume.
-- Source-view breakpoints map a clicked line to the lowest bytecode offset on it. If the offset-to-line maps were
-  dropped by a cache invalidation while the tab stays open, they are regenerated from the unchanged bytecode.
-- Runtime value hints are painted, never inserted, so the decompiler's line maps stay valid. Locals are placed at
-  their declaration line (the local variable table start offset mapped to a line); `this`, arguments and anything
-  without an in-scope entry go on the paused line. Inline values are truncated and the full values are in the
-  values dialog; the editor widens so a hint trailing off the view can be scrolled to.
+- The Source and Bytecode views use the same gutter and differ in `CodeLines`, which translates between their lines and
+  instructions. A click on a source line sets the breakpoint at the first instruction of the statement.
+- Runtime value hints are painted, never inserted, so the decompiler's line maps stay valid. A local is shown at the line
+  that assigns it, an argument at the declaration of its method. Long values are cut and shown in full by the tooltip.
 - Usage lenses are computed off the EDT from the same xref database Find Usages uses.
 
 ## Find panel (SearchPanel)
@@ -83,9 +80,8 @@ its less obvious choices are recorded here.
 - A method at or below 16 bytes of code is treated as trivial in the bytecode view.
 - The bytecode line index mirrors the bytecode view's layout: structural comments and method headers at column 0,
   disassembly indented two spaces.
-- The debugger's source view shows the method's slice of the class source and rebases between document and display
-  lines, keeping whole-document line numbers so they match the editor. Before it is laid out it has no geometry,
-  so scrolling is deferred.
+- The debugger's bytecode view shows a single method, which can be one the project has no class of or has replaced.
+  Breakpoints can only be set in code the project has.
 
 ## More notes
 
@@ -116,5 +112,5 @@ its less obvious choices are recorded here.
   highlights one side only.
 - A bytecode PC highlight requested during a refresh is deferred until the load finishes, because the load
   replaces the document and would wipe it.
-- Editor views get the theme lifecycle from `ThemedJPanel`: register in the constructor, unregister in
-  `removeNotify`, re-theme in `applyChildThemes`, where text views add their token styling after `applyTextTheme`.
+- `CodeColors` gives a text area its colours, and each token maker colours its own token types. That happens once,
+  when the view is made.

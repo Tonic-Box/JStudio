@@ -1,30 +1,33 @@
 package com.tonic.cli.engine;
 
-import com.tonic.cli.output.OutputFormat;
+import com.tonic.plugin.api.TransformerPlugin.TransformScope;
 import lombok.Builder;
 import lombok.Getter;
 
 import java.io.File;
+import java.util.Map;
 
-/** The settings for one headless run: target, plugin source, output, class and method filters, and run flags; built with its builder. */
+/** The settings for one headless run: the target, where its plugins come from, what they are given and where classes go afterwards. */
 @Getter
 @Builder
 public class ExecutionConfig
 {
 
     private final File target;
+    /** The jar or script to run, or null to run those in the plugin directory. */
     private final File plugin;
     private final File pluginDir;
-    private final File outputFile;
+    /** What transformer plugins may change; anything but everything is refused by other plugins. */
     @Builder.Default
-    private final OutputFormat outputFormat = OutputFormat.TEXT;
-    private final String classPattern;
-    private final String methodPattern;
-    private final boolean verbose;
-    private final boolean quiet;
-    private final boolean dryRun;
+    private final TransformScope scope = TransformScope.all();
+    /** The settings plugins read, over those in their properties files. */
+    @Builder.Default
+    private final Map<String, String> properties = Map.of();
+    /** Where the classes are written after a run that went well, or null for nowhere. */
     private final File exportDir;
-    /** Whether the loaded target becomes the application's current project, which the VM debugging API needs; false keeps parallel runs from sharing it. */
+    /** Whether plugins log debug messages and failures print their stack traces. */
+    private final boolean verbose;
+    /** Whether the target becomes the application's current project, which the VM debugging API needs; false keeps parallel runs from sharing it. */
     @Builder.Default
     private final boolean publishProject = true;
 }

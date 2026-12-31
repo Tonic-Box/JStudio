@@ -187,12 +187,6 @@ public class ConfigurableTheme extends AbstractTheme
     }
 
     @Override
-    public Color getJavaField()
-    {
-        return getColor("javaField", 0x9876AA);
-    }
-
-    @Override
     public Color getJavaAnnotation()
     {
         return getColor("javaAnnotation", 0xBBB529);
@@ -208,24 +202,6 @@ public class ConfigurableTheme extends AbstractTheme
     public Color getJavaConstant()
     {
         return getColor("javaConstant", 0x9876AA);
-    }
-
-    @Override
-    public Color getJavaClassName()
-    {
-        return getColor("javaClassName", 0xA9B7C6);
-    }
-
-    @Override
-    public Color getJavaLocalVar()
-    {
-        return getColor("javaLocalVar", 0xA9B7C6);
-    }
-
-    @Override
-    public Color getJavaParameter()
-    {
-        return getColor("javaParameter", 0xA9B7C6);
     }
 
     @Override
@@ -313,27 +289,9 @@ public class ConfigurableTheme extends AbstractTheme
     }
 
     @Override
-    public Color getIrUnaryOp()
-    {
-        return getColor("irUnaryOp", 0xA9B7C6);
-    }
-
-    @Override
     public Color getIrConstant()
     {
         return getColor("irConstant", 0x6897BB);
-    }
-
-    @Override
-    public Color getIrLoadLocal()
-    {
-        return getColor("irLoadLocal", 0x6A8759);
-    }
-
-    @Override
-    public Color getIrStoreLocal()
-    {
-        return getColor("irStoreLocal", 0xFF6B68);
     }
 
     @Override
@@ -349,63 +307,15 @@ public class ConfigurableTheme extends AbstractTheme
     }
 
     @Override
-    public Color getIrPutField()
-    {
-        return getColor("irPutField", 0xFF6B68);
-    }
-
-    @Override
-    public Color getIrBranch()
-    {
-        return getColor("irBranch", 0xCC7832);
-    }
-
-    @Override
-    public Color getIrGoto()
-    {
-        return getColor("irGoto", 0xCC7832);
-    }
-
-    @Override
-    public Color getIrReturn()
-    {
-        return getColor("irReturn", 0xCC7832);
-    }
-
-    @Override
     public Color getIrNew()
     {
         return getColor("irNew", 0xCC7832);
     }
 
     @Override
-    public Color getIrArrayLoad()
-    {
-        return getColor("irArrayLoad", 0x6A8759);
-    }
-
-    @Override
-    public Color getIrArrayStore()
-    {
-        return getColor("irArrayStore", 0xFF6B68);
-    }
-
-    @Override
     public Color getIrCast()
     {
         return getColor("irCast", 0xCC7832);
-    }
-
-    @Override
-    public Color getIrThrow()
-    {
-        return getColor("irThrow", 0xFF6B68);
-    }
-
-    @Override
-    public Color getIrBlockName()
-    {
-        return getColor("irBlockName", 0x6897BB);
     }
 
     @Override
@@ -454,53 +364,5 @@ public class ConfigurableTheme extends AbstractTheme
     public Color getGraphNodeStroke()
     {
         return getColor("graphNodeStroke", 0x7AA2F7);
-    }
-
-    @Override
-    public Color getGraphFocusFill()
-    {
-        return getColor("graphFocusFill", 0x3D4070);
-    }
-
-    @Override
-    public Color getGraphFocusStroke()
-    {
-        return getColor("graphFocusStroke", 0xE0AF68);
-    }
-
-    @Override
-    public Color getGraphConstructorFill()
-    {
-        return getColor("graphConstructorFill", 0x1E3A2F);
-    }
-
-    @Override
-    public Color getGraphConstructorStroke()
-    {
-        return getColor("graphConstructorStroke", 0x9ECE6A);
-    }
-
-    @Override
-    public Color getGraphStaticFill()
-    {
-        return getColor("graphStaticFill", 0x2D2640);
-    }
-
-    @Override
-    public Color getGraphStaticStroke()
-    {
-        return getColor("graphStaticStroke", 0xBB9AF7);
-    }
-
-    @Override
-    public Color getGraphExternalFill()
-    {
-        return getColor("graphExternalFill", 0x1E1E2E);
-    }
-
-    @Override
-    public Color getGraphExternalStroke()
-    {
-        return getColor("graphExternalStroke", 0x565F89);
     }
 }

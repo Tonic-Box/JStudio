@@ -1,9 +1,6 @@
 package com.tonic.ui.editor.statistics.charts;
 
 import com.tonic.ui.theme.JStudioTheme;
-import com.tonic.ui.theme.Theme;
-import com.tonic.ui.theme.ThemeChangeListener;
-import com.tonic.ui.theme.ThemeManager;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 
@@ -14,14 +11,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** A titled horizontal bar chart that shows the first eight bars unless told to show all. */
-public class BarChart extends JPanel implements ThemeChangeListener
+public class BarChart extends JPanel
 {
 
     private final String title;
     private List<BarEntry> entries = new ArrayList<>();
     private boolean percentageMode = false;
-    private boolean showAllEntries = false;
-    private final int maxVisibleBars = 8;
 
     private static final int BAR_HEIGHT = 22;
     private static final int BAR_SPACING = 6;
@@ -65,26 +60,9 @@ public class BarChart extends JPanel implements ThemeChangeListener
         repaint();
     }
 
-    /**
-     * Shows every bar, or only the first eight with a count of the rest.
-     *
-     * @param showAll true to show every bar
-     */
-    public void setShowAllEntries(boolean showAll)
-    {
-        this.showAllEntries = showAll;
-        updatePreferredSize();
-        repaint();
-    }
-
     private void updatePreferredSize()
     {
-        int visibleCount = showAllEntries ? entries.size() : Math.min(entries.size(), maxVisibleBars);
-        int height = TITLE_HEIGHT + PADDING * 2 + visibleCount * (BAR_HEIGHT + BAR_SPACING);
-        if (!showAllEntries && entries.size() > maxVisibleBars)
-        {
-            height += 20;
-        }
+        int height = TITLE_HEIGHT + PADDING * 2 + entries.size() * (BAR_HEIGHT + BAR_SPACING);
         setPreferredSize(new Dimension(300, Math.max(height, 100)));
         revalidate();
     }
@@ -126,10 +104,8 @@ public class BarChart extends JPanel implements ThemeChangeListener
         int y = TITLE_HEIGHT + PADDING;
         int barAreaWidth = w - LABEL_WIDTH - VALUE_WIDTH - PADDING * 3;
 
-        int visibleCount = showAllEntries ? entries.size() : Math.min(entries.size(), maxVisibleBars);
-        for (int i = 0; i < visibleCount; i++)
+        for (BarEntry entry : entries)
         {
-            BarEntry entry = entries.get(i);
             double value = entry.getValue();
             double percentage = total > 0 ? (value / total) * 100 : 0;
             double barWidth = (value / maxValue) * barAreaWidth;
@@ -168,13 +144,6 @@ public class BarChart extends JPanel implements ThemeChangeListener
             g2.drawString(valueStr, valueX, y + BAR_HEIGHT / 2 + 4);
 
             y += BAR_HEIGHT + BAR_SPACING;
-        }
-
-        if (!showAllEntries && entries.size() > maxVisibleBars)
-        {
-            g2.setColor(JStudioTheme.getTextSecondary());
-            g2.setFont(JStudioTheme.getCodeFont(10).deriveFont(Font.ITALIC));
-            g2.drawString("+" + (entries.size() - maxVisibleBars) + " more...", PADDING, y + 12);
         }
 
         g2.dispose();
@@ -229,27 +198,6 @@ public class BarChart extends JPanel implements ThemeChangeListener
         int g = (int) (color.getGreen() * factor);
         int b = (int) (color.getBlue() * factor);
         return new Color(r, g, b);
-    }
-
-    @Override
-    public void addNotify()
-    {
-        super.addNotify();
-        ThemeManager.getInstance().addThemeChangeListener(this);
-        onThemeChanged(ThemeManager.getInstance().getCurrentTheme());
-    }
-
-    @Override
-    public void removeNotify()
-    {
-        super.removeNotify();
-        ThemeManager.getInstance().removeThemeChangeListener(this);
-    }
-
-    @Override
-    public void onThemeChanged(Theme newTheme)
-    {
-        repaint();
     }
 
     /** One bar: its label, value and colour. */

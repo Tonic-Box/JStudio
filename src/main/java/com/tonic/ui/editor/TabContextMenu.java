@@ -61,7 +61,6 @@ final class TabContextMenu
     private void showMenu(Component body, MouseEvent event)
     {
         final JPopupMenu menu = new JPopupMenu();
-        menu.setBackground(JStudioTheme.getBgSecondary());
         menu.setBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()));
 
         final int closableLeft = closableBeside(body, true);
@@ -90,8 +89,6 @@ final class TabContextMenu
     private JMenuItem item(String text, Runnable action)
     {
         final JMenuItem made = new JMenuItem(text);
-        made.setBackground(JStudioTheme.getBgSecondary());
-        made.setForeground(JStudioTheme.getTextPrimary());
         made.addActionListener(ignored -> action.run());
         return made;
     }

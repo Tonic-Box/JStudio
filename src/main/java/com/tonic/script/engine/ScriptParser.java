@@ -1,689 +1,522 @@
 package com.tonic.script.engine;
 
-import lombok.Getter;
-
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
 
-/** The recursive descent parser for the JStudio script language; syntax errors are collected and parsing resumes at the next statement. */
-public class ScriptParser
+/** Parses the script language. */
+public final class ScriptParser
 {
 
     private final List<ScriptToken> tokens;
-    private int current = 0;
-    @Getter
-    private final List<String> errors = new ArrayList<>();
+    private int current;
 
-    /**
-     * Creates a parser over tokens.
-     *
-     * @param tokens the lexer output, ending with an EOF token
-     */
-    public ScriptParser(List<ScriptToken> tokens)
+    private ScriptParser(List<ScriptToken> tokens)
     {
         this.tokens = tokens;
     }
 
     /**
-     * Parses every statement, recording errors and skipping the statements they occur in.
+     * Parses a script.
      *
-     * @return the statements that parsed
+     * @param source the script
+     * @return its statements
+     * @throws ScriptSyntaxException if it cannot be read
      */
-    public List<ScriptAST> parse()
+    public static List<ScriptAST> parse(String source) throws ScriptSyntaxException
     {
-        List<ScriptAST> statements = new ArrayList<>();
-
-        while (!isAtEnd())
+        ScriptLexer lexer = new ScriptLexer(source);
+        List<ScriptToken> tokens = lexer.tokenize();
+        if (!lexer.getErrors().isEmpty())
         {
-            try
-            {
-                ScriptAST stmt = parseStatement();
-                if (stmt != null)
-                {
-                    statements.add(stmt);
-                }
-            }
-            catch (ParseException e)
-            {
-                errors.add(e.getMessage());
-                synchronize();
-            }
+            throw new ScriptSyntaxException(lexer.getErrors());
         }
 
+        try
+        {
+            return new ScriptParser(tokens).statements(ScriptToken.Type.EOF);
+        }
+        catch (SyntaxError e)
+        {
+            throw new ScriptSyntaxException(List.of(e.getMessage()));
+        }
+    }
+
+    private List<ScriptAST> statements(ScriptToken.Type end)
+    {
+        List<ScriptAST> statements = new ArrayList<>();
+        while (!check(end) && !check(ScriptToken.Type.EOF))
+        {
+            statements.add(statement());
+        }
         return statements;
     }
 
-    private ScriptAST parseStatement()
+    private ScriptAST statement()
     {
-        if (check(ScriptToken.Type.LET) || check(ScriptToken.Type.CONST))
-        {
-            return parseVarDecl();
-        }
-        if (check(ScriptToken.Type.IF))
-        {
-            return parseIf();
-        }
-        if (check(ScriptToken.Type.RETURN))
-        {
-            return parseReturn();
-        }
-        if (check(ScriptToken.Type.LBRACE))
-        {
-            return parseBlock();
-        }
-        if (check(ScriptToken.Type.WHILE))
-        {
-            return parseWhile();
-        }
-        if (check(ScriptToken.Type.FOR))
-        {
-            return parseFor();
-        }
-        if (check(ScriptToken.Type.DO))
-        {
-            return parseDoWhile();
-        }
-        if (check(ScriptToken.Type.BREAK))
-        {
-            return parseBreak();
-        }
-        if (check(ScriptToken.Type.CONTINUE))
-        {
-            return parseContinue();
-        }
-        if (check(ScriptToken.Type.TRY))
-        {
-            return parseTry();
-        }
-        if (check(ScriptToken.Type.THROW))
-        {
-            return parseThrow();
-        }
-
-        return parseExpressionStatement();
+        int line = peek().getLine();
+        return ScriptAST.at(statementHere(), line);
     }
 
-    private ScriptAST parseVarDecl()
+    private ScriptAST statementHere()
     {
-        boolean isConst = check(ScriptToken.Type.CONST);
-        advance();
-
-        ScriptToken name = consume(ScriptToken.Type.IDENTIFIER, "Expected variable name");
-
-        ScriptAST initializer = null;
-        if (match(ScriptToken.Type.EQUALS))
+        switch (peek().getType())
         {
-            initializer = parseExpression();
+            case LET:
+            case CONST:
+                return ended(declaration());
+            case FUNCTION:
+                return isNamedFunction() ? namedFunction() : ended(new ScriptAST.ExpressionStmt(expression()));
+            case LBRACE:
+                return block();
+            case IF:
+                return ifStatement();
+            case WHILE:
+                return whileLoop();
+            case DO:
+                return doWhileLoop();
+            case FOR:
+                return forLoop();
+            case TRY:
+                return tryStatement();
+            case RETURN:
+                advance();
+                return ended(new ScriptAST.ReturnStmt(endsStatement() ? null : expression()));
+            case BREAK:
+                advance();
+                return ended(new ScriptAST.BreakStmt());
+            case CONTINUE:
+                advance();
+                return ended(new ScriptAST.ContinueStmt());
+            case THROW:
+                advance();
+                return ended(new ScriptAST.ThrowStmt(expression()));
+            default:
+                return ended(new ScriptAST.ExpressionStmt(expression()));
         }
-
-        consumeSemicolon();
-        return new ScriptAST.VarDeclStmt(name.getValue(), initializer, isConst);
     }
 
-    private ScriptAST parseIf()
+    private ScriptAST ended(ScriptAST statement)
     {
-        advance();
-        consume(ScriptToken.Type.LPAREN, "Expected '(' after 'if'");
-        ScriptAST condition = parseExpression();
-        consume(ScriptToken.Type.RPAREN, "Expected ')' after if condition");
-
-        ScriptAST thenBranch = parseStatement();
-        ScriptAST elseBranch = null;
-
-        if (match(ScriptToken.Type.ELSE))
-        {
-            elseBranch = parseStatement();
-        }
-
-        return new ScriptAST.IfStmt(condition, thenBranch, elseBranch);
+        match(ScriptToken.Type.SEMICOLON);
+        return statement;
     }
 
-    private ScriptAST parseReturn()
+    private boolean endsStatement()
     {
-        advance();
-
-        ScriptAST value = null;
-        if (!check(ScriptToken.Type.SEMICOLON) && !check(ScriptToken.Type.RBRACE) && !isAtEnd())
-        {
-            value = parseExpression();
-        }
-
-        consumeSemicolon();
-        return new ScriptAST.ReturnStmt(value);
+        return check(ScriptToken.Type.SEMICOLON) || check(ScriptToken.Type.RBRACE) || check(ScriptToken.Type.EOF);
     }
 
-    private ScriptAST parseBlock()
+    private ScriptAST.VarDeclStmt declaration()
+    {
+        boolean constant = advance().is(ScriptToken.Type.CONST);
+        String name = consume(ScriptToken.Type.IDENTIFIER, "a variable name").getValue();
+        return new ScriptAST.VarDeclStmt(name, match(ScriptToken.Type.EQUALS) ? expression() : null, constant);
+    }
+
+    private boolean isNamedFunction()
+    {
+        return tokens.get(current + 1).is(ScriptToken.Type.IDENTIFIER);
+    }
+
+    private ScriptAST namedFunction()
     {
         advance();
-        List<ScriptAST> statements = new ArrayList<>();
+        String name = advance().getValue();
+        return new ScriptAST.VarDeclStmt(name, new ScriptAST.ArrowFunctionExpr(parameters(), block()), true);
+    }
 
-        while (!check(ScriptToken.Type.RBRACE) && !isAtEnd())
-        {
-            ScriptAST stmt = parseStatement();
-            if (stmt != null)
-            {
-                statements.add(stmt);
-            }
-        }
-
-        consume(ScriptToken.Type.RBRACE, "Expected '}' after block");
+    private ScriptAST block()
+    {
+        consume(ScriptToken.Type.LBRACE, "'{'");
+        List<ScriptAST> statements = statements(ScriptToken.Type.RBRACE);
+        consume(ScriptToken.Type.RBRACE, "'}'");
         return new ScriptAST.BlockStmt(statements);
     }
 
-    private ScriptAST parseWhile()
+    private ScriptAST ifStatement()
     {
         advance();
-        consume(ScriptToken.Type.LPAREN, "Expected '(' after 'while'");
-        ScriptAST condition = parseExpression();
-        consume(ScriptToken.Type.RPAREN, "Expected ')' after while condition");
-        ScriptAST body = parseStatement();
-        return new ScriptAST.WhileStmt(condition, body);
+        ScriptAST condition = parenthesized();
+        ScriptAST thenBranch = statement();
+        return new ScriptAST.IfStmt(condition, thenBranch, match(ScriptToken.Type.ELSE) ? statement() : null);
     }
 
-    private ScriptAST parseDoWhile()
+    private ScriptAST parenthesized()
     {
-        advance();
-        ScriptAST body = parseStatement();
-        consume(ScriptToken.Type.WHILE, "Expected 'while' after do body");
-        consume(ScriptToken.Type.LPAREN, "Expected '(' after 'while'");
-        ScriptAST condition = parseExpression();
-        consume(ScriptToken.Type.RPAREN, "Expected ')' after condition");
-        consumeSemicolon();
-        return new ScriptAST.WhileStmt(condition, body);
+        consume(ScriptToken.Type.LPAREN, "'('");
+        ScriptAST expression = expression();
+        consume(ScriptToken.Type.RPAREN, "')'");
+        return expression;
     }
 
-    private ScriptAST parseFor()
+    private ScriptAST whileLoop()
     {
         advance();
-        consume(ScriptToken.Type.LPAREN, "Expected '(' after 'for'");
+        ScriptAST condition = parenthesized();
+        return new ScriptAST.WhileStmt(condition, statement());
+    }
 
+    private ScriptAST doWhileLoop()
+    {
+        advance();
+        ScriptAST body = statement();
+        consume(ScriptToken.Type.WHILE, "'while' after the loop's body");
+        return ended(new ScriptAST.DoWhileStmt(body, parenthesized()));
+    }
+
+    private ScriptAST forLoop()
+    {
+        advance();
+        consume(ScriptToken.Type.LPAREN, "'('");
+        ScriptAST init = null;
         if (check(ScriptToken.Type.LET) || check(ScriptToken.Type.CONST))
         {
-            boolean isConst = check(ScriptToken.Type.CONST);
-            advance();
-            ScriptToken varName = consume(ScriptToken.Type.IDENTIFIER, "Expected variable name");
-
-            if (check(ScriptToken.Type.OF) || check(ScriptToken.Type.IN))
+            ScriptAST.VarDeclStmt variable = declaration();
+            if (variable.getInitializer() == null && (check(ScriptToken.Type.OF) || check(ScriptToken.Type.IN)))
             {
-                boolean forIn = check(ScriptToken.Type.IN);
-                advance();
-                ScriptAST iterable = parseExpression();
-                consume(ScriptToken.Type.RPAREN, "Expected ')' after for-each");
-                ScriptAST body = parseStatement();
-                return new ScriptAST.ForEachStmt(varName.getValue(), isConst, iterable, body, forIn);
+                return forEachLoop(variable);
             }
-
-            ScriptAST initializer = null;
-            if (match(ScriptToken.Type.EQUALS))
-            {
-                initializer = parseExpression();
-            }
-            ScriptAST init = new ScriptAST.VarDeclStmt(varName.getValue(), initializer, isConst);
-
-            consume(ScriptToken.Type.SEMICOLON, "Expected ';' after for initializer");
-            ScriptAST condition = null;
-            if (!check(ScriptToken.Type.SEMICOLON))
-            {
-                condition = parseExpression();
-            }
-            consume(ScriptToken.Type.SEMICOLON, "Expected ';' after for condition");
-            ScriptAST update = null;
-            if (!check(ScriptToken.Type.RPAREN))
-            {
-                update = parseExpression();
-            }
-            consume(ScriptToken.Type.RPAREN, "Expected ')' after for clauses");
-            ScriptAST body = parseStatement();
-            return new ScriptAST.ForStmt(init, condition, update, body);
+            init = variable;
         }
-
-        ScriptAST init = null;
-        if (!check(ScriptToken.Type.SEMICOLON))
+        else if (!check(ScriptToken.Type.SEMICOLON))
         {
-            init = new ScriptAST.ExpressionStmt(parseExpression());
+            init = new ScriptAST.ExpressionStmt(expression());
         }
-        consume(ScriptToken.Type.SEMICOLON, "Expected ';' after for initializer");
 
-        ScriptAST condition = null;
-        if (!check(ScriptToken.Type.SEMICOLON))
-        {
-            condition = parseExpression();
-        }
-        consume(ScriptToken.Type.SEMICOLON, "Expected ';' after for condition");
-
-        ScriptAST update = null;
-        if (!check(ScriptToken.Type.RPAREN))
-        {
-            update = parseExpression();
-        }
-        consume(ScriptToken.Type.RPAREN, "Expected ')' after for clauses");
-
-        ScriptAST body = parseStatement();
-        return new ScriptAST.ForStmt(init, condition, update, body);
+        consume(ScriptToken.Type.SEMICOLON, "';' after the loop's start");
+        ScriptAST condition = check(ScriptToken.Type.SEMICOLON) ? null : expression();
+        consume(ScriptToken.Type.SEMICOLON, "';' after the loop's condition");
+        ScriptAST update = check(ScriptToken.Type.RPAREN) ? null : expression();
+        consume(ScriptToken.Type.RPAREN, "')'");
+        return new ScriptAST.ForStmt(init, condition, update, statement());
     }
 
-    private ScriptAST parseBreak()
+    private ScriptAST forEachLoop(ScriptAST.VarDeclStmt variable)
     {
-        advance();
-        consumeSemicolon();
-        return new ScriptAST.BreakStmt();
+        boolean overKeys = advance().is(ScriptToken.Type.IN);
+        ScriptAST iterable = expression();
+        consume(ScriptToken.Type.RPAREN, "')'");
+        return new ScriptAST.ForEachStmt(variable.getName(), variable.isConstant(), iterable, overKeys, statement());
     }
 
-    private ScriptAST parseContinue()
+    private ScriptAST tryStatement()
     {
         advance();
-        consumeSemicolon();
-        return new ScriptAST.ContinueStmt();
-    }
-
-    private ScriptAST parseTry()
-    {
-        advance();
-        ScriptAST tryBlock = parseBlock();
-
-        String catchParam = null;
+        ScriptAST tryBlock = block();
+        String parameter = null;
         ScriptAST catchBlock = null;
         if (match(ScriptToken.Type.CATCH))
         {
-            consume(ScriptToken.Type.LPAREN, "Expected '(' after 'catch'");
-            ScriptToken param = consume(ScriptToken.Type.IDENTIFIER, "Expected catch parameter");
-            catchParam = param.getValue();
-            consume(ScriptToken.Type.RPAREN, "Expected ')' after catch parameter");
-            catchBlock = parseBlock();
+            if (match(ScriptToken.Type.LPAREN))
+            {
+                parameter = consume(ScriptToken.Type.IDENTIFIER, "a name for the failure").getValue();
+                consume(ScriptToken.Type.RPAREN, "')'");
+            }
+            catchBlock = block();
         }
 
-        ScriptAST finallyBlock = null;
-        if (match(ScriptToken.Type.FINALLY))
-        {
-            finallyBlock = parseBlock();
-        }
-
+        ScriptAST finallyBlock = match(ScriptToken.Type.FINALLY) ? block() : null;
         if (catchBlock == null && finallyBlock == null)
         {
-            throw new ParseException("Expected 'catch' or 'finally' after 'try'");
+            throw expected("'catch' or 'finally' after a try block");
         }
-
-        return new ScriptAST.TryStmt(tryBlock, catchParam, catchBlock, finallyBlock);
+        return new ScriptAST.TryStmt(tryBlock, parameter, catchBlock, finallyBlock);
     }
 
-    private ScriptAST parseThrow()
+    private ScriptAST expression()
     {
-        advance();
-        ScriptAST expression = parseExpression();
-        consumeSemicolon();
-        return new ScriptAST.ThrowStmt(expression);
-    }
-
-    private ScriptAST parseExpressionStatement()
-    {
-        ScriptAST expr = parseExpression();
-        consumeSemicolon();
-        return new ScriptAST.ExpressionStmt(expr);
-    }
-
-    private ScriptAST parseExpression()
-    {
-        return parseAssignment();
-    }
-
-    private ScriptAST parseAssignment()
-    {
-        ScriptAST expr = parseTernary();
-
-        if (match(ScriptToken.Type.EQUALS))
+        int line = peek().getLine();
+        ScriptAST target = ternary();
+        if (!match(ScriptToken.Type.EQUALS, ScriptToken.Type.PLUS_EQUALS, ScriptToken.Type.MINUS_EQUALS, ScriptToken.Type.STAR_EQUALS, ScriptToken.Type.SLASH_EQUALS))
         {
-            ScriptAST value = parseAssignment();
-
-            if (expr instanceof ScriptAST.IdentifierExpr)
-            {
-                return new ScriptAST.BinaryExpr(expr, "=", value);
-            }
-            else if (expr instanceof ScriptAST.MemberAccessExpr || expr instanceof ScriptAST.ArrayAccessExpr)
-            {
-                return new ScriptAST.BinaryExpr(expr, "=", value);
-            }
-
-            throw new ParseException("Invalid assignment target");
+            return target;
         }
 
-        if (match(ScriptToken.Type.PLUS_EQUALS, ScriptToken.Type.MINUS_EQUALS, ScriptToken.Type.STAR_EQUALS, ScriptToken.Type.SLASH_EQUALS))
-        {
-            String operator = previous().getValue();
-            ScriptAST value = parseAssignment();
-
-            if (expr instanceof ScriptAST.IdentifierExpr ||
-                    expr instanceof ScriptAST.MemberAccessExpr ||
-                    expr instanceof ScriptAST.ArrayAccessExpr)
-            {
-                return new ScriptAST.AssignmentExpr(expr, operator, value);
-            }
-
-            throw new ParseException("Invalid compound assignment target");
-        }
-
-        return expr;
+        String operator = previous().getValue();
+        requireAssignable(target);
+        return ScriptAST.at(new ScriptAST.AssignmentExpr(target, operator, expression()), line);
     }
 
-    private ScriptAST parseTernary()
+    private void requireAssignable(ScriptAST target)
     {
-        ScriptAST expr = parseOr();
-
-        if (match(ScriptToken.Type.QUESTION))
+        boolean optional = target instanceof ScriptAST.MemberAccessExpr && ((ScriptAST.MemberAccessExpr) target).isOptional();
+        if (optional || !(target instanceof ScriptAST.IdentifierExpr || target instanceof ScriptAST.MemberAccessExpr || target instanceof ScriptAST.IndexExpr))
         {
-            ScriptAST thenBranch = parseExpression();
-            consume(ScriptToken.Type.COLON, "Expected ':' in ternary expression");
-            ScriptAST elseBranch = parseTernary();
-            return new ScriptAST.TernaryExpr(expr, thenBranch, elseBranch);
+            throw new SyntaxError("Line " + previous().getLine() + ": only a variable, a member or an array element can be assigned");
         }
-
-        return expr;
     }
 
-    private ScriptAST parseOr()
+    private ScriptAST ternary()
     {
-        ScriptAST expr = parseAnd();
-
-        while (match(ScriptToken.Type.OR))
+        ScriptAST condition = or();
+        if (!match(ScriptToken.Type.QUESTION))
         {
-            ScriptAST right = parseAnd();
-            expr = new ScriptAST.BinaryExpr(expr, "||", right);
+            return condition;
         }
 
-        return expr;
+        ScriptAST thenBranch = expression();
+        consume(ScriptToken.Type.COLON, "':'");
+        return new ScriptAST.TernaryExpr(condition, thenBranch, expression());
     }
 
-    private ScriptAST parseAnd()
+    private ScriptAST or()
     {
-        ScriptAST expr = parseEquality();
-
-        while (match(ScriptToken.Type.AND))
-        {
-            ScriptAST right = parseEquality();
-            expr = new ScriptAST.BinaryExpr(expr, "&&", right);
-        }
-
-        return expr;
+        return leftToRight(this::and, ScriptToken.Type.OR);
     }
 
-    private ScriptAST parseEquality()
+    private ScriptAST and()
     {
-        ScriptAST expr = parseComparison();
+        return leftToRight(this::equality, ScriptToken.Type.AND);
+    }
 
-        while (match(ScriptToken.Type.EQUALS_EQUALS, ScriptToken.Type.NOT_EQUALS))
+    private ScriptAST equality()
+    {
+        return leftToRight(this::comparison, ScriptToken.Type.EQUALS_EQUALS, ScriptToken.Type.NOT_EQUALS);
+    }
+
+    private ScriptAST comparison()
+    {
+        return leftToRight(this::sum, ScriptToken.Type.LESS, ScriptToken.Type.LESS_EQUALS, ScriptToken.Type.GREATER, ScriptToken.Type.GREATER_EQUALS);
+    }
+
+    private ScriptAST sum()
+    {
+        return leftToRight(this::product, ScriptToken.Type.PLUS, ScriptToken.Type.MINUS);
+    }
+
+    private ScriptAST product()
+    {
+        return leftToRight(this::unary, ScriptToken.Type.STAR, ScriptToken.Type.SLASH, ScriptToken.Type.PERCENT);
+    }
+
+    private ScriptAST leftToRight(Supplier<ScriptAST> operand, ScriptToken.Type... operators)
+    {
+        ScriptAST left = operand.get();
+        while (match(operators))
         {
             String operator = previous().getValue();
-            ScriptAST right = parseComparison();
-            expr = new ScriptAST.BinaryExpr(expr, operator, right);
+            left = new ScriptAST.BinaryExpr(left, operator, operand.get());
         }
-
-        return expr;
+        return left;
     }
 
-    private ScriptAST parseComparison()
-    {
-        ScriptAST expr = parseTerm();
-
-        while (match(ScriptToken.Type.LESS, ScriptToken.Type.LESS_EQUALS, ScriptToken.Type.GREATER, ScriptToken.Type.GREATER_EQUALS))
-        {
-            String operator = previous().getValue();
-            ScriptAST right = parseTerm();
-            expr = new ScriptAST.BinaryExpr(expr, operator, right);
-        }
-
-        return expr;
-    }
-
-    private ScriptAST parseTerm()
-    {
-        ScriptAST expr = parseFactor();
-
-        while (match(ScriptToken.Type.PLUS, ScriptToken.Type.MINUS))
-        {
-            String operator = previous().getValue();
-            ScriptAST right = parseFactor();
-            expr = new ScriptAST.BinaryExpr(expr, operator, right);
-        }
-
-        return expr;
-    }
-
-    private ScriptAST parseFactor()
-    {
-        ScriptAST expr = parseUnary();
-
-        while (match(ScriptToken.Type.STAR, ScriptToken.Type.SLASH, ScriptToken.Type.PERCENT))
-        {
-            String operator = previous().getValue();
-            ScriptAST right = parseUnary();
-            expr = new ScriptAST.BinaryExpr(expr, operator, right);
-        }
-
-        return expr;
-    }
-
-    private ScriptAST parseUnary()
+    private ScriptAST unary()
     {
         if (match(ScriptToken.Type.NOT, ScriptToken.Type.MINUS))
         {
-            String operator = previous().getValue();
-            ScriptAST operand = parseUnary();
-            return new ScriptAST.UnaryExpr(operator, operand);
+            return new ScriptAST.UnaryExpr(previous().getValue(), unary());
         }
-
         if (match(ScriptToken.Type.PLUS_PLUS, ScriptToken.Type.MINUS_MINUS))
         {
-            String operator = previous().getValue();
-            ScriptAST operand = parseUnary();
-            return new ScriptAST.UpdateExpr(operand, operator, true);
+            return update(previous(), unary(), true);
         }
-
-        return parsePostfix();
+        return postfix();
     }
 
-    private ScriptAST parsePostfix()
+    private ScriptAST update(ScriptToken operator, ScriptAST operand, boolean prefix)
     {
-        ScriptAST expr = parsePrimary();
+        requireAssignable(operand);
+        return ScriptAST.at(new ScriptAST.UpdateExpr(operand, operator.getValue(), prefix), operator.getLine());
+    }
 
+    private ScriptAST postfix()
+    {
+        ScriptAST value = primary();
         while (true)
         {
+            ScriptToken operator = peek();
             if (match(ScriptToken.Type.LPAREN))
             {
-                expr = finishCall(expr);
+                value = new ScriptAST.CallExpr(value, elements(ScriptToken.Type.RPAREN, "')'"));
             }
             else if (match(ScriptToken.Type.DOT))
             {
-                ScriptToken name = consume(ScriptToken.Type.IDENTIFIER, "Expected property name after '.'");
-                expr = new ScriptAST.MemberAccessExpr(expr, name.getValue(), false);
+                value = new ScriptAST.MemberAccessExpr(value, memberName(), false);
             }
-            else if (check(ScriptToken.Type.QUESTION) && checkNext())
+            else if (check(ScriptToken.Type.QUESTION) && tokens.get(current + 1).is(ScriptToken.Type.DOT))
             {
                 advance();
                 advance();
-                ScriptToken name = consume(ScriptToken.Type.IDENTIFIER, "Expected property name after '?.'");
-                expr = new ScriptAST.MemberAccessExpr(expr, name.getValue(), true);
+                value = new ScriptAST.MemberAccessExpr(value, memberName(), true);
             }
             else if (match(ScriptToken.Type.LBRACKET))
             {
-                ScriptAST index = parseExpression();
-                consume(ScriptToken.Type.RBRACKET, "Expected ']' after index");
-                expr = new ScriptAST.ArrayAccessExpr(expr, index);
+                value = new ScriptAST.IndexExpr(value, expression());
+                consume(ScriptToken.Type.RBRACKET, "']'");
             }
             else if (match(ScriptToken.Type.PLUS_PLUS, ScriptToken.Type.MINUS_MINUS))
             {
-                String operator = previous().getValue();
-                expr = new ScriptAST.UpdateExpr(expr, operator, false);
+                value = update(operator, value, false);
             }
             else
+            {
+                return value;
+            }
+            ScriptAST.at(value, operator.getLine());
+        }
+    }
+
+    private String memberName()
+    {
+        ScriptToken name = peek();
+        if (name.is(ScriptToken.Type.IDENTIFIER) || name.isKeyword())
+        {
+            return advance().getValue();
+        }
+        throw expected("a member's name");
+    }
+
+    private List<ScriptAST> elements(ScriptToken.Type end, String endName)
+    {
+        List<ScriptAST> elements = new ArrayList<>();
+        while (!check(end))
+        {
+            elements.add(expression());
+            if (!match(ScriptToken.Type.COMMA))
             {
                 break;
             }
         }
-
-        return expr;
+        consume(end, "',' or " + endName);
+        return elements;
     }
 
-    private ScriptAST finishCall(ScriptAST callee)
+    private static Number numberOf(String text)
     {
-        List<ScriptAST> arguments = new ArrayList<>();
-
-        if (!check(ScriptToken.Type.RPAREN))
+        try
         {
-            do
-            {
-                arguments.add(parseExpression());
-            }
-            while (match(ScriptToken.Type.COMMA));
+            return Long.valueOf(text);
         }
-
-        consume(ScriptToken.Type.RPAREN, "Expected ')' after arguments");
-        return new ScriptAST.CallExpr(callee, arguments);
+        catch (NumberFormatException e)
+        {
+            return Double.valueOf(text);
+        }
     }
 
-    private ScriptAST parsePrimary()
+    private ScriptAST primary()
     {
-        if (match(ScriptToken.Type.NUMBER))
-        {
-            return new ScriptAST.LiteralExpr(Double.parseDouble(previous().getValue()));
-        }
-        if (match(ScriptToken.Type.STRING))
-        {
-            return new ScriptAST.LiteralExpr(previous().getValue());
-        }
-        if (match(ScriptToken.Type.TRUE))
-        {
-            return new ScriptAST.LiteralExpr(true);
-        }
-        if (match(ScriptToken.Type.FALSE))
-        {
-            return new ScriptAST.LiteralExpr(false);
-        }
-        if (match(ScriptToken.Type.NULL))
-        {
-            return new ScriptAST.LiteralExpr(null);
-        }
+        ScriptToken token = peek();
+        return ScriptAST.at(primaryHere(token), token.getLine());
+    }
 
-        if (check(ScriptToken.Type.LPAREN) && isArrowFunction())
+    private ScriptAST primaryHere(ScriptToken token)
+    {
+        switch (token.getType())
         {
-            return parseArrowFunction();
-        }
-
-        if (match(ScriptToken.Type.LPAREN))
-        {
-            ScriptAST expr = parseExpression();
-            consume(ScriptToken.Type.RPAREN, "Expected ')' after expression");
-            return expr;
-        }
-
-        if (match(ScriptToken.Type.IDENTIFIER))
-        {
-            String name = previous().getValue();
-
-            if (check(ScriptToken.Type.ARROW))
-            {
+            case NUMBER:
+                return new ScriptAST.LiteralExpr(numberOf(advance().getValue()));
+            case STRING:
+                return new ScriptAST.LiteralExpr(advance().getValue());
+            case TRUE:
+            case FALSE:
+                return new ScriptAST.LiteralExpr(advance().is(ScriptToken.Type.TRUE));
+            case NULL:
                 advance();
-                List<String> params = new ArrayList<>();
-                params.add(name);
-                ScriptAST body = parseArrowBody();
-                return new ScriptAST.ArrowFunctionExpr(params, body);
-            }
-
-            return new ScriptAST.IdentifierExpr(name);
+                return new ScriptAST.LiteralExpr(null);
+            case LBRACKET:
+                advance();
+                return new ScriptAST.ArrayLiteralExpr(elements(ScriptToken.Type.RBRACKET, "']'"));
+            case LBRACE:
+                return objectLiteral();
+            case FUNCTION:
+                advance();
+                return new ScriptAST.ArrowFunctionExpr(parameters(), block());
+            case LPAREN:
+                return isArrowFunction() ? arrowFunction(parameters()) : parenthesized();
+            case IDENTIFIER:
+                String name = advance().getValue();
+                return check(ScriptToken.Type.ARROW) ? arrowFunction(List.of(name)) : new ScriptAST.IdentifierExpr(name);
+            default:
+                throw expected("a value");
         }
+    }
 
-        throw new ParseException("Expected expression at " + peek());
+    private ScriptAST objectLiteral()
+    {
+        advance();
+        Map<String, ScriptAST> members = new LinkedHashMap<>();
+        while (!check(ScriptToken.Type.RBRACE))
+        {
+            ScriptToken token = peek();
+            String name = match(ScriptToken.Type.STRING, ScriptToken.Type.NUMBER) ? token.getValue() : memberName();
+            boolean shorthand = token.is(ScriptToken.Type.IDENTIFIER) && !check(ScriptToken.Type.COLON);
+            if (!shorthand)
+            {
+                consume(ScriptToken.Type.COLON, "':'");
+            }
+            members.put(name, shorthand ? ScriptAST.at(new ScriptAST.IdentifierExpr(name), token.getLine()) : expression());
+            if (!match(ScriptToken.Type.COMMA))
+            {
+                break;
+            }
+        }
+        consume(ScriptToken.Type.RBRACE, "',' or '}'");
+        return new ScriptAST.ObjectLiteralExpr(members);
     }
 
     private boolean isArrowFunction()
     {
-        int saved = current;
-        try
+        int depth = 0;
+        for (int index = current; index < tokens.size(); index++)
         {
-            if (!match(ScriptToken.Type.LPAREN)) return false;
-
-            int depth = 1;
-            while (depth > 0 && !isAtEnd())
+            ScriptToken token = tokens.get(index);
+            depth += token.is(ScriptToken.Type.LPAREN) ? 1 : token.is(ScriptToken.Type.RPAREN) ? -1 : 0;
+            if (depth == 0)
             {
-                if (match(ScriptToken.Type.LPAREN)) depth++;
-                else if (match(ScriptToken.Type.RPAREN)) depth--;
-                else advance();
-            }
-
-            return check(ScriptToken.Type.ARROW);
-        }
-        finally
-        {
-            current = saved;
-        }
-    }
-
-    private ScriptAST parseArrowFunction()
-    {
-        consume(ScriptToken.Type.LPAREN, "Expected '(' for arrow function");
-
-        List<String> params = new ArrayList<>();
-        if (!check(ScriptToken.Type.RPAREN))
-        {
-            do
-            {
-                ScriptToken param = consume(ScriptToken.Type.IDENTIFIER, "Expected parameter name");
-                params.add(param.getValue());
-            }
-            while (match(ScriptToken.Type.COMMA));
-        }
-
-        consume(ScriptToken.Type.RPAREN, "Expected ')' after parameters");
-        consume(ScriptToken.Type.ARROW, "Expected '=>' after parameters");
-
-        ScriptAST body = parseArrowBody();
-        return new ScriptAST.ArrowFunctionExpr(params, body);
-    }
-
-    private ScriptAST parseArrowBody()
-    {
-        if (check(ScriptToken.Type.LBRACE))
-        {
-            return parseBlock();
-        }
-        else
-        {
-            return parseExpression();
-        }
-    }
-
-    private boolean match(ScriptToken.Type... types)
-    {
-        for (ScriptToken.Type type : types)
-        {
-            if (check(type))
-            {
-                advance();
-                return true;
+                return tokens.get(index + 1).is(ScriptToken.Type.ARROW);
             }
         }
         return false;
     }
 
-    private boolean check(ScriptToken.Type type)
+    private List<String> parameters()
     {
-        if (isAtEnd()) return false;
-        return peek().getType() == type;
+        consume(ScriptToken.Type.LPAREN, "'('");
+        List<String> parameters = new ArrayList<>();
+        while (!check(ScriptToken.Type.RPAREN))
+        {
+            parameters.add(consume(ScriptToken.Type.IDENTIFIER, "a parameter's name").getValue());
+            if (!match(ScriptToken.Type.COMMA))
+            {
+                break;
+            }
+        }
+        consume(ScriptToken.Type.RPAREN, "',' or ')'");
+        return parameters;
     }
 
-    private boolean checkNext()
+    private ScriptAST arrowFunction(List<String> parameters)
     {
-        if (current + 1 >= tokens.size()) return false;
-        return tokens.get(current + 1).getType() == ScriptToken.Type.DOT;
+        consume(ScriptToken.Type.ARROW, "'=>'");
+        return new ScriptAST.ArrowFunctionExpr(parameters, check(ScriptToken.Type.LBRACE) ? block() : expression());
+    }
+
+    private boolean match(ScriptToken.Type... types)
+    {
+        boolean matches = peek().is(types);
+        if (matches)
+        {
+            advance();
+        }
+        return matches;
+    }
+
+    private boolean check(ScriptToken.Type type)
+    {
+        return peek().is(type);
     }
 
     private ScriptToken advance()
     {
-        if (!isAtEnd()) current++;
-        return previous();
-    }
-
-    private boolean isAtEnd()
-    {
-        return peek().getType() == ScriptToken.Type.EOF;
+        ScriptToken token = peek();
+        if (!token.is(ScriptToken.Type.EOF))
+        {
+            current++;
+        }
+        return token;
     }
 
     private ScriptToken peek()
@@ -693,52 +526,27 @@ public class ScriptParser
 
     private ScriptToken previous()
     {
-        return tokens.get(current - 1);
+        return tokens.get(Math.max(0, current - 1));
     }
 
-    private ScriptToken consume(ScriptToken.Type type, String message)
+    private ScriptToken consume(ScriptToken.Type type, String name)
     {
-        if (check(type)) return advance();
-        throw new ParseException(message + " at " + peek());
-    }
-
-    private void consumeSemicolon()
-    {
-        match(ScriptToken.Type.SEMICOLON);
-    }
-
-    private void synchronize()
-    {
-        advance();
-
-        while (!isAtEnd())
+        if (!check(type))
         {
-            if (previous().getType() == ScriptToken.Type.SEMICOLON) return;
-
-            switch (peek().getType())
-            {
-                case LET:
-                case CONST:
-                case IF:
-                case RETURN:
-                case FUNCTION:
-                case FOR:
-                case WHILE:
-                case DO:
-                case BREAK:
-                case CONTINUE:
-                case TRY:
-                case THROW:
-                    return;
-            }
-
-            advance();
+            throw expected(name);
         }
+        return advance();
     }
 
-    private static class ParseException extends RuntimeException
+    private SyntaxError expected(String name)
     {
-        ParseException(String message)
+        ScriptToken found = peek();
+        return new SyntaxError("Line " + found.getLine() + ": expected " + name + " but found " + (found.is(ScriptToken.Type.EOF) ? "the end of the script" : "'" + found.getValue() + "'"));
+    }
+
+    private static final class SyntaxError extends RuntimeException
+    {
+        private SyntaxError(String message)
         {
             super(message);
         }

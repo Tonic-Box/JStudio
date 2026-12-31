@@ -142,10 +142,4 @@ public class ThemeLoader
             return null;
         }
     }
-
-    /** Drops every cached theme so the next load rereads its resource. */
-    public static void clearCache()
-    {
-        themeCache.clear();
-    }
 }

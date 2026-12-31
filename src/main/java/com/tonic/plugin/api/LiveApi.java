@@ -82,26 +82,26 @@ public interface LiveApi
     String jfr(int seconds, int categoryMask);
 
     /**
-     * Lists live instances of a class from a heap snapshot, one page at a time; taking a snapshot dumps the target's heap, which is slow, so call it off the EDT.
+     * Lists live instances of a class, subclasses not included, one page at a time. Finding them walks the target's heap, which can take seconds, so call it off the EDT. Objects that only a running method refers to are found while the debugger is connected.
      *
      * @param className the class, internal or dotted
      * @param offset the index of the first instance to return; negative is treated as 0
      * @param limit the most instances to return; negative is treated as 0
-     * @param refresh true to take a fresh snapshot, false to reuse the cached one, taking one only when none exists
-     * @return the total count and the requested page
+     * @param refresh true to look again, false to page through what was found last if that was the same class
+     * @return the count and the requested page
      * @throws IllegalStateException if not attached
      * @throws RuntimeException if talking to the target fails
      */
     Instances instances(String className, int offset, int limit, boolean refresh);
 
     /**
-     * Decodes one instance's fields from the cached heap snapshot.
+     * Reads one instance's fields as they are now, or the first elements of an array.
      *
      * @param id the object id from instances or a Field's refId, hexadecimal with or without 0x
      * @return the instance's class and fields
-     * @throws IllegalStateException if not attached or no snapshot has been taken yet
+     * @throws IllegalStateException if not attached
      * @throws IllegalArgumentException if the id is not hexadecimal
-     * @throws RuntimeException if talking to the target fails
+     * @throws RuntimeException if the target no longer has the object or talking to it fails
      */
     InstanceInfo instance(String id);
 
@@ -110,7 +110,7 @@ public interface LiveApi
      *
      * @param code the Java source to run
      * @param contextClass the class, dotted or internal, whose loader runs the code, or null or blank for the project's first class
-     * @return success with the output, or failure with the compiler messages, the I/O error, or "No project is loaded."
+     * @return whether the code compiled and returned, with its output and result, or the compiler messages or the stack trace; interrupting the calling thread stops the code
      * @throws IllegalStateException if not attached
      */
     EvalResult eval(String code, String contextClass);
@@ -121,7 +121,7 @@ public interface LiveApi
      * @param className the class, internal or dotted
      * @param field the field's name
      * @param setNull true to set it to null, ignoring value
-     * @param value the new value as text, converted by the target agent
+     * @param value the new value as Java source writes it; a string may do without quotes
      * @return the field's value read back after the write
      * @throws IllegalStateException if not attached
      * @throws RuntimeException if talking to the target fails
@@ -134,8 +134,8 @@ public interface LiveApi
      * @param className the class, internal or dotted
      * @param method the method's name
      * @param descriptor the method's JVM descriptor
-     * @param args the arguments as text, converted by the target agent, or null for none
-     * @return the result, formatted as text
+     * @param args the arguments as Java source writes them, such as {1, 2} for an array, or null for none
+     * @return what the method printed and returned or threw; interrupting the calling thread stops the method
      * @throws IllegalStateException if not attached
      * @throws RuntimeException if talking to the target fails
      */
@@ -369,25 +369,29 @@ public interface LiveApi
         }
     }
 
-    /** One page of a class's live instances plus the total count. */
+    /** One page of a class's live instances plus how many were found. */
     @Getter
     final class Instances
     {
         private final String className;
         private final int total;
+        /** Why more may exist than were found, or empty. */
+        private final String note;
         private final List<InstanceRef> page;
 
         /**
          * Creates a page.
          *
          * @param className the class's internal name
-         * @param total how many instances the snapshot holds
+         * @param total how many instances were found
+         * @param note why more may exist, or empty
          * @param page the instances in the requested range
          */
-        public Instances(String className, int total, List<InstanceRef> page)
+        public Instances(String className, int total, String note, List<InstanceRef> page)
         {
             this.className = className;
             this.total = total;
+            this.note = note;
             this.page = page;
         }
     }
@@ -442,14 +446,14 @@ public interface LiveApi
         private final String name;
         private final String type;
         private final String value;
-        /** The referenced instance's id, for passing to instance, when the type is ref and the value is not null; otherwise null. */
+        /** The referenced instance's id, for passing to instance; null when the value is null, a string or a boxed value. */
         private final String refId;
 
         /**
          * Creates a field entry.
          *
          * @param name the field's name
-         * @param type the field's type, "ref" for a reference
+         * @param type the field's declared type, as Java source writes it
          * @param value the value as text
          * @param refId the referenced instance's id, or null
          */

@@ -23,7 +23,7 @@ public interface YabrAccess
     Optional<Object> getClassFile(String name);
 
     /**
-     * Returns a method's SSA IR, lifting it and caching it on the method the first time.
+     * Lifts a method, as it is now, to SSA IR.
      *
      * @param className the declaring class
      * @param methodName the method's name
@@ -34,9 +34,9 @@ public interface YabrAccess
     Optional<Object> liftToIR(String className, String methodName, String descriptor);
 
     /**
-     * Builds the call graph of the whole project; can be slow on a large project.
+     * Returns the call graph of the whole project as it is now, building it if needed; can be slow on a large project.
      *
-     * @return a new YABR CallGraph, or null when the project has no class pool
+     * @return the YABR CallGraph, shared with the application
      */
     Object buildCallGraph();
 
@@ -46,7 +46,8 @@ public interface YabrAccess
      * @param className the declaring class
      * @param methodName the method's name
      * @param descriptor the method's JVM descriptor
-     * @return a new YABR DataFlowGraph, or null when the method is not found, has no code, or lifting fails
+     * @return a new YABR DataFlowGraph, or null when the method is not found or has no code
+     * @throws RuntimeException if lifting the method fails
      */
     Object buildDataFlowGraph(String className, String methodName, String descriptor);
 
@@ -102,12 +103,13 @@ public interface YabrAccess
      * Serializes a class as it stands now, edits included.
      *
      * @param className the class name, looked up as ProjectApi.getClass does
-     * @return the class file bytes, or an empty array when the class is not found or writing fails
+     * @return the class file bytes, or an empty array when the class is not found
+     * @throws RuntimeException if the class cannot be written
      */
     byte[] getClassBytes(String className);
 
     /**
-     * Parses class file bytes and adds the class to the project.
+     * Parses class file bytes and adds the class to the project, once an edit that is under way is done; better not called on the event thread.
      *
      * @param name the class name, used only in the error message
      * @param bytecode the class file bytes
@@ -116,7 +118,8 @@ public interface YabrAccess
     void addClass(String name, byte[] bytecode);
 
     /**
-     * Removes a class from the project, its class list and its class pool; does nothing when no class has that name.
+     * Removes a class from the project, its class list and its class pool, once an edit that is under way is done; does nothing when no class has that name.
+     * Better not called on the event thread.
      *
      * @param name the class's exact internal name
      */
@@ -145,7 +148,8 @@ public interface YabrAccess
          * Serializes a class as it stands now.
          *
          * @param name the class name, looked up as ProjectApi.getClass does
-         * @return the class file bytes, or an empty array when the class is not found or writing fails
+         * @return the class file bytes, or an empty array when the class is not found
+         * @throws RuntimeException if the class cannot be written
          */
         byte[] getClassBytes(String name);
 
@@ -158,7 +162,7 @@ public interface YabrAccess
         Object getClassNode(String name);
 
         /**
-         * Parses class file bytes and adds the class to the project.
+         * Parses class file bytes and adds the class to the project, once an edit that is under way is done; better not called on the event thread.
          *
          * @param name the class name, used only in the error message
          * @param bytecode the class file bytes
@@ -167,19 +171,13 @@ public interface YabrAccess
         void putClass(String name, byte[] bytecode);
 
         /**
-         * Adds a YABR ClassFile to the project; anything else is ignored.
+         * Adds a YABR ClassFile to the project.
          *
          * @param name unused
          * @param classNode the ClassFile to add
+         * @throws IllegalArgumentException if it is anything else
          */
         void putClassNode(String name, Object classNode);
-
-        /**
-         * Refuses to clear the project; plugins cannot remove the open project's classes wholesale.
-         *
-         * @throws UnsupportedOperationException always
-         */
-        void clear();
 
         /**
          * Counts the project's classes.

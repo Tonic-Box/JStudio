@@ -11,6 +11,7 @@ public final class AccessFlags
     public static final int FINAL = 0x0010;
     public static final int SYNCHRONIZED = 0x0020;
     public static final int VOLATILE = 0x0040;
+    public static final int BRIDGE = 0x0040;
     public static final int TRANSIENT = 0x0080;
     public static final int NATIVE = 0x0100;
     public static final int INTERFACE = 0x0200;
@@ -58,17 +59,6 @@ public final class AccessFlags
     }
 
     /**
-     * Tests for package-private access.
-     *
-     * @param flags the access flags
-     * @return whether none of the public, private and protected bits is set
-     */
-    public static boolean isPackagePrivate(int flags)
-    {
-        return !isPublic(flags) && !isPrivate(flags) && !isProtected(flags);
-    }
-
-    /**
      * Tests the ACC_STATIC bit.
      *
      * @param flags the access flags
@@ -113,6 +103,28 @@ public final class AccessFlags
     }
 
     /**
+     * Tests the ACC_BRIDGE bit, which on a field is ACC_VOLATILE.
+     *
+     * @param flags the access flags of a method
+     * @return whether the bit is set
+     */
+    public static boolean isBridge(int flags)
+    {
+        return (flags & BRIDGE) != 0;
+    }
+
+    /**
+     * Tests the ACC_SYNTHETIC bit.
+     *
+     * @param flags the access flags
+     * @return whether the bit is set
+     */
+    public static boolean isSynthetic(int flags)
+    {
+        return (flags & SYNTHETIC) != 0;
+    }
+
+    /**
      * Tests the ACC_TRANSIENT bit.
      *
      * @param flags the access flags
@@ -154,28 +166,6 @@ public final class AccessFlags
     public static boolean isAbstract(int flags)
     {
         return (flags & ABSTRACT) != 0;
-    }
-
-    /**
-     * Tests the ACC_STRICT bit.
-     *
-     * @param flags the access flags
-     * @return whether the bit is set
-     */
-    public static boolean isStrict(int flags)
-    {
-        return (flags & STRICT) != 0;
-    }
-
-    /**
-     * Tests the ACC_SYNTHETIC bit.
-     *
-     * @param flags the access flags
-     * @return whether the bit is set
-     */
-    public static boolean isSynthetic(int flags)
-    {
-        return (flags & SYNTHETIC) != 0;
     }
 
     /**

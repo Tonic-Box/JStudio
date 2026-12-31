@@ -1,125 +1,86 @@
 package com.tonic.ui.dialog.filechooser;
 
+import com.tonic.service.ConsoleLogService;
+import com.tonic.ui.core.SwingWorkers;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.ui.theme.JStudioTheme;
 import com.tonic.ui.util.QuickAccessManager;
+import lombok.RequiredArgsConstructor;
 
 import javax.swing.BorderFactory;
-import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.Icon;
 import javax.swing.JLabel;
 import javax.swing.JList;
-import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
-import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.Rectangle;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.File;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
-/** The file chooser's sidebar of pinned, special, recent and drive locations, kept in sync with QuickAccessManager. */
-public class QuickAccessPanel extends ThemedJPanel implements QuickAccessManager.QuickAccessListener
+/** The file chooser's sidebar of pinned, special, recent and drive locations, kept in sync with QuickAccessManager. A pin that is not found stays, dimmed, and any other location is left out. */
+final class QuickAccessPanel extends ThemedJPanel implements QuickAccessManager.QuickAccessListener
 {
 
-    /** A callback for a location being picked. */
-    public interface LocationListener
-    {
-        /**
-         * Called when the user picks a location.
-         *
-         * @param location the location's directory
-         */
-        void onLocationSelected(File location);
-    }
+    private static final long serialVersionUID = 1L;
+    private static final File HOME = new File(System.getProperty("user.home"));
 
-    private final LocationListener listener;
-    private final QuickAccessManager manager;
+    private final transient Consumer<File> picked;
+    private final transient QuickAccessManager manager = QuickAccessManager.getInstance();
+    private final transient FileIcons icons = new FileIcons(this);
+    private final Map<File, Boolean> found = new HashMap<>();
+    private final Map<File, String> driveNames = new HashMap<>();
 
-    private final DefaultListModel<QuickAccessItem> pinnedModel;
-    private final DefaultListModel<QuickAccessItem> quickAccessModel;
-    private final DefaultListModel<QuickAccessItem> recentModel;
-    private final DefaultListModel<QuickAccessItem> drivesModel;
-
-    private final JList<QuickAccessItem> pinnedList;
-    private final JList<QuickAccessItem> quickAccessList;
-    private final JList<QuickAccessItem> recentList;
-    private final JList<QuickAccessItem> drivesList;
-
-    private final JLabel pinnedHeader;
-    private final JLabel recentHeader;
+    private final Section pinned = new Section("Pinned", this::fillPinnedMenu);
+    private final Section special = new Section("Quick Access", this::fillMenu);
+    private final Section recent = new Section("Recent", this::fillRecentMenu);
+    private final Section drives = new Section("This PC", this::fillMenu);
 
     /**
-     * Creates the panel filled from QuickAccessManager and registers it for changes there.
+     * Creates the sidebar, which fills once it is shown.
      *
-     * @param listener told when a location is picked
+     * @param picked told when a location is picked
      */
-    public QuickAccessPanel(LocationListener listener)
+    QuickAccessPanel(Consumer<File> picked)
     {
         super(BackgroundStyle.SECONDARY, new BorderLayout());
-        this.listener = listener;
-        this.manager = QuickAccessManager.getInstance();
+        this.picked = picked;
 
         setPreferredSize(new Dimension(170, 0));
         setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, JStudioTheme.getBorder()));
 
-        pinnedModel = new DefaultListModel<>();
-        quickAccessModel = new DefaultListModel<>();
-        recentModel = new DefaultListModel<>();
-        drivesModel = new DefaultListModel<>();
+        JPanel sections = new JPanel();
+        sections.setLayout(new BoxLayout(sections, BoxLayout.Y_AXIS));
+        sections.setBackground(JStudioTheme.getBgSecondary());
+        sections.add(pinned);
+        sections.add(special);
+        sections.add(recent);
+        sections.add(drives);
 
-        JPanel contentPanel = new JPanel();
-        contentPanel.setLayout(new BoxLayout(contentPanel, BoxLayout.Y_AXIS));
-        contentPanel.setBackground(JStudioTheme.getBgSecondary());
-
-        pinnedHeader = createSectionHeader("Pinned");
-        contentPanel.add(pinnedHeader);
-        pinnedList = createList(pinnedModel, QuickAccessItemType.PINNED);
-        contentPanel.add(pinnedList);
-
-        contentPanel.add(Box.createVerticalStrut(12));
-
-        contentPanel.add(createSectionHeader("Quick Access"));
-        quickAccessList = createList(quickAccessModel, QuickAccessItemType.FOLDER);
-        contentPanel.add(quickAccessList);
-
-        contentPanel.add(Box.createVerticalStrut(12));
-
-        recentHeader = createSectionHeader("Recent");
-        contentPanel.add(recentHeader);
-        recentList = createList(recentModel, QuickAccessItemType.RECENT);
-        contentPanel.add(recentList);
-
-        contentPanel.add(Box.createVerticalStrut(12));
-
-        contentPanel.add(createSectionHeader("This PC"));
-        drivesList = createList(drivesModel, QuickAccessItemType.DRIVE);
-        contentPanel.add(drivesList);
-
-        contentPanel.add(Box.createVerticalGlue());
-
-        JScrollPane scrollPane = new JScrollPane(contentPanel);
+        JPanel top = new ThemedJPanel(BackgroundStyle.SECONDARY, new BorderLayout());
+        top.add(sections, BorderLayout.NORTH);
+        JScrollPane scrollPane = new JScrollPane(top);
         scrollPane.setBorder(null);
         scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgSecondary());
+        scrollPane.getVerticalScrollBar().setUnitIncrement(UIConstants.TABLE_ROW_HEIGHT);
         add(scrollPane, BorderLayout.CENTER);
-
-        populatePinned();
-        populateQuickAccess();
-        populateRecent();
-        populateDrives();
-        updateSectionVisibility();
     }
 
     @Override
@@ -127,9 +88,10 @@ public class QuickAccessPanel extends ThemedJPanel implements QuickAccessManager
     {
         super.addNotify();
         manager.addListener(this);
-        populatePinned();
-        populateRecent();
-        updateSectionVisibility();
+        special.show(List.of(new File(HOME, "Desktop"), new File(HOME, "Documents"), new File(HOME, "Downloads"), HOME));
+        drives.show(Arrays.asList(File.listRoots()));
+        onPinnedChanged(manager.getPinnedDirectories());
+        onRecentChanged(manager.getRecentDirectories());
     }
 
     @Override
@@ -140,337 +102,227 @@ public class QuickAccessPanel extends ThemedJPanel implements QuickAccessManager
     }
 
     @Override
-    public void onPinnedChanged(List<File> pinned)
+    public void onPinnedChanged(List<File> directories)
     {
-        SwingUtilities.invokeLater(() ->
-        {
-            populatePinned();
-            updateSectionVisibility();
-        });
+        pinned.show(directories);
     }
 
     @Override
-    public void onRecentChanged(List<File> recent)
+    public void onRecentChanged(List<File> directories)
     {
-        SwingUtilities.invokeLater(() ->
+        recent.show(directories);
+    }
+
+    private void look(File directory)
+    {
+        SwingWorkers.run(directory::isDirectory, exists ->
         {
-            populateRecent();
-            updateSectionVisibility();
-        });
+            found.put(directory, exists);
+            special.update();
+            recent.update();
+            pinned.update();
+        }, this::log);
     }
 
-    private void updateSectionVisibility()
+    private void lookUpName(File drive)
     {
-        boolean hasPinned = pinnedModel.getSize() > 0;
-        pinnedHeader.setVisible(hasPinned);
-        pinnedList.setVisible(hasPinned);
-
-        boolean hasRecent = recentModel.getSize() > 0;
-        recentHeader.setVisible(hasRecent);
-        recentList.setVisible(hasRecent);
-    }
-
-    private JLabel createSectionHeader(String title)
-    {
-        JLabel header = new JLabel(title);
-        header.setForeground(JStudioTheme.getTextSecondary());
-        header.setFont(JStudioTheme.getUIFont(11).deriveFont(Font.BOLD));
-        header.setBorder(BorderFactory.createEmptyBorder(8, 12, 4, 8));
-        header.setAlignmentX(Component.LEFT_ALIGNMENT);
-        return header;
-    }
-
-    private JList<QuickAccessItem> createList(DefaultListModel<QuickAccessItem> model, QuickAccessItemType defaultType)
-    {
-        JList<QuickAccessItem> list = new JList<>(model);
-        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        list.setBackground(JStudioTheme.getBgSecondary());
-        list.setForeground(JStudioTheme.getTextPrimary());
-        list.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_NORMAL));
-        list.setFixedCellHeight(UIConstants.TABLE_ROW_HEIGHT + 6);
-        list.setCellRenderer(new QuickAccessRenderer());
-        list.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        list.addMouseListener(new MouseAdapter()
+        SwingWorkers.run(() -> FileSystemWorker.displayName(drive), name ->
         {
-            @Override
-            public void mouseClicked(MouseEvent e)
-            {
-                if (e.getClickCount() == 1 && SwingUtilities.isLeftMouseButton(e))
-                {
-                    int index = list.locationToIndex(e.getPoint());
-                    if (index >= 0)
-                    {
-                        QuickAccessItem item = model.getElementAt(index);
-                        if (item != null && item.file != null && listener != null)
-                        {
-                            listener.onLocationSelected(item.file);
-                            clearAllSelections();
-                        }
-                    }
-                }
-            }
-
-            @Override
-            public void mousePressed(MouseEvent e)
-            {
-                if (e.isPopupTrigger())
-                {
-                    showContextMenu(e, list, model);
-                }
-            }
-
-            @Override
-            public void mouseReleased(MouseEvent e)
-            {
-                if (e.isPopupTrigger())
-                {
-                    showContextMenu(e, list, model);
-                }
-            }
-        });
-
-        return list;
+            driveNames.put(drive, name);
+            drives.update();
+        }, this::log);
     }
 
-    private void showContextMenu(MouseEvent e, JList<QuickAccessItem> list, DefaultListModel<QuickAccessItem> model)
+    private void log(Throwable failure)
     {
-        int index = list.locationToIndex(e.getPoint());
-        if (index < 0) return;
+        ConsoleLogService.getInstance().error("Quick access: " + failure);
+    }
 
-        list.setSelectedIndex(index);
-        QuickAccessItem item = model.getElementAt(index);
-        if (item == null || item.file == null) return;
+    private void fillPinnedMenu(JPopupMenu menu, File directory)
+    {
+        menu.add("Unpin").addActionListener(e -> manager.removePinned(directory));
+        menu.addSeparator();
+        menu.add("Move Up").addActionListener(e -> manager.movePinnedUp(directory));
+        menu.add("Move Down").addActionListener(e -> manager.movePinnedDown(directory));
+    }
 
-        JPopupMenu menu = new JPopupMenu();
-        styleMenu(menu);
-
-        if (item.type == QuickAccessItemType.PINNED)
+    private void fillRecentMenu(JPopupMenu menu, File directory)
+    {
+        if (!manager.isPinned(directory))
         {
-            addMenuItem(menu, "Unpin", () -> manager.removePinned(item.file));
-            menu.addSeparator();
-            addMenuItem(menu, "Move Up", () -> manager.movePinnedUp(item.file));
-            addMenuItem(menu, "Move Down", () -> manager.movePinnedDown(item.file));
+            menu.add("Pin to Quick Access").addActionListener(e -> manager.addPinned(directory));
         }
-        else if (item.type == QuickAccessItemType.RECENT)
+        menu.add("Remove").addActionListener(e -> manager.removeRecent(directory));
+        menu.addSeparator();
+        menu.add("Clear All Recent").addActionListener(e -> manager.clearRecent());
+    }
+
+    private void fillMenu(JPopupMenu menu, File directory)
+    {
+        if (manager.isPinned(directory))
         {
-            if (!manager.isPinned(item.file))
-            {
-                addMenuItem(menu, "Pin to Quick Access", () -> manager.addPinned(item.file));
-            }
-            addMenuItem(menu, "Remove", () -> manager.removeRecent(item.file));
-            menu.addSeparator();
-            addMenuItem(menu, "Clear All Recent", manager::clearRecent);
+            menu.add("Unpin").addActionListener(e -> manager.removePinned(directory));
         }
         else
         {
-            if (!manager.isPinned(item.file))
+            menu.add("Pin to Quick Access").addActionListener(e -> manager.addPinned(directory));
+        }
+    }
+
+    /** Adds what can be done with a location to its menu. */
+    @FunctionalInterface
+    private interface MenuFiller
+    {
+        void fill(JPopupMenu menu, File directory);
+    }
+
+    /** One group of locations under a heading, hidden while it is empty. */
+    private final class Section extends JPanel
+    {
+
+        private static final long serialVersionUID = 1L;
+        private final DefaultListModel<File> model = new DefaultListModel<>();
+        private final JList<File> list = new JList<>(model);
+        private final transient MenuFiller menuFiller;
+        private transient List<File> directories = List.of();
+
+        private Section(String title, MenuFiller menuFiller)
+        {
+            super(new BorderLayout());
+            this.menuFiller = menuFiller;
+            setOpaque(false);
+            setBorder(BorderFactory.createEmptyBorder(0, 0, 12, 0));
+            setAlignmentX(Component.LEFT_ALIGNMENT);
+
+            JLabel header = new JLabel(title);
+            header.setForeground(JStudioTheme.getTextSecondary());
+            header.setFont(JStudioTheme.getUIFont(11).deriveFont(Font.BOLD));
+            header.setBorder(BorderFactory.createEmptyBorder(8, 12, 4, 8));
+            add(header, BorderLayout.NORTH);
+
+            list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+            list.setBackground(JStudioTheme.getBgSecondary());
+            list.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_NORMAL));
+            list.setFixedCellHeight(UIConstants.TABLE_ROW_HEIGHT + 6);
+            list.setCellRenderer(new LocationRenderer(this));
+            list.addMouseListener(new MouseAdapter()
             {
-                addMenuItem(menu, "Pin to Quick Access", () -> manager.addPinned(item.file));
-            }
-            else
+                @Override
+                public void mouseClicked(MouseEvent e)
+                {
+                    File directory = at(e);
+                    if (directory != null && e.getClickCount() == 1 && SwingUtilities.isLeftMouseButton(e))
+                    {
+                        list.clearSelection();
+                        picked.accept(directory);
+                    }
+                }
+
+                @Override
+                public void mousePressed(MouseEvent e)
+                {
+                    maybeShowMenu(e);
+                }
+
+                @Override
+                public void mouseReleased(MouseEvent e)
+                {
+                    maybeShowMenu(e);
+                }
+            });
+            add(list, BorderLayout.CENTER);
+        }
+
+        private File at(MouseEvent e)
+        {
+            int index = list.locationToIndex(e.getPoint());
+            Rectangle cell = index < 0 ? null : list.getCellBounds(index, index);
+            return cell != null && cell.contains(e.getPoint()) ? model.get(index) : null;
+        }
+
+        private void maybeShowMenu(MouseEvent e)
+        {
+            File directory = at(e);
+            if (directory != null && e.isPopupTrigger())
             {
-                addMenuItem(menu, "Unpin", () -> manager.removePinned(item.file));
+                list.setSelectedValue(directory, false);
+                JPopupMenu menu = new JPopupMenu();
+                menuFiller.fill(menu, directory);
+                menu.show(list, e.getX(), e.getY());
             }
         }
 
-        if (menu.getComponentCount() > 0)
+        private void show(List<File> shown)
         {
-            menu.show(list, e.getX(), e.getY());
-        }
-    }
-
-    private void styleMenu(JPopupMenu menu)
-    {
-        menu.setBackground(JStudioTheme.getBgSecondary());
-        menu.setBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()));
-    }
-
-    private void addMenuItem(JPopupMenu menu, String text, Runnable action)
-    {
-        JMenuItem item = new JMenuItem(text);
-        item.setBackground(JStudioTheme.getBgSecondary());
-        item.setForeground(JStudioTheme.getTextPrimary());
-        item.addActionListener(e -> action.run());
-        menu.add(item);
-    }
-
-    private void populatePinned()
-    {
-        pinnedModel.clear();
-        for (File dir : manager.getPinnedDirectories())
-        {
-            pinnedModel.addElement(new QuickAccessItem(dir.getName(), dir, QuickAccessItemType.PINNED));
-        }
-    }
-
-    private void populateQuickAccess()
-    {
-        quickAccessModel.clear();
-
-        Map<String, File> folders = FileSystemWorker.getSpecialFolders();
-
-        addIfExists(folders, "Desktop", quickAccessModel, QuickAccessItemType.DESKTOP);
-        addIfExists(folders, "Documents", quickAccessModel, QuickAccessItemType.DOCUMENTS);
-        addIfExists(folders, "Downloads", quickAccessModel, QuickAccessItemType.DOWNLOADS);
-        addIfExists(folders, "Home", quickAccessModel, QuickAccessItemType.HOME);
-    }
-
-    private void addIfExists(Map<String, File> folders, String key, DefaultListModel<QuickAccessItem> model, QuickAccessItemType type)
-    {
-        File file = folders.get(key);
-        if (file != null && file.exists())
-        {
-            model.addElement(new QuickAccessItem(key, file, type));
-        }
-    }
-
-    private void populateRecent()
-    {
-        recentModel.clear();
-        for (File dir : manager.getRecentDirectories())
-        {
-            recentModel.addElement(new QuickAccessItem(dir.getName(), dir, QuickAccessItemType.RECENT));
-        }
-    }
-
-    private void populateDrives()
-    {
-        drivesModel.clear();
-
-        for (File root : FileSystemWorker.getRoots())
-        {
-            String name = FileSystemWorker.getDisplayName(root);
-            if (name.isEmpty())
+            directories = shown;
+            update();
+            for (File directory : shown)
             {
-                name = root.getAbsolutePath();
+                if (this == drives || directory.getParentFile() == null)
+                {
+                    lookUpName(directory);
+                }
+                if (this != drives && !found.containsKey(directory))
+                {
+                    look(directory);
+                }
             }
-            drivesModel.addElement(new QuickAccessItem(name, root, QuickAccessItemType.DRIVE));
         }
-    }
 
-    /**
-     * Records a directory as recently visited; ignores null and non-directories.
-     *
-     * @param location the directory
-     */
-    public void addRecentLocation(File location)
-    {
-        if (location == null || !location.isDirectory())
+        private void update()
         {
-            return;
+            List<File> shown = directories.stream().filter(directory -> this == pinned || this == drives || found.getOrDefault(directory, false)).collect(Collectors.toList());
+            if (!shown.equals(Arrays.asList(model.toArray())))
+            {
+                model.clear();
+                shown.forEach(model::addElement);
+            }
+            setVisible(!shown.isEmpty());
+            list.repaint();
         }
-        manager.addRecent(location);
-    }
 
-    /** Clears the selection in every section. */
-    public void clearSelection()
-    {
-        clearAllSelections();
-    }
-
-    private void clearAllSelections()
-    {
-        pinnedList.clearSelection();
-        quickAccessList.clearSelection();
-        recentList.clearSelection();
-        drivesList.clearSelection();
-    }
-
-    private enum QuickAccessItemType
-    {
-        PINNED, DESKTOP, DOCUMENTS, DOWNLOADS, HOME, FOLDER, RECENT, DRIVE
-    }
-
-    private static class QuickAccessItem
-    {
-        final String name;
-        final File file;
-        final QuickAccessItemType type;
-
-        QuickAccessItem(String name, File file, QuickAccessItemType type)
+        private String nameOf(File directory)
         {
-            this.name = name;
-            this.file = file;
-            this.type = type;
+            if (this == special && directory.equals(HOME))
+            {
+                return "Home";
+            }
+            return directory.getParentFile() == null ? driveNames.getOrDefault(directory, directory.getPath()) : directory.getName();
         }
+
+        private boolean isMissing(File directory)
+        {
+            return this == pinned && !found.getOrDefault(directory, true);
+        }
+
+        private Icon iconOf(File directory)
+        {
+            boolean known = this == drives ? driveNames.containsKey(directory) : found.getOrDefault(directory, false);
+            return known ? icons.of(directory, true) : FileIcons.plain(true);
+        }
+    }
+
+    /** Shows a location with its icon and name, and its path as the tool tip. */
+    @RequiredArgsConstructor
+    private final class LocationRenderer extends DefaultListCellRenderer
+    {
+
+        private static final long serialVersionUID = 1L;
+        private final Section section;
 
         @Override
-        public String toString()
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus)
         {
-            return name;
-        }
-    }
-
-    private static class QuickAccessRenderer implements ListCellRenderer<QuickAccessItem>
-    {
-        private final JPanel panel;
-        private final JLabel iconLabel;
-        private final JLabel textLabel;
-        private final JLabel pinIndicator;
-
-        QuickAccessRenderer()
-        {
-            panel = new JPanel(new BorderLayout(6, 0));
-            panel.setOpaque(true);
-            panel.setBorder(BorderFactory.createEmptyBorder(3, 12, 3, 8));
-
-            iconLabel = new JLabel();
-            textLabel = new JLabel();
-            textLabel.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_NORMAL));
-
-            pinIndicator = new JLabel();
-            pinIndicator.setFont(JStudioTheme.getUIFont(10));
-
-            JPanel leftPanel = new JPanel(new BorderLayout(4, 0));
-            leftPanel.setOpaque(false);
-            leftPanel.add(iconLabel, BorderLayout.WEST);
-            leftPanel.add(textLabel, BorderLayout.CENTER);
-
-            panel.add(leftPanel, BorderLayout.CENTER);
-            panel.add(pinIndicator, BorderLayout.EAST);
-        }
-
-        @Override
-        public Component getListCellRendererComponent(JList<? extends QuickAccessItem> list, QuickAccessItem value, int index, boolean isSelected, boolean cellHasFocus)
-        {
-            if (isSelected)
-            {
-                panel.setBackground(JStudioTheme.getSelection());
-            }
-            else
-            {
-                panel.setBackground(JStudioTheme.getBgSecondary());
-            }
-            textLabel.setForeground(JStudioTheme.getTextPrimary());
-            pinIndicator.setForeground(JStudioTheme.getTextSecondary());
-
-            textLabel.setText(value.name);
-
-            if (value.file != null)
-            {
-                Icon icon = FileSystemWorker.getSystemIcon(value.file);
-                iconLabel.setIcon(icon);
-            }
-            else
-            {
-                iconLabel.setIcon(null);
-            }
-
-            if (value.type == QuickAccessItemType.PINNED)
-            {
-                pinIndicator.setText("\u2302");
-            }
-            else if (value.type == QuickAccessItemType.RECENT)
-            {
-                pinIndicator.setText("");
-            }
-            else
-            {
-                pinIndicator.setText("");
-            }
-
-            return panel;
+            File directory = (File) value;
+            boolean missing = section.isMissing(directory);
+            super.getListCellRendererComponent(list, section.nameOf(directory), index, isSelected, false);
+            setIcon(section.iconOf(directory));
+            setIconTextGap(4);
+            setToolTipText(directory.getPath() + (missing ? " (not found)" : ""));
+            setForeground(missing ? JStudioTheme.getTextDisabled() : JStudioTheme.getTextPrimary());
+            setBackground(isSelected ? JStudioTheme.getSelection() : JStudioTheme.getBgSecondary());
+            setBorder(BorderFactory.createEmptyBorder(3, 12, 3, 8));
+            return this;
         }
     }
 }

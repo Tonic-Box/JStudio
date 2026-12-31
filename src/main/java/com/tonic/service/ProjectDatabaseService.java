@@ -6,18 +6,17 @@ import com.tonic.model.Bookmark;
 import com.tonic.model.Comment;
 import com.tonic.model.ProjectDatabase;
 import com.tonic.model.ProjectModel;
-import com.tonic.util.JsonSerializer;
+import com.tonic.model.Renames;
 import lombok.Getter;
 
-import javax.swing.Timer;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
-import java.security.MessageDigest;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
-/** The holder of the open project database (comments, bookmarks, renames), its save file, dirty state and auto-save timer. */
+/** The holder of the open project database (comments, bookmarks, libraries), its save file and its dirty state. */
 public class ProjectDatabaseService
 {
 
@@ -28,7 +27,6 @@ public class ProjectDatabaseService
     private File projectFile;
     @Getter
     private boolean dirty;
-    private Timer autoSaveTimer;
     private final List<DatabaseChangeListener> listeners = new ArrayList<>();
 
     private ProjectDatabaseService()
@@ -42,32 +40,119 @@ public class ProjectDatabaseService
     }
 
     /**
-     * Starts a new, clean database for a target file, hashing the target and pointing the save file at the default location beside it.
+     * Reads a project's database: the one in the project file it was opened through or that is saved beside its source file, else a new one. A file that cannot be read is set aside rather than overwritten.
      *
-     * @param targetFile the jar, class or directory the database annotates
+     * @param project the project
+     * @return the database
      */
-    public void create(File targetFile)
+    static ProjectDatabase databaseOf(ProjectModel project)
     {
-        currentDatabase = new ProjectDatabase(targetFile);
-        currentDatabase.setTargetHash(computeFileHash(targetFile));
-        projectFile = ProjectDatabase.getDefaultProjectFile(targetFile);
+        File file = fileOf(project);
+        return file != null && file.exists() ? readOrSetAside(file) : new ProjectDatabase();
+    }
+
+    private static File fileOf(ProjectModel project)
+    {
+        return project.getDatabaseFile() != null ? project.getDatabaseFile() : defaultFileOf(project);
+    }
+
+    /**
+     * Makes a project's database the current one.
+     *
+     * @param project the project
+     * @param database its database, whose comments and bookmarks are brought to the names the project has now
+     */
+    void open(ProjectModel project, ProjectDatabase database)
+    {
+        projectFile = fileOf(project);
+        currentDatabase = database;
+        database.follow(database.getRenames().reversed().then(project.getRenames()), project.getRenames());
+        aimAt(project);
         dirty = false;
         notifyListeners();
     }
 
+    private static File defaultFileOf(ProjectModel project)
+    {
+        return project.getSourceFile() == null ? null : ProjectDatabase.getDefaultProjectFile(project.getSourceFile().getAbsoluteFile());
+    }
+
+    private static ProjectDatabase readOrSetAside(File file)
+    {
+        try
+        {
+            return ProjectDatabaseFile.read(file);
+        }
+        catch (IOException e)
+        {
+            ConsoleLogService.getInstance().error("The comments and bookmarks of this project cannot be read: " + e.getMessage());
+            setAside(file);
+            return new ProjectDatabase();
+        }
+    }
+
+    private static void setAside(File file)
+    {
+        File aside = new File(file.getPath() + ".unreadable");
+        try
+        {
+            Files.move(file.toPath(), aside.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            ConsoleLogService.getInstance().error(file.getName() + " was renamed to " + aside.getName() + " and a new project file is started.");
+        }
+        catch (IOException e)
+        {
+            ConsoleLogService.getInstance().error(file.getName() + " could not be renamed: " + e.getMessage());
+        }
+    }
+
+    private void aimAt(ProjectModel project)
+    {
+        if (project.getSourceFile() != null)
+        {
+            currentDatabase.setTargetPath(project.getSourceFile().getAbsolutePath());
+            currentDatabase.setTargetHash(project.getSourceFingerprint());
+        }
+    }
+
     /**
-     * Loads a database from a project file and makes it current.
+     * Points the current database at the source file a project was given after it was opened, to be saved beside that file from now on.
+     *
+     * @param project the project
+     */
+    public void followSourceFile(ProjectModel project)
+    {
+        projectFile = defaultFileOf(project);
+        currentDatabase.setRenames(project.getRenames());
+        aimAt(project);
+        notifyListeners();
+    }
+
+    /**
+     * Moves the comments and bookmarks along with what was renamed in the current project; does nothing when no database is open.
+     *
+     * @param project the current project
+     * @param since what was renamed
+     */
+    public void follow(ProjectModel project, Renames since)
+    {
+        if (currentDatabase != null && !since.isEmpty())
+        {
+            currentDatabase.follow(since, project.getRenames());
+            notifyListeners();
+        }
+    }
+
+    /**
+     * Reads which file a project file belongs to.
      *
      * @param jstudioFile the project file
-     * @throws IOException if the file cannot be read or parsed
+     * @return the jar, class file or directory it was saved for, which may no longer exist, or null when it names none
+     * @throws IOException if the project file cannot be read
      */
-    public void open(File jstudioFile) throws IOException
+    public static File targetOf(File jstudioFile) throws IOException
     {
-        currentDatabase = JsonSerializer.load(jstudioFile);
-        projectFile = jstudioFile;
-        dirty = false;
-        notifyListeners();
-        EventBus.getInstance().post(new StatusMessageEvent(this, "Loaded project: " + projectFile.getName()));
+        String path = ProjectDatabaseFile.read(jstudioFile).getTargetPath();
+        return path == null ? null : new File(path);
     }
 
     /**
@@ -97,31 +182,27 @@ public class ProjectDatabaseService
             throw new IOException("No project database to save");
         }
         currentDatabase.touch();
-        JsonSerializer.save(currentDatabase, file);
+        ProjectDatabaseFile.write(currentDatabase, file);
         projectFile = file;
         dirty = false;
         notifyListeners();
         EventBus.getInstance().post(new StatusMessageEvent(this, "Saved project: " + file.getName()));
     }
 
-    /** Drops the current database and stops auto-save; safe to call more than once, though each call notifies listeners. */
+    /** Drops the current database; safe to call more than once, though each call notifies listeners. */
     public void close()
     {
         currentDatabase = null;
         projectFile = null;
         dirty = false;
-        stopAutoSave();
         notifyListeners();
     }
 
-    /** Marks the database as having unsaved changes, notifying listeners only on the change from clean. */
+    /** Marks the database as having unsaved changes, and tells the listeners that something in it changed. */
     public void markDirty()
     {
-        if (!dirty)
-        {
-            dirty = true;
-            notifyListeners();
-        }
+        dirty = true;
+        notifyListeners();
     }
 
     /**
@@ -256,102 +337,16 @@ public class ProjectDatabaseService
     }
 
     /**
-     * Records a user rename and marks the database dirty; does nothing when no database is open.
+     * Records where missing classes are looked up and marks the database dirty; does nothing when no database is open.
      *
-     * @param original the original name
-     * @param renamed the new name
+     * @param libraries the jars and directories
      */
-    public void addRename(String original, String renamed)
+    public void setLibraries(List<File> libraries)
     {
         if (currentDatabase != null)
         {
-            currentDatabase.addRename(original, renamed);
+            currentDatabase.setLibraries(libraries);
             markDirty();
-        }
-    }
-
-    /**
-     * Looks up the user's rename for a name.
-     *
-     * @param original the original name
-     * @return the recorded rename, or the original when there is none or no database is open
-     */
-    public String getRenamedName(String original)
-    {
-        if (currentDatabase != null)
-        {
-            return currentDatabase.getRenamedName(original);
-        }
-        return original;
-    }
-
-    /**
-     * Replaces any auto-save timer with one that saves a dirty database to its project file at a fixed interval, logging failures.
-     *
-     * @param intervalSeconds seconds between saves; zero or less leaves auto-save off
-     */
-    public void enableAutoSave(int intervalSeconds)
-    {
-        stopAutoSave();
-        if (intervalSeconds > 0)
-        {
-            autoSaveTimer = new Timer(intervalSeconds * 1000, e ->
-            {
-                if (dirty && projectFile != null)
-                {
-                    try
-                    {
-                        save();
-                        EventBus.getInstance().post(new StatusMessageEvent(this, "Auto-saved project"));
-                    }
-                    catch (IOException ex)
-                    {
-                        ConsoleLogService.getInstance().warn("Auto-save failed: " + ex.getMessage());
-                    }
-                }
-            });
-            autoSaveTimer.start();
-        }
-    }
-
-    /** Stops the auto-save timer if one is running. */
-    public void stopAutoSave()
-    {
-        if (autoSaveTimer != null)
-        {
-            autoSaveTimer.stop();
-            autoSaveTimer = null;
-        }
-    }
-
-    /**
-     * Opens the database saved beside a project's source file, or creates a new one when there is none or it fails to load.
-     *
-     * @param project the project; nothing happens if it or its source file is null
-     */
-    public void initializeForProject(ProjectModel project)
-    {
-        if (project == null || project.getSourceFile() == null)
-        {
-            return;
-        }
-        File sourceFile = project.getSourceFile();
-        File defaultDbFile = ProjectDatabase.getDefaultProjectFile(sourceFile);
-        if (defaultDbFile.exists())
-        {
-            try
-            {
-                open(defaultDbFile);
-            }
-            catch (IOException e)
-            {
-                ConsoleLogService.getInstance().warn("Failed to load existing project database: " + e.getMessage());
-                create(sourceFile);
-            }
-        }
-        else
-        {
-            create(sourceFile);
         }
     }
 
@@ -396,39 +391,7 @@ public class ProjectDatabaseService
         }
     }
 
-    private String computeFileHash(File file)
-    {
-        if (file == null || !file.exists())
-        {
-            return null;
-        }
-        try
-        {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            try (FileInputStream fis = new FileInputStream(file))
-            {
-                byte[] buffer = new byte[8192];
-                int read;
-                while ((read = fis.read(buffer)) != -1)
-                {
-                    md.update(buffer, 0, read);
-                }
-            }
-            byte[] hash = md.digest();
-            StringBuilder sb = new StringBuilder();
-            for (byte b : hash)
-            {
-                sb.append(String.format("%02x", b));
-            }
-            return sb.toString();
-        }
-        catch (Exception e)
-        {
-            return null;
-        }
-    }
-
-    /** A callback for when the database is opened, created, saved, closed or first marked dirty. */
+    /** A callback for when the database is opened, created, changed, saved or closed. */
     public interface DatabaseChangeListener
     {
         /**

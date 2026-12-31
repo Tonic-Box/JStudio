@@ -1,9 +1,12 @@
 package com.tonic.ui.deadcode;
 
+import java.util.stream.Collectors;
+import com.tonic.ui.analysis.MethodLink;
+import com.tonic.ui.file.ProjectLifecycle;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ClassSelectedEvent;
-import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
+import com.tonic.model.Snapshot;
 import com.tonic.service.ProjectService;
 import com.tonic.service.deadcode.DeadCodeAnalyzer;
 import com.tonic.service.deadcode.DeadCodeConfig;
@@ -11,7 +14,9 @@ import com.tonic.service.deadcode.DeadCodeRemover;
 import com.tonic.service.deadcode.DeadCodeReport;
 import com.tonic.service.deadcode.DeadItem;
 import com.tonic.ui.MainFrame;
+import com.tonic.ui.core.component.BigTree;
 import com.tonic.ui.core.SwingWorkers;
+import com.tonic.ui.core.task.BackgroundEdit;
 import com.tonic.util.Settings;
 
 import javax.swing.BorderFactory;
@@ -45,7 +50,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** The Remove Dead Code dialog: set entry points and keep and skip lists, analyze, then remove the checked dead classes, methods and fields; there is no undo. */
+/** The dialog that removes dead members: set entry points and keep and skip lists, analyze, then remove the checked classes, methods and fields. */
 public final class RemoveDeadCodeDialog extends JDialog
 {
 
@@ -60,17 +65,17 @@ public final class RemoveDeadCodeDialog extends JDialog
 
     private final DefaultMutableTreeNode root = new DefaultMutableTreeNode("root");
     private final DefaultTreeModel treeModel = new DefaultTreeModel(root);
-    private final JTree tree = new JTree(treeModel);
+    private final JTree tree = new BigTree(treeModel);
     private final Set<DefaultMutableTreeNode> checked = new HashSet<>();
 
     /**
      * Builds the modeless dialog with the saved settings.
      *
-     * @param mainFrame the window it belongs to, refreshed after removal
+     * @param mainFrame the window it belongs to
      */
     public RemoveDeadCodeDialog(MainFrame mainFrame)
     {
-        super(mainFrame, "Remove Dead Code", false);
+        super(mainFrame, "Remove Dead Members", false);
         this.mainFrame = mainFrame;
 
         setContentPane(buildUi());
@@ -270,22 +275,17 @@ public final class RemoveDeadCodeDialog extends JDialog
     private void navigate(DeadItem item)
     {
         ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project == null)
-        {
-            return;
-        }
-        ClassEntryModel entry = project.getClass(item.getOwner());
-        if (entry == null)
+        if (project == null || project.getClass(item.getOwner()) == null)
         {
             return;
         }
         if (item.getKind() == DeadItem.Kind.METHOD)
         {
-            EventBus.getInstance().post(new ClassSelectedEvent(this, entry, item.getName(), -1));
+            MethodLink.open(this, project, item.getOwner(), item.getName(), item.getDesc());
         }
         else
         {
-            EventBus.getInstance().post(new ClassSelectedEvent(this, entry));
+            EventBus.getInstance().post(new ClassSelectedEvent(this, project.getClass(item.getOwner())));
         }
     }
 
@@ -303,20 +303,26 @@ public final class RemoveDeadCodeDialog extends JDialog
         {
             return;
         }
-        int choice = JOptionPane.showConfirmDialog(this, "Remove " + items.size() + " checked item(s)? This cannot be undone - export/save your work first.", "Remove Dead Code", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
-        if (choice != JOptionPane.OK_OPTION)
+        int choice = JOptionPane.showConfirmDialog(this, "Remove " + items.size() + " checked item(s)? The classes as they are now stay in Local History.", "Remove Dead Members", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+        Set<String> classes = items.stream().filter(item -> item.getKind() == DeadItem.Kind.CLASS).map(DeadItem::getOwner).collect(Collectors.toSet());
+        if (choice != JOptionPane.OK_OPTION || !ProjectLifecycle.confirmsRemoving(mainFrame, classes))
         {
             return;
         }
-        com.tonic.service.history.LocalHistoryService.getInstance()
-                .snapshot("Remove dead members", com.tonic.model.Snapshot.Trigger.DEAD_CODE);
-        DeadCodeRemover.Result result = DeadCodeRemover.apply(project, items);
-        project.markDirty();
-        mainFrame.refreshAfterDeadCodeRemoval(result.getRemovedClasses());
+        removeButton.setEnabled(false);
+        status.setText("Removing...");
+        BackgroundEdit.start(this, project, "Remove dead code", Snapshot.Trigger.DEAD_CODE, edited -> DeadCodeRemover.apply(edited, items), this::showRemoved, () ->
+        {
+            removeButton.setEnabled(true);
+            status.setText("Nothing was removed.");
+        });
+    }
+
+    private void showRemoved(DeadCodeRemover.Result result)
+    {
         checked.clear();
         root.removeAllChildren();
         treeModel.reload();
-        removeButton.setEnabled(false);
         status.setText("Removed " + result.getClassesRemoved() + " classes, " + result.getMethodsRemoved() + " methods, " + result.getFieldsRemoved() + " fields.");
     }
 

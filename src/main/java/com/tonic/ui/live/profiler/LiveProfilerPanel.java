@@ -5,8 +5,8 @@ import com.tonic.live.protocol.MetricsSnapshot;
 import com.tonic.ui.core.SwingWorkers;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.component.ThemedJScrollPane;
-import com.tonic.ui.live.LiveAttachService;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.util.Failures;
 
 import javax.swing.Box;
 import javax.swing.JComponent;
@@ -24,6 +24,7 @@ public final class LiveProfilerPanel extends ThemedJPanel
 
     private static final int INTERVAL_MS = 1000;
 
+    private final LiveSession session;
     private final JLabel status = new JLabel("Attached - sampling...");
     private final Timer timer = new Timer(INTERVAL_MS, e -> poll());
 
@@ -46,10 +47,15 @@ public final class LiveProfilerPanel extends ThemedJPanel
     private long prevGcTimeTotal = -1;
     private long prevUptime = -1;
 
-    /** Builds the charts; sampling starts when the panel is added to a window. */
-    public LiveProfilerPanel()
+    /**
+     * Builds the charts; sampling starts when the panel is added to a window.
+     *
+     * @param session the JVM to sample
+     */
+    public LiveProfilerPanel(LiveSession session)
     {
         super(BackgroundStyle.SECONDARY, new BorderLayout());
+        this.session = session;
 
         cpuProc = cpu.addSeries(new Color(90, 200, 130));
         cpuSys = cpu.addSeries(new Color(230, 170, 70));
@@ -99,17 +105,11 @@ public final class LiveProfilerPanel extends ThemedJPanel
         {
             return;
         }
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        if (session == null)
-        {
-            status.setText("Not attached.");
-            return;
-        }
         inFlight = true;
         SwingWorkers.run(session::getMetrics, this::apply, err ->
         {
             inFlight = false;
-            status.setText("Profiler error: " + err.getMessage());
+            status.setText("Profiler error: " + Failures.describe(err));
         });
     }
 
@@ -117,45 +117,45 @@ public final class LiveProfilerPanel extends ThemedJPanel
     {
         inFlight = false;
 
-        cpu.push(cpuProc, percentValue(m.processCpuLoad));
-        cpu.push(cpuSys, percentValue(m.systemCpuLoad));
-        cpu.setReadout(percent(m.processCpuLoad) + " / " + percent(m.systemCpuLoad));
+        cpu.push(cpuProc, percentValue(m.getProcessCpuLoad()));
+        cpu.push(cpuSys, percentValue(m.getSystemCpuLoad()));
+        cpu.setReadout(percent(m.getProcessCpuLoad()) + " / " + percent(m.getSystemCpuLoad()));
 
-        heap.push(heapUsed, m.heapUsed);
-        heap.setReadout(bytes(m.heapUsed) + " / " + bytes(m.heapMax > 0 ? m.heapMax : m.heapCommitted));
+        heap.push(heapUsed, m.getHeapUsed());
+        heap.setReadout(bytes(m.getHeapUsed()) + " / " + bytes(m.getHeapMax() > 0 ? m.getHeapMax() : m.getHeapCommitted()));
 
         MetricsSnapshot.MemoryPool metaspace = findPool(m, "Metaspace");
         if (metaspace != null)
         {
-            meta.push(metaUsed, metaspace.used);
-            meta.setReadout(bytes(metaspace.used) + " / " + bytes(metaspace.committed));
+            meta.push(metaUsed, metaspace.getUsed());
+            meta.setReadout(bytes(metaspace.getUsed()) + " / " + bytes(metaspace.getCommitted()));
         }
 
         long gcTimeTotal = 0;
         long gcCountTotal = 0;
-        for (MetricsSnapshot.GcStat g : m.gcStats)
+        for (MetricsSnapshot.GcStat g : m.getGcStats())
         {
-            gcTimeTotal += g.collectionTimeMs;
-            gcCountTotal += g.collectionCount;
+            gcTimeTotal += g.getCollectionTimeMs();
+            gcCountTotal += g.getCollectionCount();
         }
         double msPerSec = 0;
-        if (prevGcTimeTotal >= 0 && prevUptime >= 0 && m.uptimeMs > prevUptime)
+        if (prevGcTimeTotal >= 0 && prevUptime >= 0 && m.getUptimeMs() > prevUptime)
         {
-            double intervalSec = (m.uptimeMs - prevUptime) / 1000.0;
+            double intervalSec = (m.getUptimeMs() - prevUptime) / 1000.0;
             msPerSec = Math.max(0, (gcTimeTotal - prevGcTimeTotal) / intervalSec);
         }
         gc.push(gcSeries, msPerSec);
         gc.setReadout(gcCountTotal + " GCs - " + (long) msPerSec + " ms/s");
         prevGcTimeTotal = gcTimeTotal;
-        prevUptime = m.uptimeMs;
+        prevUptime = m.getUptimeMs();
 
-        threads.push(threadSeries, m.threadCount);
-        threads.setReadout(m.threadCount + " (" + m.daemonThreadCount + " daemon, peak " + m.peakThreadCount + ")");
+        threads.push(threadSeries, m.getThreadCount());
+        threads.setReadout(m.getThreadCount() + " (" + m.getDaemonThreadCount() + " daemon, peak " + m.getPeakThreadCount() + ")");
 
-        classes.push(classSeries, m.loadedClassCount);
-        classes.setReadout(m.loadedClassCount + " loaded, " + m.unloadedClassCount + " unloaded");
+        classes.push(classSeries, m.getLoadedClassCount());
+        classes.setReadout(m.getLoadedClassCount() + " loaded, " + m.getUnloadedClassCount() + " unloaded");
 
-        status.setText("Uptime " + uptime(m.uptimeMs) + "  -  " + m.availableProcessors + " CPUs");
+        status.setText("Uptime " + uptime(m.getUptimeMs()) + "  -  " + m.getAvailableProcessors() + " CPUs");
 
         for (JComponent chart : new JComponent[]{cpu, heap, meta, gc, threads, classes})
         {
@@ -165,9 +165,9 @@ public final class LiveProfilerPanel extends ThemedJPanel
 
     private static MetricsSnapshot.MemoryPool findPool(MetricsSnapshot m, String nameContains)
     {
-        for (MetricsSnapshot.MemoryPool p : m.memoryPools)
+        for (MetricsSnapshot.MemoryPool p : m.getMemoryPools())
         {
-            if (p.name != null && p.name.contains(nameContains))
+            if (p.getName().contains(nameContains))
             {
                 return p;
             }

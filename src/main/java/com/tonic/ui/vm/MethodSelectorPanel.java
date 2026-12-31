@@ -1,41 +1,35 @@
 package com.tonic.ui.vm;
 
+import com.tonic.ui.core.component.Showing;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
-import com.tonic.event.EventBus;
 import com.tonic.event.events.ProjectLoadedEvent;
-import com.tonic.event.events.ProjectUpdatedEvent;
+import com.tonic.event.events.ProjectChangedEvent;
 import com.tonic.model.MethodEntryModel;
-import com.tonic.model.ProjectModel;
-import com.tonic.ui.navigator.ClassTreeCellRenderer;
-import com.tonic.ui.navigator.ClassTreeModel;
+import com.tonic.ui.navigator.ClassTree;
 import com.tonic.ui.navigator.NavigatorNode;
 import com.tonic.service.ProjectService;
+import com.tonic.ui.core.component.Typing;
 import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.JStudioTheme;
-import lombok.Getter;
+import com.tonic.ui.theme.ThemeStyles;
+import com.tonic.util.DescriptorParser;
 
 import javax.swing.*;
 import javax.swing.border.TitledBorder;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import javax.swing.tree.TreePath;
-import javax.swing.tree.TreeSelectionModel;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.function.Consumer;
 
-/** A searchable class tree of the current project for picking one method; selecting a method records it, double-clicking also notifies the listener. */
+/** A searchable class tree of the current project for picking one method with a double-click. */
 public class MethodSelectorPanel extends ThemedJPanel
 {
 
-    private final JTree tree;
-    private final ClassTreeModel treeModel;
+    private final ClassTree tree = new ClassTree();
     private final JTextField searchField;
     private final JLabel selectedLabel;
-    @Getter
-    private MethodEntryModel selectedMethod;
     private Consumer<MethodEntryModel> onMethodSelected;
 
     /** Creates an untitled selector loaded with the current project. */
@@ -59,45 +53,31 @@ public class MethodSelectorPanel extends ThemedJPanel
         }
 
         JPanel topPanel = new JPanel(new BorderLayout(UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL));
-        topPanel.setBackground(JStudioTheme.getBgPrimary());
 
         searchField = new JTextField();
         searchField.setBackground(JStudioTheme.getBgSecondary());
-        searchField.setForeground(JStudioTheme.getTextPrimary());
-        searchField.setCaretColor(JStudioTheme.getTextPrimary());
-        searchField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(UIConstants.SPACING_TINY, UIConstants.SPACING_SMALL, UIConstants.SPACING_TINY, UIConstants.SPACING_SMALL)));
+        searchField.setBorder(ThemeStyles.themedInputBorder(UIConstants.SPACING_TINY, UIConstants.SPACING_SMALL, UIConstants.SPACING_TINY, UIConstants.SPACING_SMALL));
         searchField.setToolTipText("Filter by class or method name");
 
         JLabel searchIcon = new JLabel(Icons.getIcon("search", UIConstants.ICON_SIZE_SMALL));
         searchIcon.setBorder(BorderFactory.createEmptyBorder(0, UIConstants.SPACING_SMALL, 0, 0));
 
         JPanel searchPanel = new JPanel(new BorderLayout());
-        searchPanel.setBackground(JStudioTheme.getBgPrimary());
         searchPanel.add(searchIcon, BorderLayout.WEST);
         searchPanel.add(searchField, BorderLayout.CENTER);
 
         topPanel.add(searchPanel, BorderLayout.CENTER);
         add(topPanel, BorderLayout.NORTH);
 
-        treeModel = new ClassTreeModel();
-        tree = new JTree(treeModel);
-        tree.setCellRenderer(new ClassTreeCellRenderer());
-        tree.setBackground(JStudioTheme.getBgSecondary());
-        tree.setRootVisible(true);
-        tree.setShowsRootHandles(true);
-        tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
-        ToolTipManager.sharedInstance().registerComponent(tree);
 
         JScrollPane scrollPane = new JScrollPane(tree);
         scrollPane.setBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()));
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgSecondary());
         add(scrollPane, BorderLayout.CENTER);
 
         JPanel bottomPanel = new JPanel(new BorderLayout(UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL));
-        bottomPanel.setBackground(JStudioTheme.getBgPrimary());
         bottomPanel.setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SMALL, 0, 0, 0));
 
-        selectedLabel = new JLabel("No method selected");
+        selectedLabel = new JLabel("Double-click a method to select it");
         selectedLabel.setForeground(JStudioTheme.getTextSecondary());
         selectedLabel.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_CODE));
         bottomPanel.add(selectedLabel, BorderLayout.CENTER);
@@ -105,61 +85,14 @@ public class MethodSelectorPanel extends ThemedJPanel
         add(bottomPanel, BorderLayout.SOUTH);
 
         setupListeners();
-        loadCurrentProject();
-
-        EventBus.getInstance().register(ProjectLoadedEvent.class, this::onProjectLoaded);
-        EventBus.getInstance().register(ProjectUpdatedEvent.class, this::onProjectUpdated);
-    }
-
-    private void onProjectLoaded(ProjectLoadedEvent event)
-    {
-        refresh();
-    }
-
-    private void onProjectUpdated(ProjectUpdatedEvent event)
-    {
-        refresh();
+        Showing.onShown(this, this::refresh);
+        Showing.listenWhileShown(this, ProjectLoadedEvent.class, event -> refresh());
+        Showing.listenWhileShown(this, ProjectChangedEvent.class, event -> refresh());
     }
 
     private void setupListeners()
     {
-        searchField.getDocument().addDocumentListener(new DocumentListener()
-        {
-            @Override
-            public void insertUpdate(DocumentEvent e)
-            {
-                filterTree();
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent e)
-            {
-                filterTree();
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent e)
-            {
-                filterTree();
-            }
-        });
-
-        tree.addTreeSelectionListener(e ->
-        {
-            TreePath path = tree.getSelectionPath();
-            if (path == null)
-            {
-                return;
-            }
-
-            Object node = path.getLastPathComponent();
-            if (node instanceof NavigatorNode.MethodNode)
-            {
-                MethodEntryModel method = ((NavigatorNode.MethodNode) node).getMethodEntry();
-                selectMethod(method);
-            }
-        });
-
+        Typing.onTyped(searchField, this::filterTree);
         tree.addMouseListener(new MouseAdapter()
         {
             @Override
@@ -174,7 +107,7 @@ public class MethodSelectorPanel extends ThemedJPanel
                         if (node instanceof NavigatorNode.MethodNode)
                         {
                             MethodEntryModel method = ((NavigatorNode.MethodNode) node).getMethodEntry();
-                            selectMethod(method);
+                            showSelected(method);
                             if (onMethodSelected != null)
                             {
                                 onMethodSelected.accept(method);
@@ -188,74 +121,24 @@ public class MethodSelectorPanel extends ThemedJPanel
 
     private void filterTree()
     {
-        String text = searchField.getText().trim();
-        if (text.isEmpty())
-        {
-            treeModel.clearFilter();
-        }
-        else
-        {
-            treeModel.setFilter(text);
-        }
-        expandAll();
+        tree.setFilter(searchField.getText().trim());
     }
 
-    private void expandAll()
+    /** Shows the current project as it is now. */
+    public void refresh()
     {
-        for (int i = 0; i < tree.getRowCount(); i++)
-        {
-            tree.expandRow(i);
-        }
-    }
-
-    private void loadCurrentProject()
-    {
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project != null)
-        {
-            setProject(project);
-        }
+        tree.setProject(ProjectService.getInstance().getCurrentProject());
     }
 
     /**
-     * Loads a project into the tree.
+     * Shows which method is selected.
      *
-     * @param project the project to show, or null to clear the tree
+     * @param method the method
      */
-    public void setProject(ProjectModel project)
+    public void showSelected(MethodEntryModel method)
     {
-        if (project != null)
-        {
-            treeModel.loadProject(project);
-        }
-        else
-        {
-            treeModel.clear();
-        }
-    }
-
-    /** Reloads the tree from the current project. */
-    public void refresh()
-    {
-        loadCurrentProject();
-    }
-
-    private void selectMethod(MethodEntryModel method)
-    {
-        this.selectedMethod = method;
-        if (method != null)
-        {
-            String className = method.getMethodEntry().getOwnerName();
-            int lastSlash = className.lastIndexOf('/');
-            String simpleName = lastSlash >= 0 ? className.substring(lastSlash + 1) : className;
-            selectedLabel.setText(simpleName + "." + method.getDisplaySignature());
-            selectedLabel.setForeground(JStudioTheme.getTextPrimary());
-        }
-        else
-        {
-            selectedLabel.setText("No method selected");
-            selectedLabel.setForeground(JStudioTheme.getTextSecondary());
-        }
+        selectedLabel.setText(DescriptorParser.extractSimpleName(method.getMethodEntry().getOwnerName()) + "." + method.getDisplaySignature());
+        selectedLabel.setForeground(JStudioTheme.getTextPrimary());
     }
 
     /**
@@ -266,15 +149,6 @@ public class MethodSelectorPanel extends ThemedJPanel
     public void setOnMethodSelected(Consumer<MethodEntryModel> callback)
     {
         this.onMethodSelected = callback;
-    }
-
-    /** Clears the tree selection and the selected method. */
-    public void clearSelection()
-    {
-        tree.clearSelection();
-        this.selectedMethod = null;
-        selectedLabel.setText("No method selected");
-        selectedLabel.setForeground(JStudioTheme.getTextSecondary());
     }
 
     @Override

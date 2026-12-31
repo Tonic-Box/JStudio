@@ -3,9 +3,10 @@ package com.tonic.ui.editor.statistics;
 import com.tonic.ui.editor.statistics.charts.BarChart;
 import com.tonic.ui.editor.statistics.charts.PieChart;
 import com.tonic.ui.editor.statistics.charts.StatCard;
-import com.tonic.ui.editor.statistics.charts.StatTable;
 import com.tonic.model.ClassEntryModel;
-import com.tonic.service.ConsoleLogService;
+import com.tonic.simulation.metrics.ComplexityMetrics;
+import com.tonic.ui.core.component.ResultsColumn;
+import com.tonic.ui.core.component.ResultsTable;
 import com.tonic.ui.editor.view.AbstractEditorView;
 import com.tonic.ui.theme.JStudioTheme;
 
@@ -15,6 +16,7 @@ import java.awt.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.ToIntFunction;
 
 /** The statistics view of a class: summary cards, charts of method size, complexity and opcode use, and a per-method table. */
 public class StatisticsView extends AbstractEditorView
@@ -32,7 +34,14 @@ public class StatisticsView extends AbstractEditorView
     private BarChart methodSizeChart;
     private PieChart complexityPieChart;
     private BarChart opcodeChart;
-    private StatTable methodTable;
+    private final ResultsTable<MethodStatistics> methodTable = new ResultsTable<>(List.of(
+            ResultsColumn.text("Method", 180, method -> method.getMethod().getName()),
+            number("Size", MethodStatistics::getSize),
+            number("Stack", method -> method.getCode() == null ? 0 : method.getCode().getMaxStack()),
+            number("Locals", method -> method.getCode() == null ? 0 : method.getCode().getMaxLocals()),
+            measured("CCN", ComplexityMetrics::getCyclomaticComplexity),
+            measured("Loops", ComplexityMetrics::getLoopCount),
+            measured("Branches", ComplexityMetrics::getBranchCount)));
 
     /**
      * Creates the view; the figures fill on refresh.
@@ -51,12 +60,11 @@ public class StatisticsView extends AbstractEditorView
         buildUI();
 
         scrollPane = new JScrollPane(contentPanel);
-        scrollPane.setBorder(null);
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgTertiary());
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
         scrollPane.getVerticalScrollBar().setUnitIncrement(16);
         scrollPane.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
 
-        add(overlayWrap(scrollPane), BorderLayout.CENTER);
+        add(loadingOverlay.over(scrollPane), BorderLayout.CENTER);
     }
 
     private void buildUI()
@@ -72,7 +80,6 @@ public class StatisticsView extends AbstractEditorView
         chartsRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 220));
 
         methodSizeChart = new BarChart("Method Sizes (bytes)");
-        methodSizeChart.setShowAllEntries(true);
         JScrollPane methodSizeScrollPane = createChartScrollPane(methodSizeChart);
         chartsRow.add(methodSizeScrollPane);
 
@@ -84,7 +91,6 @@ public class StatisticsView extends AbstractEditorView
 
         opcodeChart = new BarChart("Opcode Distribution");
         opcodeChart.setPercentageMode(true);
-        opcodeChart.setShowAllEntries(true);
         JScrollPane opcodeScrollPane = createChartScrollPane(opcodeChart);
         opcodeScrollPane.setAlignmentX(LEFT_ALIGNMENT);
         opcodeScrollPane.setMaximumSize(new Dimension(Integer.MAX_VALUE, 280));
@@ -92,10 +98,11 @@ public class StatisticsView extends AbstractEditorView
         contentPanel.add(opcodeScrollPane);
         contentPanel.add(Box.createVerticalStrut(16));
 
-        methodTable = new StatTable("Method Details");
-        methodTable.setAlignmentX(LEFT_ALIGNMENT);
-        methodTable.setMaximumSize(new Dimension(Integer.MAX_VALUE, 300));
-        contentPanel.add(methodTable);
+        JScrollPane methodRows = new JScrollPane(methodTable);
+        methodRows.setAlignmentX(LEFT_ALIGNMENT);
+        methodRows.setPreferredSize(new Dimension(500, 230));
+        methodRows.setMaximumSize(new Dimension(Integer.MAX_VALUE, 300));
+        contentPanel.add(methodRows);
 
         contentPanel.add(Box.createVerticalGlue());
     }
@@ -104,7 +111,6 @@ public class StatisticsView extends AbstractEditorView
     {
         JScrollPane sp = new JScrollPane(chart);
         sp.setBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()));
-        sp.getViewport().setBackground(JStudioTheme.getBgSecondary());
         sp.getVerticalScrollBar().setUnitIncrement(16);
         sp.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         return sp;
@@ -131,75 +137,35 @@ public class StatisticsView extends AbstractEditorView
     }
 
     @Override
-    public void refresh()
+    protected void startLoading()
     {
-        if (loaded)
-        {
-            return;
-        }
-        cancelCurrentWorker();
-        loadingOverlay.showLoading("Calculating statistics...");
-
-        SwingWorker<ClassStatistics, Void> worker = new SwingWorker<>()
-        {
-            @Override
-            protected ClassStatistics doInBackground()
-            {
-                StatisticsCalculator calculator = new StatisticsCalculator();
-                return calculator.calculate(classEntry);
-            }
-
-            @Override
-            protected void done()
-            {
-                loadingOverlay.hideLoading();
-                if (isCancelled()) return;
-
-                try
-                {
-                    ClassStatistics stats = get();
-                    updateUI(stats);
-                    loaded = true;
-                }
-                catch (Exception e)
-                {
-                    showError("Error calculating statistics: " + e.getMessage());
-                }
-            }
-        };
-        currentWorker = worker;
-        worker.execute();
+        load("Calculating statistics...", load -> new ClassStatistics(classEntry), this::updateUI);
     }
 
     private void updateUI(ClassStatistics stats)
     {
-        methodCountCard.setValue(String.valueOf(stats.getMethodCount()));
+        methodCountCard.setValue(String.valueOf(stats.getMethods().size()));
         fieldCountCard.setValue(String.valueOf(stats.getFieldCount()));
-        bytecodeCard.setValue(formatBytes(stats.getTotalBytecodeSize()));
+        bytecodeCard.setValue(formatBytes(stats.getSize()));
         complexityCard.setValue(String.format("%.1f", stats.getAverageComplexity()));
 
         List<BarChart.BarEntry> sizeEntries = new ArrayList<>();
-        for (ClassStatistics.MethodSizeInfo info : stats.getMethodSizes())
+        for (MethodStatistics method : stats.getMethods())
         {
-            sizeEntries.add(new BarChart.BarEntry(info.getName(), info.getBytecodeSize()));
+            if (method.getCode() != null)
+            {
+                sizeEntries.add(new BarChart.BarEntry(method.getMethod().getName(), method.getSize()));
+            }
         }
         methodSizeChart.setData(sizeEntries);
 
         List<PieChart.PieSlice> complexitySlices = new ArrayList<>();
-        if (stats.getLowComplexityCount() > 0)
-        {
-            complexitySlices.add(new PieChart.PieSlice("Low (1-5)", stats.getLowComplexityCount(), JStudioTheme.getSuccess()));
-        }
-        if (stats.getMediumComplexityCount() > 0)
-        {
-            complexitySlices.add(new PieChart.PieSlice("Medium (6-10)", stats.getMediumComplexityCount(), JStudioTheme.getWarning()));
-        }
-        if (stats.getHighComplexityCount() > 0)
-        {
-            complexitySlices.add(new PieChart.PieSlice("High (11+)", stats.getHighComplexityCount(), JStudioTheme.getError()));
-        }
-        int totalMethods = stats.getLowComplexityCount() + stats.getMediumComplexityCount() + stats.getHighComplexityCount();
-        complexityPieChart.setCenterLabel(totalMethods + " methods");
+        addSlice(complexitySlices, "Low (1-5)", stats.countComplexity(1, 5), JStudioTheme.getSuccess());
+        addSlice(complexitySlices, "Medium (6-10)", stats.countComplexity(6, 10), JStudioTheme.getWarning());
+        addSlice(complexitySlices, "High (11+)", stats.countComplexity(11, Integer.MAX_VALUE), JStudioTheme.getError());
+        addSlice(complexitySlices, "Not measured", (int) stats.getMethods().stream().filter(MethodStatistics::isUnmeasured).count(), JStudioTheme.getTextSecondary());
+        int totalMethods = complexitySlices.stream().mapToInt(slice -> (int) slice.getValue()).sum();
+        complexityPieChart.setTitle("Complexity Distribution (" + totalMethods + (totalMethods == 1 ? " method)" : " methods)"));
         complexityPieChart.setData(complexitySlices);
 
         List<BarChart.BarEntry> opcodeEntries = new ArrayList<>();
@@ -218,9 +184,9 @@ public class StatisticsView extends AbstractEditorView
                         JStudioTheme.getTextSecondary()
                 };
 
-        Map<ClassStatistics.OpcodeCategory, Integer> distribution = stats.getOpcodeDistribution();
+        Map<OpcodeCategory, Integer> distribution = stats.getOpcodes();
         int colorIndex = 0;
-        for (ClassStatistics.OpcodeCategory category : ClassStatistics.OpcodeCategory.values())
+        for (OpcodeCategory category : OpcodeCategory.values())
         {
             int count = distribution.getOrDefault(category, 0);
             if (count > 0)
@@ -232,10 +198,35 @@ public class StatisticsView extends AbstractEditorView
         opcodeEntries.sort((a, b) -> Double.compare(b.getValue(), a.getValue()));
         opcodeChart.setData(opcodeEntries);
 
-        methodTable.setData(stats.getMethodDetails());
+        methodTable.setResults(stats.getMethods());
 
         revalidate();
         repaint();
+    }
+
+    private static void addSlice(List<PieChart.PieSlice> slices, String label, int count, Color color)
+    {
+        if (count > 0)
+        {
+            slices.add(new PieChart.PieSlice(label, count, color));
+        }
+    }
+
+    private static ResultsColumn<MethodStatistics> number(String name, ToIntFunction<MethodStatistics> number)
+    {
+        return ResultsColumn.number(name, 60, number, (cell, method) -> cell.setHorizontalAlignment(SwingConstants.TRAILING));
+    }
+
+    private static ResultsColumn<MethodStatistics> measured(String name, ToIntFunction<ComplexityMetrics> number)
+    {
+        return ResultsColumn.number(name, 60, method -> method.getComplexity() == null ? -1 : number.applyAsInt(method.getComplexity()), (cell, method) ->
+        {
+            cell.setHorizontalAlignment(SwingConstants.TRAILING);
+            if (method.getComplexity() == null)
+            {
+                cell.setText(method.isUnmeasured() ? "?" : "");
+            }
+        });
     }
 
     private String formatBytes(int bytes)
@@ -249,37 +240,5 @@ public class StatisticsView extends AbstractEditorView
             return String.format("%.1fKB", bytes / 1024.0);
         }
         return String.valueOf(bytes);
-    }
-
-    private void showError(String message)
-    {
-        ConsoleLogService.getInstance().error(message);
-        methodCountCard.setValue("?");
-        fieldCountCard.setValue("?");
-        bytecodeCard.setValue("?");
-        complexityCard.setValue("?");
-    }
-
-    @Override
-    public String getText()
-    {
-        return "// Statistics for: " + classEntry.getClassName() + "\n\n" +
-                "Methods: " + methodCountCard + "\n" +
-                "Fields: " + fieldCountCard + "\n";
-    }
-
-    @Override
-    protected void applyChildThemes()
-    {
-        setBackground(JStudioTheme.getBgTertiary());
-        contentPanel.setBackground(JStudioTheme.getBgTertiary());
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgTertiary());
-
-        methodCountCard.setAccentColor(JStudioTheme.getAccent());
-        fieldCountCard.setAccentColor(JStudioTheme.getInfo());
-        bytecodeCard.setAccentColor(JStudioTheme.getWarning());
-        complexityCard.setAccentColor(JStudioTheme.getSuccess());
-
-        repaint();
     }
 }

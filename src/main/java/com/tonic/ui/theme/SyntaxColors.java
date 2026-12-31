@@ -2,501 +2,250 @@ package com.tonic.ui.theme;
 
 import java.awt.Color;
 
-/** Static facade over the current theme's syntax highlighting colors, read from ThemeManager on every call. */
-public class SyntaxColors
+/** The colors of code. A color given to a component once follows a change of the theme. */
+public final class SyntaxColors
 {
+
+    private static final Color JAVA_KEYWORD = new ThemeColor(Theme::getJavaKeyword);
+    private static final Color JAVA_TYPE = new ThemeColor(Theme::getJavaType);
+    private static final Color JAVA_STRING = new ThemeColor(Theme::getJavaString);
+    private static final Color JAVA_NUMBER = new ThemeColor(Theme::getJavaNumber);
+    private static final Color JAVA_COMMENT = new ThemeColor(Theme::getJavaComment);
+    private static final Color JAVA_METHOD = new ThemeColor(Theme::getJavaMethod);
+    private static final Color JAVA_ANNOTATION = new ThemeColor(Theme::getJavaAnnotation);
+    private static final Color JAVA_OPERATOR = new ThemeColor(Theme::getJavaOperator);
+    private static final Color JAVA_CONSTANT = new ThemeColor(Theme::getJavaConstant);
+    private static final Color BC_LOAD = new ThemeColor(Theme::getBcLoad);
+    private static final Color BC_STORE = new ThemeColor(Theme::getBcStore);
+    private static final Color BC_INVOKE = new ThemeColor(Theme::getBcInvoke);
+    private static final Color BC_FIELD = new ThemeColor(Theme::getBcField);
+    private static final Color BC_BRANCH = new ThemeColor(Theme::getBcBranch);
+    private static final Color BC_STACK = new ThemeColor(Theme::getBcStack);
+    private static final Color BC_CONST = new ThemeColor(Theme::getBcConst);
+    private static final Color BC_RETURN = new ThemeColor(Theme::getBcReturn);
+    private static final Color BC_NEW = new ThemeColor(Theme::getBcNew);
+    private static final Color BC_ARITHMETIC = new ThemeColor(Theme::getBcArithmetic);
+    private static final Color BC_TYPE = new ThemeColor(Theme::getBcType);
+    private static final Color BC_OFFSET = new ThemeColor(Theme::getBcOffset);
+    private static final Color IR_PHI = new ThemeColor(Theme::getIrPhi);
+    private static final Color IR_BINARY_OP = new ThemeColor(Theme::getIrBinaryOp);
+    private static final Color IR_CONSTANT = new ThemeColor(Theme::getIrConstant);
+    private static final Color IR_INVOKE = new ThemeColor(Theme::getIrInvoke);
+    private static final Color IR_GET_FIELD = new ThemeColor(Theme::getIrGetField);
+    private static final Color IR_NEW = new ThemeColor(Theme::getIrNew);
+    private static final Color IR_CAST = new ThemeColor(Theme::getIrCast);
+    private static final Color IR_SSA_VALUE = new ThemeColor(Theme::getIrSsaValue);
+    private static final Color IR_TYPE = new ThemeColor(Theme::getIrType);
+    private static final Color IR_BLOCK = new ThemeColor(Theme::getIrBlock);
+    private static final Color IR_VALUE = new ThemeColor(Theme::getIrValue);
+    private static final Color IR_OPERATOR = new ThemeColor(Theme::getIrOperator);
+    private static final Color IR_CONTROL = new ThemeColor(Theme::getIrControl);
 
     private SyntaxColors()
     {
     }
 
-    /**
-     * Java source color for keywords.
-     *
-     * @return the current theme's color
-     */
+    /** @return the Java source color for keywords */
     public static Color getJavaKeyword()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getJavaKeyword();
+        return JAVA_KEYWORD;
     }
 
-    /**
-     * Java source color for type names.
-     *
-     * @return the current theme's color
-     */
+    /** @return the Java source color for type names */
     public static Color getJavaType()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getJavaType();
+        return JAVA_TYPE;
     }
 
-    /**
-     * Java source color for string literals.
-     *
-     * @return the current theme's color
-     */
+    /** @return the Java source color for string literals */
     public static Color getJavaString()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getJavaString();
+        return JAVA_STRING;
     }
 
-    /**
-     * Java source color for numeric literals.
-     *
-     * @return the current theme's color
-     */
+    /** @return the Java source color for numeric literals */
     public static Color getJavaNumber()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getJavaNumber();
+        return JAVA_NUMBER;
     }
 
-    /**
-     * Java source color for comments.
-     *
-     * @return the current theme's color
-     */
+    /** @return the Java source color for comments */
     public static Color getJavaComment()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getJavaComment();
+        return JAVA_COMMENT;
     }
 
-    /**
-     * Java source color for method names.
-     *
-     * @return the current theme's color
-     */
+    /** @return the Java source color for method names */
     public static Color getJavaMethod()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getJavaMethod();
+        return JAVA_METHOD;
     }
 
-    /**
-     * Java source color for field names.
-     *
-     * @return the current theme's color
-     */
-    public static Color getJavaField()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getJavaField();
-    }
-
-    /**
-     * Java source color for annotations.
-     *
-     * @return the current theme's color
-     */
+    /** @return the Java source color for annotations */
     public static Color getJavaAnnotation()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getJavaAnnotation();
+        return JAVA_ANNOTATION;
     }
 
-    /**
-     * Java source color for operators.
-     *
-     * @return the current theme's color
-     */
+    /** @return the Java source color for operators */
     public static Color getJavaOperator()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getJavaOperator();
+        return JAVA_OPERATOR;
     }
 
-    /**
-     * Java source color for constants.
-     *
-     * @return the current theme's color
-     */
+    /** @return the Java source color for constants */
     public static Color getJavaConstant()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getJavaConstant();
+        return JAVA_CONSTANT;
     }
 
-    /**
-     * Java source color for class names.
-     *
-     * @return the current theme's color
-     */
-    public static Color getJavaClassName()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getJavaClassName();
-    }
-
-    /**
-     * Java source color for local variables.
-     *
-     * @return the current theme's color
-     */
-    public static Color getJavaLocalVar()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getJavaLocalVar();
-    }
-
-    /**
-     * Java source color for parameters.
-     *
-     * @return the current theme's color
-     */
-    public static Color getJavaParameter()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getJavaParameter();
-    }
-
-    /**
-     * Bytecode color for load instructions.
-     *
-     * @return the current theme's color
-     */
+    /** @return the bytecode color for load instructions */
     public static Color getBcLoad()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getBcLoad();
+        return BC_LOAD;
     }
 
-    /**
-     * Bytecode color for store instructions.
-     *
-     * @return the current theme's color
-     */
+    /** @return the bytecode color for store instructions */
     public static Color getBcStore()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getBcStore();
+        return BC_STORE;
     }
 
-    /**
-     * Bytecode color for invoke instructions.
-     *
-     * @return the current theme's color
-     */
+    /** @return the bytecode color for invoke instructions */
     public static Color getBcInvoke()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getBcInvoke();
+        return BC_INVOKE;
     }
 
-    /**
-     * Bytecode color for field access instructions.
-     *
-     * @return the current theme's color
-     */
+    /** @return the bytecode color for field access instructions */
     public static Color getBcField()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getBcField();
+        return BC_FIELD;
     }
 
-    /**
-     * Bytecode color for branch instructions.
-     *
-     * @return the current theme's color
-     */
+    /** @return the bytecode color for branch instructions */
     public static Color getBcBranch()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getBcBranch();
+        return BC_BRANCH;
     }
 
-    /**
-     * Bytecode color for stack manipulation instructions.
-     *
-     * @return the current theme's color
-     */
+    /** @return the bytecode color for stack manipulation instructions */
     public static Color getBcStack()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getBcStack();
+        return BC_STACK;
     }
 
-    /**
-     * Bytecode color for constant-pushing instructions.
-     *
-     * @return the current theme's color
-     */
+    /** @return the bytecode color for constant-pushing instructions */
     public static Color getBcConst()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getBcConst();
+        return BC_CONST;
     }
 
-    /**
-     * Bytecode color for return instructions.
-     *
-     * @return the current theme's color
-     */
+    /** @return the bytecode color for return instructions */
     public static Color getBcReturn()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getBcReturn();
+        return BC_RETURN;
     }
 
-    /**
-     * Bytecode color for object and array creation instructions.
-     *
-     * @return the current theme's color
-     */
+    /** @return the bytecode color for object and array creation instructions */
     public static Color getBcNew()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getBcNew();
+        return BC_NEW;
     }
 
-    /**
-     * Bytecode color for arithmetic instructions.
-     *
-     * @return the current theme's color
-     */
+    /** @return the bytecode color for arithmetic instructions */
     public static Color getBcArithmetic()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getBcArithmetic();
+        return BC_ARITHMETIC;
     }
 
-    /**
-     * Bytecode color for type check and cast instructions.
-     *
-     * @return the current theme's color
-     */
+    /** @return the bytecode color for type check and cast instructions */
     public static Color getBcType()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getBcType();
+        return BC_TYPE;
     }
 
-    /**
-     * Bytecode color for instruction offsets.
-     *
-     * @return the current theme's color
-     */
+    /** @return the bytecode color for instruction offsets */
     public static Color getBcOffset()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getBcOffset();
+        return BC_OFFSET;
     }
 
-    /**
-     * IR color for phi instructions.
-     *
-     * @return the current theme's color
-     */
+    /** @return the IR color for phi instructions */
     public static Color getIrPhi()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getIrPhi();
+        return IR_PHI;
     }
 
-    /**
-     * IR color for binary operations.
-     *
-     * @return the current theme's color
-     */
+    /** @return the IR color for binary operations */
     public static Color getIrBinaryOp()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getIrBinaryOp();
+        return IR_BINARY_OP;
     }
 
-    /**
-     * IR color for unary operations.
-     *
-     * @return the current theme's color
-     */
-    public static Color getIrUnaryOp()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getIrUnaryOp();
-    }
-
-    /**
-     * IR color for constants.
-     *
-     * @return the current theme's color
-     */
+    /** @return the IR color for constants */
     public static Color getIrConstant()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getIrConstant();
+        return IR_CONSTANT;
     }
 
-    /**
-     * IR color for local loads.
-     *
-     * @return the current theme's color
-     */
-    public static Color getIrLoadLocal()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getIrLoadLocal();
-    }
-
-    /**
-     * IR color for local stores.
-     *
-     * @return the current theme's color
-     */
-    public static Color getIrStoreLocal()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getIrStoreLocal();
-    }
-
-    /**
-     * IR color for invocations.
-     *
-     * @return the current theme's color
-     */
+    /** @return the IR color for invocations */
     public static Color getIrInvoke()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getIrInvoke();
+        return IR_INVOKE;
     }
 
-    /**
-     * IR color for field reads.
-     *
-     * @return the current theme's color
-     */
+    /** @return the IR color for field reads */
     public static Color getIrGetField()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getIrGetField();
+        return IR_GET_FIELD;
     }
 
-    /**
-     * IR color for field writes.
-     *
-     * @return the current theme's color
-     */
-    public static Color getIrPutField()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getIrPutField();
-    }
-
-    /**
-     * IR color for conditional branches.
-     *
-     * @return the current theme's color
-     */
-    public static Color getIrBranch()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getIrBranch();
-    }
-
-    /**
-     * IR color for gotos.
-     *
-     * @return the current theme's color
-     */
-    public static Color getIrGoto()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getIrGoto();
-    }
-
-    /**
-     * IR color for returns.
-     *
-     * @return the current theme's color
-     */
-    public static Color getIrReturn()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getIrReturn();
-    }
-
-    /**
-     * IR color for allocations.
-     *
-     * @return the current theme's color
-     */
+    /** @return the IR color for allocations */
     public static Color getIrNew()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getIrNew();
+        return IR_NEW;
     }
 
-    /**
-     * IR color for array loads.
-     *
-     * @return the current theme's color
-     */
-    public static Color getIrArrayLoad()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getIrArrayLoad();
-    }
-
-    /**
-     * IR color for array stores.
-     *
-     * @return the current theme's color
-     */
-    public static Color getIrArrayStore()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getIrArrayStore();
-    }
-
-    /**
-     * IR color for casts.
-     *
-     * @return the current theme's color
-     */
+    /** @return the IR color for casts */
     public static Color getIrCast()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getIrCast();
+        return IR_CAST;
     }
 
-    /**
-     * IR color for throws.
-     *
-     * @return the current theme's color
-     */
-    public static Color getIrThrow()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getIrThrow();
-    }
-
-    /**
-     * IR color for block names.
-     *
-     * @return the current theme's color
-     */
-    public static Color getIrBlockName()
-    {
-        return ThemeManager.getInstance().getCurrentTheme().getIrBlockName();
-    }
-
-    /**
-     * IR color for SSA values.
-     *
-     * @return the current theme's color
-     */
+    /** @return the IR color for SSA values */
     public static Color getIrSsaValue()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getIrSsaValue();
+        return IR_SSA_VALUE;
     }
 
-    /**
-     * IR color for types.
-     *
-     * @return the current theme's color
-     */
+    /** @return the IR color for types */
     public static Color getIrType()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getIrType();
+        return IR_TYPE;
     }
 
-    /**
-     * IR color for block labels.
-     *
-     * @return the current theme's color
-     */
+    /** @return the IR color for block labels */
     public static Color getIrBlock()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getIrBlock();
+        return IR_BLOCK;
     }
 
-    /**
-     * IR color for values.
-     *
-     * @return the current theme's color
-     */
+    /** @return the IR color for values */
     public static Color getIrValue()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getIrValue();
+        return IR_VALUE;
     }
 
-    /**
-     * IR color for operators.
-     *
-     * @return the current theme's color
-     */
+    /** @return the IR color for operators */
     public static Color getIrOperator()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getIrOperator();
+        return IR_OPERATOR;
     }
 
-    /**
-     * IR color for control-flow instructions.
-     *
-     * @return the current theme's color
-     */
+    /** @return the IR color for control-flow instructions */
     public static Color getIrControl()
     {
-        return ThemeManager.getInstance().getCurrentTheme().getIrControl();
+        return IR_CONTROL;
     }
 }

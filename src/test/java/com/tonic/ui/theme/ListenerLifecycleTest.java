@@ -2,9 +2,10 @@ package com.tonic.ui.theme;
 
 import com.tonic.service.ProjectDatabaseService;
 import com.tonic.service.history.LocalHistoryService;
-import com.tonic.ui.core.component.ThemedJPanel;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+
+import javax.swing.JPanel;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -55,13 +56,16 @@ class ListenerLifecycleTest
     }
 
     @Test
-    @DisplayName("a themed panel listens only while displayable, once however often it is added, and again after being re-added")
-    void themedPanelListensWhileDisplayable()
+    @DisplayName("a component follows the theme only while displayable, once however often it is added, and again after being re-added")
+    void componentFollowsTheThemeWhileDisplayable()
     {
         System.setProperty("java.awt.headless", "true");
         ThemeManager mgr = ThemeManager.getInstance();
         int before = mgr.getListenerCount();
-        ThemedJPanel panel = new ThemedJPanel();
+        JPanel panel = new JPanel();
+        ThemeChanges.follow(panel, () ->
+        {
+        });
         assertEquals(before, mgr.getListenerCount());
         panel.addNotify();
         panel.addNotify();

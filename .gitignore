@@ -47,3 +47,9 @@ bin/
 /.serena/.gitignore
 /.serena/project.yml
 /.serena/
+
+### Local notes and personal IDE state ###
+/PROGRESS.md
+bugs-found.md
+/.idea/workspace.xml
+/.idea/zigbrains.xml

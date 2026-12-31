@@ -1,7 +1,5 @@
 package com.tonic.model;
 
-import com.tonic.yabr.analysis.source.decompile.DecompileResult;
-
 import java.util.Map;
 import java.util.NavigableMap;
 
@@ -77,7 +75,7 @@ public final class SourceLineMaps
      * @param oneBasedLine the 1-based source line
      * @return the method's name plus descriptor key, or null when the line is outside every method or the map is null
      */
-    public static String methodKeyForSourceLine(Map<String, DecompileResult.MethodSpan> methodSpans, int oneBasedLine)
+    public static String methodKeyForSourceLine(Map<String, LineSpan> methodSpans, int oneBasedLine)
     {
         if (methodSpans == null)
         {
@@ -85,9 +83,9 @@ public final class SourceLineMaps
         }
         String best = null;
         int bestStart = Integer.MIN_VALUE;
-        for (Map.Entry<String, DecompileResult.MethodSpan> entry : methodSpans.entrySet())
+        for (Map.Entry<String, LineSpan> entry : methodSpans.entrySet())
         {
-            DecompileResult.MethodSpan span = entry.getValue();
+            LineSpan span = entry.getValue();
             if (span != null && span.contains(oneBasedLine) && span.getStartLine() > bestStart)
             {
                 best = entry.getKey();

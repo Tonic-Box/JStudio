@@ -315,37 +315,6 @@ class FieldEntryModelTest
     }
 
     @Test
-    void testSelectedState()
-    {
-        when(fieldEntry.getName()).thenReturn("field");
-        when(fieldEntry.getDesc()).thenReturn("I");
-        when(fieldEntry.getAccess()).thenReturn(0x0001);
-
-        FieldEntryModel model = new FieldEntryModel(fieldEntry, owner);
-        assertFalse(model.isSelected());
-
-        model.setSelected(true);
-        assertTrue(model.isSelected());
-
-        model.setSelected(false);
-        assertFalse(model.isSelected());
-    }
-
-    @Test
-    void testUserNotes()
-    {
-        when(fieldEntry.getName()).thenReturn("field");
-        when(fieldEntry.getDesc()).thenReturn("I");
-        when(fieldEntry.getAccess()).thenReturn(0x0001);
-
-        FieldEntryModel model = new FieldEntryModel(fieldEntry, owner);
-        assertNull(model.getUserNotes());
-
-        model.setUserNotes("This field stores the count");
-        assertEquals("This field stores the count", model.getUserNotes());
-    }
-
-    @Test
     void testToString()
     {
         when(fieldEntry.getName()).thenReturn("counter");

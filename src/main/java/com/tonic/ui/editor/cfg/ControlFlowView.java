@@ -1,252 +1,90 @@
 package com.tonic.ui.editor.cfg;
 
-import com.tonic.yabr.parser.MethodEntry;
-import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
-import com.tonic.yabr.analysis.ssa.SSA;
-import com.tonic.ui.core.component.FilterableComboBox;
-import com.tonic.ui.editor.graph.BaseGraphView;
 import com.tonic.event.EventBus;
-
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
-import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.editor.graph.AbstractGraphView;
+import com.tonic.ui.graph.diagram.Diagram;
+import com.tonic.ui.graph.diagram.EdgeStyle;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.ssa.cfg.IRBlock;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
 
-import javax.swing.*;
-import java.awt.*;
-import java.awt.event.MouseEvent;
-import java.util.ArrayList;
-import java.util.HashMap;
+import javax.swing.ButtonGroup;
+import javax.swing.JToggleButton;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /** The control flow graph view of one chosen method, drawn with bytecode or IR in each block. */
-public class ControlFlowView extends BaseGraphView
+public class ControlFlowView extends AbstractGraphView
 {
 
-    private final CFGBuilder cfgBuilder;
-
-    private FilterableComboBox<MethodEntryModel> cfgMethodSelector;
-
-    private MethodEntryModel currentMethod;
-    private List<CFGBlock> currentBlocks;
     private boolean showIR = false;
 
     /**
-     * Creates the view and fills the method selector from the class.
+     * Creates the view.
      *
      * @param classEntry the class whose methods can be chosen
      */
     public ControlFlowView(ClassEntryModel classEntry)
     {
-        super(classEntry);
-        this.cfgBuilder = new CFGBuilder();
-        hideMethodFilter();
-        populateCFGMethodSelector();
+        super(classEntry, false);
+        JToggleButton bytecodeButton = option(new JToggleButton("Bytecode", true), () -> setShowIR(false));
+        JToggleButton irButton = option(new JToggleButton("IR"), () -> setShowIR(true));
+        ButtonGroup modes = new ButtonGroup();
+        modes.add(bytecodeButton);
+        modes.add(irButton);
+        addOptions(bytecodeButton, irButton);
+        canvas.onOpen(vertex -> EventBus.getInstance().post(new CFGBlockSelectedEvent((CFGBlockVertex) vertex)));
+    }
+
+    private void setShowIR(boolean shown)
+    {
+        showIR = shown;
+        reload();
     }
 
     @Override
-    protected void createAdditionalToolbarItems()
+    protected Drawing prepare(MethodEntryModel method)
     {
-        toolbar.add(new JLabel(" Method: "));
-        cfgMethodSelector = new FilterableComboBox<>(m -> m.getName() + m.getMethodEntry().getDesc());
-        cfgMethodSelector.setFont(JStudioTheme.getCodeFont(11));
-        cfgMethodSelector.setMaximumSize(new Dimension(250, 25));
-        cfgMethodSelector.setPreferredSize(new Dimension(200, 25));
-        cfgMethodSelector.addActionListener(e -> onCFGMethodSelected());
-        toolbar.add(cfgMethodSelector);
-
-        toolbar.addSeparator();
-
-        ButtonGroup modeGroup = new ButtonGroup();
-        JToggleButton bytecodeToggle = new JToggleButton("Bytecode", true);
-        bytecodeToggle.setFont(JStudioTheme.getCodeFont(11));
-        bytecodeToggle.addActionListener(e ->
-        {
-            showIR = false;
-            if (currentBlocks != null)
-            {
-                rebuildGraphInternal();
-            }
-        });
-        modeGroup.add(bytecodeToggle);
-        toolbar.add(bytecodeToggle);
-
-        JToggleButton irToggle = new JToggleButton("IR");
-        irToggle.setFont(JStudioTheme.getCodeFont(11));
-        irToggle.addActionListener(e ->
-        {
-            showIR = true;
-            if (currentBlocks != null)
-            {
-                rebuildGraphInternal();
-            }
-        });
-        modeGroup.add(irToggle);
-        toolbar.add(irToggle);
-
-        toolbar.addSeparator();
+        boolean withIR = showIR;
+        return diagram -> draw(method, withIR, diagram);
     }
 
-    private void populateCFGMethodSelector()
+    private String draw(MethodEntryModel method, boolean withIR, Diagram diagram)
     {
-        List<MethodEntryModel> methods = new ArrayList<>();
-        for (MethodEntryModel method : classEntry.getMethods())
+        List<CFGBlock> blocks = new CFGBuilder().buildCFG(method.getMethodEntry());
+        IRMethod body = withIR ? new SSA(classEntry.getClassFile().getConstPool()).lift(method.getMethodEntry()) : null;
+        Map<CFGBlock, CFGBlockVertex> vertices = blocks.stream().collect(Collectors.toMap(Function.identity(), block -> new CFGBlockVertex(block, withIR, body == null ? null : irOf(block, body))));
+
+        diagram.addVertices(blocks.stream().map(vertices::get).collect(Collectors.toList()), new CFGBlockVertexRenderer());
+        for (CFGBlock block : blocks)
         {
-            if (method.getMethodEntry().getCodeAttribute() != null)
+            for (CFGEdge edge : block.getOutEdges())
             {
-                methods.add(method);
+                diagram.addEdge(vertices.get(block), vertices.get(edge.getTarget()), "", EdgeStyle.of(edge.getType().getColor()));
             }
         }
-        cfgMethodSelector.setAllItems(methods);
+        return new CFGDOTExporter().export(blocks, method.getName() + method.getMethodEntry().getDesc());
     }
 
-    private void onCFGMethodSelected()
+    private static IRBlock irOf(CFGBlock block, IRMethod body)
     {
-        if (cfgMethodSelector.isFiltering()) return;
-        Object selected = cfgMethodSelector.getSelectedItem();
-        if (!(selected instanceof MethodEntryModel))
+        IRBlock inside = null;
+        for (IRBlock candidate : body.getBlocks())
         {
-            return;
-        }
-        currentMethod = (MethodEntryModel) selected;
-        loaded = false;
-        refresh();
-    }
-
-    @Override
-    protected void prepareGraphData()
-    {
-        currentBlocks = null;
-        if (currentMethod != null)
-        {
-            currentBlocks = cfgBuilder.buildCFG(currentMethod.getMethodEntry());
-        }
-    }
-
-    @Override
-    protected void rebuildGraph()
-    {
-        rebuildGraphInternal();
-    }
-
-    private IRMethod liftForLabels(MethodEntry method)
-    {
-        if (method.getCodeAttribute() == null)
-        {
-            return null;
-        }
-        try
-        {
-            return new SSA(classEntry.getClassFile().getConstPool()).lift(method);
-        }
-        catch (RuntimeException e)
-        {
-            return null;
-        }
-    }
-
-    private void rebuildGraphInternal()
-    {
-        clearGraph();
-
-        if (currentBlocks == null || currentBlocks.isEmpty())
-        {
-            return;
-        }
-
-        graph.getModel().beginUpdate();
-        try
-        {
-            Map<CFGBlock, Object> cellMap = new HashMap<>();
-            Object parent = graph.getDefaultParent();
-            IRMethod irMethod = showIR ? liftForLabels(currentMethod.getMethodEntry()) : null;
-
-            for (CFGBlock block : currentBlocks)
+            int offset = candidate.getBytecodeOffset();
+            if (offset == block.getStartOffset())
             {
-                CFGBlockVertex vertex = new CFGBlockVertex(block, currentMethod.getMethodEntry(), showIR, irMethod);
-
-                String style = getBlockStyle(block);
-                Object cell = graph.insertVertex(parent, null, vertex, 0, 0, 150, 60, style);
-                graph.updateCellSize(cell);
-                cellMap.put(block, cell);
+                return candidate;
             }
-
-            for (CFGBlock block : currentBlocks)
+            if (inside == null && offset > block.getStartOffset() && offset < block.getEndOffset())
             {
-                Object source = cellMap.get(block);
-                for (CFGEdge edge : block.getOutEdges())
-                {
-                    Object target = cellMap.get(edge.getTarget());
-                    if (target != null)
-                    {
-                        String edgeStyle = "strokeColor=" + edge.getType().getColor();
-                        graph.insertEdge(parent, null, null, source, target, edgeStyle);
-                    }
-                }
-            }
-
-            applyHierarchicalLayout();
-        }
-        finally
-        {
-            graph.getModel().endUpdate();
-        }
-    }
-
-    private String getBlockStyle(CFGBlock block)
-    {
-        if (block.getStartOffset() == 0)
-        {
-            return "ENTRY";
-        }
-        else if (block.isExceptionHandler())
-        {
-            return "HANDLER";
-        }
-        return "BLOCK";
-    }
-
-    @Override
-    protected void handleDoubleClick(MouseEvent e)
-    {
-        Object cell = graphComponent.getCellAt(e.getX(), e.getY());
-        if (cell != null)
-        {
-            Object value = graph.getModel().getValue(cell);
-            if (value instanceof CFGBlockVertex)
-            {
-                CFGBlockVertex vertex = (CFGBlockVertex) value;
-                EventBus.getInstance().post(new CFGBlockSelectedEvent(vertex));
+                inside = candidate;
             }
         }
-    }
-
-    @Override
-    protected String generateDOT()
-    {
-        if (currentBlocks == null || currentBlocks.isEmpty())
-        {
-            return "// No CFG data available\n// Select a method to build the graph";
-        }
-
-        String methodName = currentMethod != null
-                ? currentMethod.getName() + currentMethod.getMethodEntry().getDesc()
-                : null;
-
-        CFGDOTExporter exporter = new CFGDOTExporter();
-        return exporter.export(currentBlocks, methodName);
-    }
-
-    @Override
-    public void refresh()
-    {
-        if (!loaded && cfgMethodSelector.getItemCount() > 0 && currentMethod == null)
-        {
-            cfgMethodSelector.setSelectedIndex(0);
-        }
-        else
-        {
-            super.refresh();
-        }
+        return inside;
     }
 }

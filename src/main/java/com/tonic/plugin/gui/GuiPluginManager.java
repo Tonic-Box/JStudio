@@ -2,20 +2,32 @@ package com.tonic.plugin.gui;
 
 import com.tonic.plugin.api.Plugin;
 import com.tonic.plugin.api.PluginInfo;
+import com.tonic.plugin.api.PluginLogger;
 import com.tonic.plugin.api.ui.Registration;
 import com.tonic.plugin.api.ui.UiPlugin;
-import com.tonic.plugin.context.LiveGuiPluginContext;
+import com.tonic.plugin.context.MapPluginConfig;
+import com.tonic.plugin.context.PluginContextImpl;
+import com.tonic.plugin.context.PluginLoggerImpl;
 import com.tonic.plugin.loader.JarPluginScanner;
+import com.tonic.service.ConsoleLogService;
+import com.tonic.service.ProjectService;
 import com.tonic.ui.MainFrame;
+import com.tonic.ui.core.SwingWorkers;
+import com.tonic.util.Failures;
+import com.tonic.util.JStudioPaths;
 import com.tonic.util.Settings;
 
-import javax.swing.SwingUtilities;
 import java.io.File;
-import java.net.URLClassLoader;
+import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.stream.Collectors;
 
 /** The singleton that loads, activates and manages GUI plugins from ~/.jstudio/plugins, with one class loader per jar; discovery runs off the EDT and everything else on it. */
 public final class GuiPluginManager
@@ -43,7 +55,7 @@ public final class GuiPluginManager
      */
     public File pluginsDir()
     {
-        File dir = new File(System.getProperty("user.home"), ".jstudio" + File.separator + "plugins");
+        File dir = JStudioPaths.pluginsDir().toFile();
         if (!dir.exists())
         {
             dir.mkdirs();
@@ -62,7 +74,7 @@ public final class GuiPluginManager
     }
 
     /**
-     * Scans the plugin jars on a background thread, then registers and activates the plugins on the EDT; later calls do nothing and nothing is thrown to the caller.
+     * Reads the plugin jars on a background thread, then registers and activates the plugins on the EDT; later calls do nothing.
      *
      * @param mainFrame the main window the plugins contribute to
      */
@@ -73,35 +85,15 @@ public final class GuiPluginManager
             return;
         }
         this.frame = mainFrame;
-        Thread loader = new Thread(() ->
+        scan(this::discover, () ->
         {
-            List<ScannedJar> scanned = discover();
-            SwingUtilities.invokeLater(() -> activateAll(scanned));
-        }, "jstudio-plugin-loader");
-        loader.setDaemon(true);
-        loader.start();
+        });
     }
 
     /** Tears down every enabled plugin and closes every class loader; called on the EDT at exit. */
     public void shutdown()
     {
-        Set<URLClassLoader> loaders = new HashSet<>();
-        for (LoadedPlugin lp : loaded)
-        {
-            if (lp.state == LoadedPlugin.State.ENABLED)
-            {
-                teardown(lp);
-            }
-            if (lp.loader != null)
-            {
-                loaders.add(lp.loader);
-            }
-        }
-        loaded.clear();
-        for (URLClassLoader l : loaders)
-        {
-            JarPluginScanner.closeQuietly(l);
-        }
+        unload(new ArrayList<>(loaded));
     }
 
     /**
@@ -142,158 +134,116 @@ public final class GuiPluginManager
     }
 
     /**
-     * Tears down every plugin from the same jar, closes its class loader and rescans the jar from disk; call on the EDT.
+     * Tears down every plugin from the same jar, closes its class loader and reads the jar again on a background thread; call on the EDT.
      *
      * @param lp a plugin from the jar to reload
+     * @param done called on the EDT once the plugins are back
      */
-    public void reload(LoadedPlugin lp)
+    public void reload(LoadedPlugin lp, Runnable done)
     {
-        reloadJar(lp.jar);
+        File jar = lp.jar;
+        unload(loaded.stream().filter(plugin -> plugin.jar.equals(jar)).collect(Collectors.toList()));
+        scan(() -> List.of(new ScannedJar(jar)), done);
     }
 
-    /** Tears everything down, closes all class loaders and rescans the plugins directory, on the calling thread, which should be the EDT. */
-    public void reloadAll()
+    /**
+     * Tears everything down, closes all class loaders and reads the plugins directory again on a background thread; call on the EDT.
+     *
+     * @param done called on the EDT once the plugins are back
+     */
+    public void reloadAll(Runnable done)
     {
-        Set<URLClassLoader> loaders = new HashSet<>();
-        for (LoadedPlugin lp : loaded)
+        unload(new ArrayList<>(loaded));
+        scan(this::discover, done);
+    }
+
+    private void scan(Callable<List<ScannedJar>> work, Runnable done)
+    {
+        SwingWorkers.run(work, scanned ->
+        {
+            scanned.forEach(this::register);
+            done.run();
+        }, failure ->
+        {
+            ConsoleLogService.getInstance().error("The plugins could not be read", failure);
+            done.run();
+        });
+    }
+
+    private void unload(List<LoadedPlugin> plugins)
+    {
+        for (LoadedPlugin lp : plugins)
         {
             if (lp.state == LoadedPlugin.State.ENABLED)
             {
                 teardown(lp);
             }
-            if (lp.loader != null)
-            {
-                loaders.add(lp.loader);
-            }
         }
-        loaded.clear();
-        for (URLClassLoader l : loaders)
-        {
-            JarPluginScanner.closeQuietly(l);
-        }
-        activateAll(discover());
-    }
-
-    private void reloadJar(File jar)
-    {
-        List<LoadedPlugin> fromJar = new ArrayList<>();
-        for (LoadedPlugin lp : loaded)
-        {
-            if (lp.jar.equals(jar))
-            {
-                fromJar.add(lp);
-            }
-        }
-        URLClassLoader loaderToClose = null;
-        for (LoadedPlugin lp : fromJar)
-        {
-            if (lp.state == LoadedPlugin.State.ENABLED)
-            {
-                teardown(lp);
-            }
-            if (lp.loader != null)
-            {
-                loaderToClose = lp.loader;
-            }
-        }
-        loaded.removeAll(fromJar);
-        if (loaderToClose != null)
-        {
-            JarPluginScanner.closeQuietly(loaderToClose);
-        }
-        registerScanned(scanJar(jar));
+        loaded.removeAll(plugins);
+        plugins.stream().map(lp -> lp.loader).filter(Objects::nonNull).distinct().forEach(JarPluginScanner::closeQuietly);
     }
 
     private List<ScannedJar> discover()
     {
-        List<ScannedJar> result = new ArrayList<>();
-        File[] jars = pluginsDir().listFiles((d, n) -> n.toLowerCase().endsWith(".jar"));
-        if (jars != null)
-        {
-            for (File jar : jars)
-            {
-                result.add(scanJar(jar));
-            }
-        }
-        return result;
+        File[] jars = pluginsDir().listFiles((folder, name) -> name.toLowerCase(Locale.ROOT).endsWith(".jar"));
+        return jars == null ? List.of() : Arrays.stream(jars).sorted().map(ScannedJar::new).collect(Collectors.toList());
     }
 
-    private ScannedJar scanJar(File jar)
+    private void register(ScannedJar scanned)
     {
-        ScannedJar scanned = new ScannedJar(jar);
-        try
+        unload(loaded.stream().filter(plugin -> plugin.jar.equals(scanned.jar)).collect(Collectors.toList()));
+        if (scanned.result == null)
         {
-            JarPluginScanner.ScanResult result = JarPluginScanner.scan(jar, getClass().getClassLoader());
-            scanned.loader = result.loader;
-            scanned.plugins = result.plugins;
-        }
-        catch (Throwable t)
-        {
-            scanned.error = t;
-        }
-        return scanned;
-    }
-
-    private void activateAll(List<ScannedJar> scanned)
-    {
-        for (ScannedJar jar : scanned)
-        {
-            registerScanned(jar);
-        }
-    }
-
-    private void registerScanned(ScannedJar scanned)
-    {
-        if (scanned.error != null)
-        {
-            LoadedPlugin lp = new LoadedPlugin(scanned.jar, jarInfo(scanned.jar), null, null, LoadedPlugin.State.ERROR);
-            lp.error = scanned.error;
-            loaded.add(lp);
+            loaded.add(failed(scanned, scanned.jar.getName(), scanned.failure));
             return;
         }
-        if (scanned.plugins == null || scanned.plugins.isEmpty())
+        scanned.result.getFailures().forEach((className, failure) -> loaded.add(failed(scanned, className, failure)));
+        if (scanned.result.getPlugins().isEmpty() && scanned.result.getFailures().isEmpty())
         {
-            if (scanned.loader != null)
-            {
-                JarPluginScanner.closeQuietly(scanned.loader);
-            }
-            return;
+            JarPluginScanner.closeQuietly(scanned.result.getLoader());
+            loaded.add(failed(scanned, scanned.jar.getName(), new IOException("This jar has no class that is marked with @JStudioPlugin.")));
         }
-
-        Set<String> disabled = Settings.getInstance().getDisabledPlugins();
-        for (Plugin plugin : scanned.plugins)
+        for (Plugin plugin : scanned.result.getPlugins())
         {
             try
             {
-                PluginInfo info = plugin.getInfo();
-                if (!(plugin instanceof UiPlugin))
-                {
-                    loaded.add(new LoadedPlugin(scanned.jar, info, scanned.loader, plugin, LoadedPlugin.State.NOT_UI));
-                    continue;
-                }
-                LoadedPlugin lp = new LoadedPlugin(scanned.jar, info, scanned.loader, plugin, LoadedPlugin.State.DISABLED);
-                loaded.add(lp);
-                if (!disabled.contains(info.getId()))
-                {
-                    activate(lp);
-                }
+                register(scanned, plugin, plugin.getInfo());
             }
             catch (Throwable t)
             {
-                LoadedPlugin lp = new LoadedPlugin(scanned.jar, jarInfo(scanned.jar), scanned.loader, plugin, LoadedPlugin.State.ERROR);
-                lp.error = t;
-                loaded.add(lp);
+                loaded.add(failed(scanned, plugin.getClass().getName(), t));
             }
         }
+    }
+
+    private void register(ScannedJar scanned, Plugin plugin, PluginInfo info)
+    {
+        boolean hasUi = plugin instanceof UiPlugin;
+        LoadedPlugin lp = new LoadedPlugin(scanned.jar, info, scanned.result.getLoader(), plugin, hasUi ? LoadedPlugin.State.DISABLED : LoadedPlugin.State.NOT_UI);
+        loaded.add(lp);
+        if (hasUi && !Settings.getInstance().getDisabledPlugins().contains(info.getId()))
+        {
+            activate(lp);
+        }
+    }
+
+    private static LoadedPlugin failed(ScannedJar scanned, String name, Throwable failure)
+    {
+        PluginInfo info = PluginInfo.builder().name(name).version("").build();
+        LoadedPlugin lp = new LoadedPlugin(scanned.jar, info, scanned.result == null ? null : scanned.result.getLoader(), null, LoadedPlugin.State.ERROR);
+        lp.error = failure;
+        ConsoleLogService.getInstance().error("The plugin " + name + " of " + scanned.jar.getName() + " could not be loaded: " + Failures.describe(failure));
+        return lp;
     }
 
     private void activate(LoadedPlugin lp)
     {
         lp.contributions.clear();
-        LiveGuiPluginContext context = new LiveGuiPluginContext(lp.info.getName(), lp.info.getId());
-        context.setExportDir(new File(new File(pluginsDir(), lp.info.getId()), "export"));
-        JStudioHostImpl host = new JStudioHostImpl(frame, lp.info, context, lp.contributions);
-        lp.host = host;
+        PluginInfo info = lp.info;
+        PluginLogger logger = new PluginLoggerImpl(info.getName(), ConsoleLogService.getInstance()::log, false);
+        File exportDir = new File(new File(pluginsDir(), info.getId()), "export");
+        PluginContextImpl context = new PluginContextImpl(info.getId(), ProjectService.getInstance()::getCurrentProject, logger, MapPluginConfig.load(info.getId(), Map.of()), exportDir);
+        JStudioHostImpl host = new JStudioHostImpl(frame, info, context, lp.contributions);
         try
         {
             lp.plugin.init(context);
@@ -305,6 +255,7 @@ public final class GuiPluginManager
         {
             lp.state = LoadedPlugin.State.ERROR;
             lp.error = t;
+            ConsoleLogService.getInstance().error("The plugin " + info.getName() + " could not be started", t);
             teardown(lp);
         }
     }
@@ -318,8 +269,9 @@ public final class GuiPluginManager
             {
                 regs.get(i).remove();
             }
-            catch (Throwable ignored)
+            catch (Throwable t)
             {
+                ConsoleLogService.getInstance().error("The plugin " + lp.info.getName() + " could not be unloaded cleanly", t);
             }
         }
         regs.clear();
@@ -329,27 +281,30 @@ public final class GuiPluginManager
             {
                 lp.plugin.dispose();
             }
-            catch (Throwable ignored)
+            catch (Throwable t)
             {
+                ConsoleLogService.getInstance().error("The plugin " + lp.info.getName() + " could not be unloaded cleanly", t);
             }
         }
     }
 
-    private static PluginInfo jarInfo(File jar)
-    {
-        return PluginInfo.builder().name(jar.getName()).version("").build();
-    }
-
     private static final class ScannedJar
     {
-        final File jar;
-        URLClassLoader loader;
-        List<Plugin> plugins;
-        Throwable error;
+        private final File jar;
+        private JarPluginScanner.ScanResult result;
+        private Throwable failure;
 
-        ScannedJar(File jar)
+        private ScannedJar(File jar)
         {
             this.jar = jar;
+            try
+            {
+                result = JarPluginScanner.scan(jar, GuiPluginManager.class.getClassLoader());
+            }
+            catch (IOException | RuntimeException | LinkageError e)
+            {
+                failure = e;
+            }
         }
     }
 }

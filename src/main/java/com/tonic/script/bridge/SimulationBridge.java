@@ -1,594 +1,217 @@
 package com.tonic.script.bridge;
 
-import com.tonic.yabr.analysis.ssa.SSA;
-import com.tonic.yabr.analysis.ssa.cfg.IRBlock;
-import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
-import com.tonic.yabr.analysis.ssa.ir.*;
-import com.tonic.yabr.analysis.ssa.value.*;
-import com.tonic.yabr.parser.MethodEntry;
-import com.tonic.model.ClassEntryModel;
-import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
+import com.tonic.script.engine.ScriptException;
 import com.tonic.script.engine.ScriptFunction;
-import com.tonic.script.engine.ScriptInterpreter;
+import com.tonic.script.engine.ScriptObject;
 import com.tonic.script.engine.ScriptValue;
+import com.tonic.yabr.analysis.simulation.core.SimulationContext;
+import com.tonic.yabr.analysis.simulation.core.SimulationEngine;
+import com.tonic.yabr.analysis.simulation.core.SimulationState;
+import com.tonic.yabr.analysis.simulation.listener.SimulationListener;
+import com.tonic.yabr.analysis.simulation.state.SimValue;
+import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
+import com.tonic.yabr.analysis.ssa.ir.BranchInstruction;
+import com.tonic.yabr.analysis.ssa.ir.FieldAccessInstruction;
+import com.tonic.yabr.analysis.ssa.ir.IRInstruction;
+import com.tonic.yabr.analysis.ssa.ir.InvokeInstruction;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
-import java.util.*;
-import java.util.function.Consumer;
-
-/** The simulation script global: loads a method's IR and steps through it with script callbacks on instructions, invokes, field access and branches. */
-public class SimulationBridge
+/** Works out for scripts what a method computes, for all its runs at once and without running it. Scripts then go through the instructions some run can reach. */
+public final class SimulationBridge extends AbstractBridge
 {
 
-    private final ScriptInterpreter interpreter;
-    private final ProjectModel projectModel;
-    private Consumer<String> logCallback;
+    private static final Map<String, Predicate<IRInstruction>> EVENTS = new LinkedHashMap<>();
 
-    private IRMethod currentMethod;
-    private IRBlock currentBlock;
-    private int currentInstrIndex;
-    private final Map<Integer, ScriptValue> abstractState = new HashMap<>();
-    private final List<ScriptFunction> onInstructionCallbacks = new ArrayList<>();
-    private final List<ScriptFunction> onInvokeCallbacks = new ArrayList<>();
-    private final List<ScriptFunction> onFieldReadCallbacks = new ArrayList<>();
-    private final List<ScriptFunction> onFieldWriteCallbacks = new ArrayList<>();
-    private final List<ScriptFunction> onBranchCallbacks = new ArrayList<>();
-    private boolean stopped = false;
+    static
+    {
+        EVENTS.put("onInstruction", instruction -> true);
+        EVENTS.put("onInvoke", InvokeInstruction.class::isInstance);
+        EVENTS.put("onFieldRead", instruction -> instruction instanceof FieldAccessInstruction && ((FieldAccessInstruction) instruction).isLoad());
+        EVENTS.put("onFieldWrite", instruction -> instruction instanceof FieldAccessInstruction && ((FieldAccessInstruction) instruction).isStore());
+        EVENTS.put("onBranch", BranchInstruction.class::isInstance);
+    }
+
+    private final ProjectModel project;
+    private final ProjectReferences references;
+    private final Map<String, List<ScriptFunction>> handlers = new HashMap<>();
+    private IRMethod method;
+    private List<Step> steps = List.of();
+    private int position;
+    private boolean stopped;
 
     /**
-     * Creates a bridge with no method loaded.
+     * Creates the bridge.
      *
-     * @param interpreter the interpreter that runs script callbacks
-     * @param projectModel the project whose methods are simulated
+     * @param project the project
      */
-    public SimulationBridge(ScriptInterpreter interpreter, ProjectModel projectModel)
+    public SimulationBridge(ProjectModel project)
     {
-        this.interpreter = interpreter;
-        this.projectModel = projectModel;
+        super("simulation");
+        this.project = project;
+        this.references = new ProjectReferences(project);
     }
 
-    /**
-     * Sets where the bridge's log messages go.
-     *
-     * @param callback receives each log message, or null to drop them
-     */
-    public void setLogCallback(Consumer<String> callback)
+    private static final class Step
     {
-        this.logCallback = callback;
-    }
 
-    private void log(String message)
-    {
-        if (logCallback != null)
+        private final IRInstruction instruction;
+        private final int index;
+        private final SimValue value;
+        private final Boolean outcome;
+
+        private Step(IRInstruction instruction, int index, SimValue value, Boolean outcome)
         {
-            logCallback.accept(message);
+            this.instruction = instruction;
+            this.index = index;
+            this.value = value;
+            this.outcome = outcome;
         }
-    }
 
-    /**
-     * Builds the simulation script object: load, run, step and stop, event callbacks, and state inspection.
-     *
-     * @return the object, ready to bind as a global
-     */
-    public ScriptValue createSimulationObject()
-    {
-        Map<String, ScriptValue> props = new HashMap<>();
-
-        props.put("load", ScriptValue.function(ScriptFunction.native1("load", this::loadMethod)));
-
-        props.put("run", ScriptValue.function(ScriptFunction.native0("run", this::runSimulation)));
-
-        props.put("step", ScriptValue.function(ScriptFunction.native0("step", this::stepInstruction)));
-
-        props.put("stop", ScriptValue.function(ScriptFunction.native0("stop", this::stopSimulation)));
-
-        props.put("reset", ScriptValue.function(ScriptFunction.native0("reset", this::resetSimulation)));
-
-        props.put("onInstruction", ScriptValue.function(ScriptFunction.native1("onInstruction", this::registerInstructionCallback)));
-
-        props.put("onInvoke", ScriptValue.function(ScriptFunction.native1("onInvoke", this::registerInvokeCallback)));
-
-        props.put("onFieldRead", ScriptValue.function(ScriptFunction.native1("onFieldRead", this::registerFieldReadCallback)));
-
-        props.put("onFieldWrite", ScriptValue.function(ScriptFunction.native1("onFieldWrite", this::registerFieldWriteCallback)));
-
-        props.put("onBranch", ScriptValue.function(ScriptFunction.native1("onBranch", this::registerBranchCallback)));
-
-        props.put("getState", ScriptValue.function(ScriptFunction.native0("getState", this::getState)));
-
-        props.put("setState", ScriptValue.function(ScriptFunction.native2("setState", this::setState)));
-
-        props.put("getCurrentBlock", ScriptValue.function(ScriptFunction.native0("getCurrentBlock", this::getCurrentBlock)));
-
-        props.put("getCurrentInstruction", ScriptValue.function(ScriptFunction.native0("getCurrentInstruction", this::getCurrentInstruction)));
-
-        props.put("getBlocks", ScriptValue.function(ScriptFunction.native0("getBlocks", this::getBlocks)));
-
-        props.put("clearCallbacks", ScriptValue.function(ScriptFunction.native0("clearCallbacks", this::clearCallbacks)));
-
-        props.put("trace", ScriptValue.function(ScriptFunction.native0("trace", this::collectTrace)));
-
-        return ScriptValue.object(props);
-    }
-
-    private ScriptValue loadMethod(ScriptValue methodRef)
-    {
-        String className;
-        String methodName;
-        String methodDesc = null;
-
-        if (methodRef.isString())
+        private ScriptObject wrap()
         {
-            String s = methodRef.asString();
-            int dotIdx = s.lastIndexOf('.');
-            if (dotIdx > 0)
+            ScriptObject object = IrNodes.wrap(instruction).value("instrIndex", index).value("known", valueOf(value));
+            if (instruction instanceof BranchInstruction)
             {
-                className = s.substring(0, dotIdx).replace('.', '/');
-                String rest = s.substring(dotIdx + 1);
-                int parenIdx = rest.indexOf('(');
-                if (parenIdx > 0)
-                {
-                    methodName = rest.substring(0, parenIdx);
-                    methodDesc = rest.substring(parenIdx);
-                }
-                else
-                {
-                    methodName = rest;
-                }
+                object.value("taken", outcome);
             }
-            else
-            {
-                log("Invalid method reference: " + s);
-                return ScriptValue.bool(false);
-            }
-        }
-        else if (methodRef.isObject())
-        {
-            Map<String, ScriptValue> obj = methodRef.asObject();
-            className = obj.containsKey("className") ? obj.get("className").asString() : null;
-            methodName = obj.containsKey("name") ? obj.get("name").asString() : null;
-            methodDesc = obj.containsKey("desc") ? obj.get("desc").asString() : null;
-        }
-        else
-        {
-            log("Invalid method reference type");
-            return ScriptValue.bool(false);
-        }
-
-        if (className == null || methodName == null)
-        {
-            log("Missing class or method name");
-            return ScriptValue.bool(false);
-        }
-
-        ClassEntryModel classEntry = projectModel.findClassByName(className);
-        if (classEntry == null)
-        {
-            log("Class not found: " + className);
-            return ScriptValue.bool(false);
-        }
-
-        MethodEntry targetMethod = null;
-        for (MethodEntryModel mm : classEntry.getMethods())
-        {
-            MethodEntry m = mm.getMethodEntry();
-            if (m.getName().equals(methodName))
-            {
-                if (methodDesc == null || m.getDesc().equals(methodDesc))
-                {
-                    targetMethod = m;
-                    break;
-                }
-            }
-        }
-
-        if (targetMethod == null || targetMethod.getCodeAttribute() == null)
-        {
-            log("Method not found or has no code: " + methodName);
-            return ScriptValue.bool(false);
-        }
-
-        try
-        {
-            SSA ssa = new SSA(classEntry.getClassFile().getConstPool());
-            currentMethod = ssa.lift(targetMethod);
-
-            if (currentMethod == null || currentMethod.getEntryBlock() == null)
-            {
-                log("Failed to lift method to IR");
-                return ScriptValue.bool(false);
-            }
-
-            resetSimulation();
-            log("Loaded method for simulation: " + methodName);
-            return ScriptValue.bool(true);
-        }
-        catch (Exception e)
-        {
-            log("Error loading method: " + e.getMessage());
-            return ScriptValue.bool(false);
+            return object;
         }
     }
 
-    private ScriptValue runSimulation()
+    private static final class Recorder implements SimulationListener
     {
-        if (currentMethod == null)
+
+        private final List<Step> steps = new ArrayList<>();
+        private Boolean outcome;
+
+        @Override
+        public void onBranch(BranchInstruction branch, Boolean taken, SimulationState state)
         {
-            log("No method loaded");
-            return ScriptValue.bool(false);
+            outcome = taken;
         }
 
+        @Override
+        public void onAfterInstruction(IRInstruction instruction, SimulationState before, SimulationState after)
+        {
+            steps.add(new Step(instruction, before.getInstructionIndex(), after == null || instruction.getResult() == null ? null : after.getResult(), outcome));
+            outcome = null;
+        }
+    }
+
+    @Override
+    protected void addMembers(ScriptObject object)
+    {
+        object.function("load", this::load);
+        object.function("run", this::run);
+        object.function("step", this::step);
+        object.function("stop", () ->
+        {
+            stopped = true;
+            return null;
+        });
+        object.function("reset", () ->
+        {
+            position = 0;
+            return null;
+        });
+        for (String event : EVENTS.keySet())
+        {
+            object.function(event, handler ->
+            {
+                handlers.computeIfAbsent(event, k -> new ArrayList<>()).add(handler.asFunction());
+                return null;
+            });
+        }
+        object.function("clearCallbacks", () ->
+        {
+            handlers.clear();
+            return null;
+        });
+        object.function("getState", this::getState);
+        object.function("getBlocks", () -> method().getBlocks().stream().map(IrNodes::wrap).collect(Collectors.toList()));
+        object.function("getCurrentBlock", () -> position < steps.size() ? IrNodes.wrap(steps.get(position).instruction.getBlock()).value("currentIndex", steps.get(position).index) : null);
+        object.function("getCurrentInstruction", () -> position < steps.size() ? steps.get(position).wrap() : null);
+        object.function("trace", () -> method() == null ? null : steps.stream().map(step -> new ScriptObject().value("blockId", step.instruction.getBlock().getId()).value("instrIndex", step.index).value("instruction", step.wrap())).collect(Collectors.toList()));
+    }
+
+    private IRMethod method()
+    {
+        if (method == null)
+        {
+            throw new ScriptException("Call simulation.load with a method first");
+        }
+        return method;
+    }
+
+    private boolean load(ScriptValue wanted)
+    {
+        method = references.lift(wanted);
+        Recorder recorder = new Recorder();
+        new SimulationEngine(SimulationContext.defaults().withClassPool(project.getClassPool())).addListener(recorder).simulate(method);
+        steps = recorder.steps;
+        position = 0;
+        return true;
+    }
+
+    private int run()
+    {
+        method();
         stopped = false;
-        int stepCount = 0;
-        int maxSteps = 10000;
-
-        while (!stopped && currentBlock != null && stepCount < maxSteps)
+        int start = position;
+        while (!stopped && step())
         {
-            stepInstruction();
-            stepCount++;
+            continue;
         }
-
-        log("Simulation completed: " + stepCount + " steps");
-        return ScriptValue.number(stepCount);
+        return position - start;
     }
 
-    private ScriptValue stepInstruction()
+    private boolean step()
     {
-        if (currentMethod == null || currentBlock == null)
+        method();
+        if (position == steps.size())
         {
-            return ScriptValue.bool(false);
+            return false;
         }
 
-        List<IRInstruction> instructions = currentBlock.getInstructions();
-        if (currentInstrIndex >= instructions.size())
+        Step step = steps.get(position);
+        ScriptObject shown = step.wrap();
+        EVENTS.forEach((event, wanted) ->
         {
-            advanceToNextBlock();
-            return ScriptValue.bool(currentBlock != null);
-        }
-
-        IRInstruction instr = instructions.get(currentInstrIndex);
-        processInstruction(instr);
-        currentInstrIndex++;
-
-        if (currentInstrIndex >= instructions.size())
-        {
-            advanceToNextBlock();
-        }
-
-        return ScriptValue.bool(true);
-    }
-
-    private void processInstruction(IRInstruction instr)
-    {
-        ScriptValue instrWrapper = wrapInstruction(instr);
-
-        for (ScriptFunction callback : onInstructionCallbacks)
-        {
-            callCallback(callback, instrWrapper);
-        }
-
-        if (instr instanceof InvokeInstruction)
-        {
-            for (ScriptFunction callback : onInvokeCallbacks)
+            for (ScriptFunction handler : wanted.test(step.instruction) ? List.copyOf(handlers.getOrDefault(event, List.of())) : List.<ScriptFunction>of())
             {
-                callCallback(callback, instrWrapper);
+                ScriptValue goOn = handler.callWith(shown);
+                stopped |= goOn.isBoolean() && !goOn.asBoolean();
             }
-        }
-        else if (instr instanceof FieldAccessInstruction)
-        {
-            FieldAccessInstruction field = (FieldAccessInstruction) instr;
-            if (field.isLoad())
-            {
-                for (ScriptFunction callback : onFieldReadCallbacks)
-                {
-                    callCallback(callback, instrWrapper);
-                }
-            }
-            else
-            {
-                for (ScriptFunction callback : onFieldWriteCallbacks)
-                {
-                    callCallback(callback, instrWrapper);
-                }
-            }
-        }
-        else if (instr instanceof BranchInstruction)
-        {
-            for (ScriptFunction callback : onBranchCallbacks)
-            {
-                callCallback(callback, instrWrapper);
-            }
-        }
-
-        updateAbstractState(instr);
+        });
+        position++;
+        return true;
     }
 
-    private void updateAbstractState(IRInstruction instr)
+    private Map<String, Object> getState()
     {
-        SSAValue result = instr.getResult();
-        if (result != null)
-        {
-            ScriptValue abstractValue = computeAbstractValue(instr);
-            abstractState.put(result.getId(), abstractValue);
-        }
+        Map<String, Object> state = new LinkedHashMap<>();
+        steps.stream().limit(position).filter(step -> step.instruction.getResult() != null).forEach(step -> state.put(step.instruction.getResult().getName(), valueOf(step.value)));
+        return state;
     }
 
-    private ScriptValue computeAbstractValue(IRInstruction instr)
+    private static Object valueOf(SimValue value)
     {
-        if (instr instanceof ConstantInstruction)
+        if (value == null || value.isDefinitelyNull())
         {
-            ConstantInstruction constInstr = (ConstantInstruction) instr;
-            Constant c = constInstr.getConstant();
-            if (c instanceof IntConstant)
-            {
-                return ScriptValue.number(((IntConstant) c).getValue());
-            }
-            else if (c instanceof LongConstant)
-            {
-                return ScriptValue.number(((LongConstant) c).getValue());
-            }
-            else if (c instanceof StringConstant)
-            {
-                return ScriptValue.string(((StringConstant) c).getValue());
-            }
-            else if (c instanceof NullConstant)
-            {
-                return ScriptValue.NULL;
-            }
+            return null;
         }
-        return ScriptValue.string("unknown");
-    }
-
-    private void advanceToNextBlock()
-    {
-        if (currentBlock == null) return;
-
-        List<IRInstruction> instrs = currentBlock.getInstructions();
-        if (!instrs.isEmpty())
+        if (value.isConstant())
         {
-            IRInstruction lastInstr = instrs.get(instrs.size() - 1);
-            if (lastInstr instanceof BranchInstruction)
-            {
-                BranchInstruction branch = (BranchInstruction) lastInstr;
-                currentBlock = branch.getTrueTarget();
-            }
-            else if (lastInstr instanceof ReturnInstruction)
-            {
-                currentBlock = null;
-            }
-            else
-            {
-                List<IRBlock> blocks = currentMethod.getBlocks();
-                int idx = blocks.indexOf(currentBlock);
-                if (idx >= 0 && idx + 1 < blocks.size())
-                {
-                    currentBlock = blocks.get(idx + 1);
-                }
-                else
-                {
-                    currentBlock = null;
-                }
-            }
+            Object constant = value.getConstantValue();
+            return constant instanceof Number || constant instanceof Boolean ? constant : String.valueOf(constant);
         }
-        else
-        {
-            currentBlock = null;
-        }
-
-        currentInstrIndex = 0;
-    }
-
-    private ScriptValue stopSimulation()
-    {
-        stopped = true;
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue resetSimulation()
-    {
-        if (currentMethod != null)
-        {
-            currentBlock = currentMethod.getEntryBlock();
-        }
-        currentInstrIndex = 0;
-        abstractState.clear();
-        stopped = false;
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerInstructionCallback(ScriptValue callback)
-    {
-        if (callback.isFunction())
-        {
-            onInstructionCallbacks.add(callback.asFunction());
-        }
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerInvokeCallback(ScriptValue callback)
-    {
-        if (callback.isFunction())
-        {
-            onInvokeCallbacks.add(callback.asFunction());
-        }
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerFieldReadCallback(ScriptValue callback)
-    {
-        if (callback.isFunction())
-        {
-            onFieldReadCallbacks.add(callback.asFunction());
-        }
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerFieldWriteCallback(ScriptValue callback)
-    {
-        if (callback.isFunction())
-        {
-            onFieldWriteCallbacks.add(callback.asFunction());
-        }
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue registerBranchCallback(ScriptValue callback)
-    {
-        if (callback.isFunction())
-        {
-            onBranchCallbacks.add(callback.asFunction());
-        }
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue getState()
-    {
-        Map<String, ScriptValue> state = new HashMap<>();
-        for (Map.Entry<Integer, ScriptValue> entry : abstractState.entrySet())
-        {
-            state.put("v" + entry.getKey(), entry.getValue());
-        }
-        return ScriptValue.object(state);
-    }
-
-    private ScriptValue setState(ScriptValue varId, ScriptValue value)
-    {
-        int id = (int) varId.asNumber();
-        abstractState.put(id, value);
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue getCurrentBlock()
-    {
-        if (currentBlock == null) return ScriptValue.NULL;
-
-        Map<String, ScriptValue> props = new HashMap<>();
-        props.put("id", ScriptValue.number(currentBlock.getId()));
-        props.put("instructionCount", ScriptValue.number(currentBlock.getInstructions().size()));
-        props.put("currentIndex", ScriptValue.number(currentInstrIndex));
-        return ScriptValue.object(props);
-    }
-
-    private ScriptValue getCurrentInstruction()
-    {
-        if (currentBlock == null) return ScriptValue.NULL;
-
-        List<IRInstruction> instrs = currentBlock.getInstructions();
-        if (currentInstrIndex >= instrs.size()) return ScriptValue.NULL;
-
-        return wrapInstruction(instrs.get(currentInstrIndex));
-    }
-
-    private ScriptValue getBlocks()
-    {
-        if (currentMethod == null) return ScriptValue.array(new ArrayList<>());
-
-        List<ScriptValue> blocks = new ArrayList<>();
-        for (IRBlock block : currentMethod.getBlocks())
-        {
-            Map<String, ScriptValue> props = new HashMap<>();
-            props.put("id", ScriptValue.number(block.getId()));
-            props.put("instructionCount", ScriptValue.number(block.getInstructions().size()));
-            blocks.add(ScriptValue.object(props));
-        }
-        return ScriptValue.array(blocks);
-    }
-
-    private ScriptValue clearCallbacks()
-    {
-        onInstructionCallbacks.clear();
-        onInvokeCallbacks.clear();
-        onFieldReadCallbacks.clear();
-        onFieldWriteCallbacks.clear();
-        onBranchCallbacks.clear();
-        return ScriptValue.NULL;
-    }
-
-    private ScriptValue collectTrace()
-    {
-        if (currentMethod == null)
-        {
-            log("No method loaded");
-            return ScriptValue.array(new ArrayList<>());
-        }
-
-        List<ScriptValue> trace = new ArrayList<>();
-        resetSimulation();
-        stopped = false;
-        int maxSteps = 10000;
-        int stepCount = 0;
-
-        while (!stopped && currentBlock != null && stepCount < maxSteps)
-        {
-            List<IRInstruction> instrs = currentBlock.getInstructions();
-            if (currentInstrIndex < instrs.size())
-            {
-                IRInstruction instr = instrs.get(currentInstrIndex);
-                Map<String, ScriptValue> step = new HashMap<>();
-                step.put("blockId", ScriptValue.number(currentBlock.getId()));
-                step.put("instrIndex", ScriptValue.number(currentInstrIndex));
-                step.put("instruction", wrapInstruction(instr));
-                trace.add(ScriptValue.object(step));
-            }
-            stepInstruction();
-            stepCount++;
-        }
-
-        log("Collected trace: " + trace.size() + " instructions");
-        return ScriptValue.array(trace);
-    }
-
-    private ScriptValue wrapInstruction(IRInstruction instr)
-    {
-        Map<String, ScriptValue> props = new HashMap<>();
-        props.put("type", ScriptValue.string(instr.getClass().getSimpleName()));
-
-        if (instr instanceof InvokeInstruction)
-        {
-            InvokeInstruction invoke = (InvokeInstruction) instr;
-            props.put("owner", ScriptValue.string(invoke.getOwner()));
-            props.put("name", ScriptValue.string(invoke.getName()));
-            props.put("descriptor", ScriptValue.string(invoke.getDescriptor()));
-            props.put("invokeType", ScriptValue.string(invoke.getInvokeType().name()));
-        }
-        else if (instr instanceof FieldAccessInstruction)
-        {
-            FieldAccessInstruction field = (FieldAccessInstruction) instr;
-            props.put("owner", ScriptValue.string(field.getOwner()));
-            props.put("name", ScriptValue.string(field.getName()));
-            props.put("isStatic", ScriptValue.bool(field.isStatic()));
-            props.put("isLoad", ScriptValue.bool(field.isLoad()));
-            props.put("isStore", ScriptValue.bool(field.isStore()));
-        }
-        else if (instr instanceof BranchInstruction)
-        {
-            BranchInstruction branch = (BranchInstruction) instr;
-            props.put("condition", ScriptValue.string(branch.getCondition() != null ? branch.getCondition().name() : "GOTO"));
-        }
-        else if (instr instanceof ReturnInstruction)
-        {
-            ReturnInstruction ret = (ReturnInstruction) instr;
-            props.put("isVoid", ScriptValue.bool(ret.isVoidReturn()));
-        }
-
-        return ScriptValue.object(props);
-    }
-
-    private void callCallback(ScriptFunction fn, ScriptValue arg)
-    {
-        try
-        {
-            List<ScriptValue> args = new ArrayList<>();
-            args.add(arg);
-            ScriptValue result = fn.call(interpreter, args);
-            if (result.isBoolean() && !result.asBoolean())
-            {
-                stopped = true;
-            }
-        }
-        catch (Exception e)
-        {
-            log("Callback error: " + e.getMessage());
-        }
+        return "unknown";
     }
 }

@@ -1,12 +1,20 @@
 package com.tonic.ui.live.recorder.jfr;
 
+import com.tonic.service.recording.JfrFormat;
+import com.tonic.model.MemberName;
+import com.tonic.model.Renames;
+import com.tonic.service.recording.JfrRecording;
+import com.tonic.service.recording.MethodSamples;
+import com.tonic.service.recording.Profile;
+import com.tonic.service.recording.Tally;
 import com.tonic.ui.MainFrame;
-import com.tonic.ui.core.SwingWorkers;
+import com.tonic.ui.core.component.LatestLoad;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.component.ThemedJPanel.BackgroundStyle;
 import com.tonic.ui.core.component.ThemedJScrollPane;
-import com.tonic.ui.core.component.ThemedJTable;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.theme.ThemeStyles;
+import com.tonic.util.Failures;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -16,19 +24,16 @@ import javax.swing.JLabel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
-import javax.swing.table.AbstractTableModel;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridLayout;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.io.File;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+import java.util.function.DoubleFunction;
+import java.util.function.LongFunction;
 
 /** The reused window that analyzes one JFR recording in an overview tab plus a flame graph and table tab per category that has data. */
 public final class JfrAnalysisWindow extends JFrame
@@ -37,7 +42,7 @@ public final class JfrAnalysisWindow extends JFrame
     private final MainFrame mainFrame;
     private final JLabel header = new JLabel();
     private final JTabbedPane tabs = new JTabbedPane();
-    private String fileName = "";
+    private final LatestLoad reading = new LatestLoad();
 
     /**
      * Creates the empty window; closing it hides it for reuse.
@@ -56,12 +61,10 @@ public final class JfrAnalysisWindow extends JFrame
         tabs.putClientProperty("JTabbedPane.tabType", "underlined");
         tabs.putClientProperty("JTabbedPane.showTabSeparators", false);
         tabs.setBackground(JStudioTheme.getBgPrimary());
-        tabs.setForeground(JStudioTheme.getTextPrimary());
 
         ThemedJPanel content = new ThemedJPanel(BackgroundStyle.PRIMARY, new BorderLayout());
         ThemedJPanel top = new ThemedJPanel(BackgroundStyle.PRIMARY, new BorderLayout());
         top.setBorder(BorderFactory.createEmptyBorder(10, 12, 8, 12));
-        header.setForeground(JStudioTheme.getTextPrimary());
         header.setFont(JStudioTheme.getUIFont(14).deriveFont(Font.BOLD));
         top.add(header, BorderLayout.CENTER);
         content.add(top, BorderLayout.NORTH);
@@ -70,44 +73,57 @@ public final class JfrAnalysisWindow extends JFrame
     }
 
     /**
-     * Parses a recording off the EDT and rebuilds the tabs from it, reporting a failure in the header.
+     * Reads a recording and shows what it tells, or why it cannot be read.
      *
-     * @param jfr the recording file
+     * @param jfr the recording
+     * @param toProject leads from the names in the recording to those of the project
      */
-    public void load(File jfr)
+    public void load(File jfr, Renames toProject)
     {
-        fileName = jfr.getName();
+        String fileName = jfr.getName();
         setTitle("JFR Analysis - " + fileName);
-        header.setText("Parsing " + fileName + "...");
+        header.setText("Reading " + fileName + "...");
         tabs.removeAll();
-        SwingWorkers.run(() -> JfrRecording.parse(jfr), this::buildTabs, err -> header.setText("Failed to parse " + fileName + ": " + err.getMessage()));
+        reading.run(load -> JfrRecording.read(jfr, toProject), recording -> show(fileName, recording), failure -> header.setText(fileName + " cannot be read: " + Failures.describe(failure)));
     }
 
-    private void buildTabs(JfrRecording r)
+    private void show(String fileName, JfrRecording r)
     {
-        tabs.removeAll();
-        header.setText(String.format("%s     -     %s     -     %s events", fileName, JfrFormat.durationSec(r.getDuration()), JfrFormat.count(r.getTotalEvents())));
-
+        header.setText(String.format("%s     -     %s     -     %s events", fileName, JfrFormat.durationSec(r.getDuration()), JfrFormat.count(r.getEventCount())));
         tabs.addTab("Overview", overviewTab(r));
-        if (r.hasCpu())
+        if (!r.getCpu().isEmpty())
         {
-            tabs.addTab("CPU", flameTab(new FlameGraphPanel(r.getCpuTree(), JfrFormat::samples, this::navigate), String.format("CPU - %s across %,d methods", JfrFormat.samples(r.getCpuSamples()), r.getHotMethods().size()), hotMethodsTable(r.getHotMethods())));
+            addProfile("CPU", r.getCpu(), JfrFormat::samples, "CPU - %s in %,d methods", hotMethods(r.getHotMethods()), r.getHotMethods().size());
         }
-        if (r.hasAllocations())
+        if (!r.getAllocations().isEmpty())
         {
-            tabs.addTab("Allocations", flameTab(new FlameGraphPanel(r.getAllocTree(), JfrFormat::bytes, this::navigate), String.format("Allocations - %s across %,d types", JfrFormat.bytes(r.getAllocBytes()), r.getAllocByType().size()), table(new TypeTableModel(r.getAllocByType()), null, new BarTableCellRenderer.Kind[]{BarTableCellRenderer.Kind.TEXT, BarTableCellRenderer.Kind.COUNT, BarTableCellRenderer.Kind.BYTES})));
+            addProfile("Allocations", r.getAllocations(), JfrFormat::bytes, "Allocations - about %s of %,d types", tallies(r.getAllocations().getTallies(), "Type", "Bytes", JfrFormat::bytes), r.getAllocations().getTallies().size());
         }
-        if (r.hasLocks())
+        if (!r.getContention().isEmpty())
         {
-            tabs.addTab("Locks", flameTab(new FlameGraphPanel(r.getLockTree(), JfrFormat::millisFromNanos, this::navigate), String.format("Lock contention - %s across %,d monitors", JfrFormat.millisFromNanos(r.getLockNanos()), r.getLockContention().size()), table(new LockTableModel(r.getLockContention()), null, new BarTableCellRenderer.Kind[]{BarTableCellRenderer.Kind.TEXT, BarTableCellRenderer.Kind.COUNT, BarTableCellRenderer.Kind.MILLIS})));
+            addProfile("Locks", r.getContention(), JfrFormat::millisFromNanos, "Waiting for locks other threads held - %s, %,d types of lock", tallies(r.getContention().getTallies(), "Lock", "Blocked", JfrFormat::millisFromNanos), r.getContention().getTallies().size());
         }
-        if (r.hasExceptions())
+        if (!r.getWaiting().isEmpty())
+        {
+            addProfile("Waits", r.getWaiting(), JfrFormat::millisFromNanos, "Waiting for something to happen, such as work to do - %s, %,d types of object", tallies(r.getWaiting().getTallies(), "Waited on", "Waited", JfrFormat::millisFromNanos), r.getWaiting().getTallies().size());
+        }
+        if (!r.getThrowables().isEmpty())
         {
             ThemedJPanel wrap = new ThemedJPanel(BackgroundStyle.PRIMARY, new BorderLayout());
-            wrap.add(summaryStrip(String.format("Exceptions - %s thrown across %,d types", JfrFormat.count(r.getExceptionCount()), r.getExceptions().size())), BorderLayout.NORTH);
-            wrap.add(table(new ExceptionTableModel(r.getExceptions()), null, new BarTableCellRenderer.Kind[]{BarTableCellRenderer.Kind.TEXT, BarTableCellRenderer.Kind.COUNT}), BorderLayout.CENTER);
+            wrap.add(summaryStrip(String.format("Exceptions and errors - %s created, %,d types", JfrFormat.count(thrown(r)), r.getThrowables().size())), BorderLayout.NORTH);
+            wrap.add(counts(r.getThrowables(), "Exception"), BorderLayout.CENTER);
             tabs.addTab("Exceptions", wrap);
         }
+    }
+
+    private static long thrown(JfrRecording r)
+    {
+        return r.getThrowables().stream().mapToLong(Tally::getCount).sum();
+    }
+
+    private void addProfile(String title, Profile profile, LongFunction<String> format, String summary, Component table, int types)
+    {
+        tabs.addTab(title, flameTab(new FlameGraphPanel(profile.getTree(), format, this::open), String.format(summary, format.apply(profile.getWeight()), types), table));
     }
 
     private Component overviewTab(JfrRecording r)
@@ -117,35 +133,35 @@ public final class JfrAnalysisWindow extends JFrame
 
         ThemedJPanel tiles = new ThemedJPanel(BackgroundStyle.PRIMARY, new FlowLayout(FlowLayout.LEFT, 8, 8));
         tiles.add(tile("Duration", JfrFormat.durationSec(r.getDuration())));
-        tiles.add(tile("Events", JfrFormat.count(r.getTotalEvents())));
-        if (r.hasCpu())
+        tiles.add(tile("Events", JfrFormat.count(r.getEventCount())));
+        if (!r.getCpu().isEmpty())
         {
-            tiles.add(tile("CPU samples", JfrFormat.count(r.getCpuSamples())));
+            tiles.add(tile("CPU samples", JfrFormat.count(r.getCpu().getWeight())));
         }
-        if (r.hasAllocations())
+        if (!r.getAllocations().isEmpty())
         {
-            tiles.add(tile("Allocated", JfrFormat.bytes(r.getAllocBytes())));
+            tiles.add(tile("Allocated", JfrFormat.bytes(r.getAllocations().getWeight())));
         }
-        if (r.hasLocks())
+        if (!r.getContention().isEmpty())
         {
-            tiles.add(tile("Lock time", JfrFormat.millisFromNanos(r.getLockNanos())));
+            tiles.add(tile("Lock time", JfrFormat.millisFromNanos(r.getContention().getWeight())));
         }
-        if (r.hasExceptions())
+        if (!r.getThrowables().isEmpty())
         {
-            tiles.add(tile("Exceptions", JfrFormat.count(r.getExceptionCount())));
+            tiles.add(tile("Exceptions", JfrFormat.count(thrown(r))));
         }
 
         ThemedJPanel highlights = new ThemedJPanel(BackgroundStyle.PRIMARY, new GridLayout(0, 1, 0, 3));
         highlights.setBorder(BorderFactory.createEmptyBorder(6, 4, 6, 4));
         if (!r.getHotMethods().isEmpty())
         {
-            JfrRecording.MethodStat m = r.getHotMethods().get(0);
-            highlights.add(highlight("Top hot method:  " + m.getFrame().displayLabel() + "  (" + JfrFormat.samples(m.getSelf()) + ")"));
+            MethodSamples m = r.getHotMethods().get(0);
+            highlights.add(highlight("Top hot method:  " + JfrFormat.method(m.getMethod()) + "  (" + JfrFormat.samples(m.getSelf()) + ")"));
         }
-        if (!r.getAllocByType().isEmpty())
+        if (!r.getAllocations().isEmpty())
         {
-            JfrRecording.TypeStat t = r.getAllocByType().get(0);
-            highlights.add(highlight("Top allocated type:  " + t.getClassName() + "  (" + JfrFormat.bytes(t.getBytes()) + ")"));
+            Tally t = r.getAllocations().getTallies().get(0);
+            highlights.add(highlight("Top allocated type:  " + t.getName() + "  (" + JfrFormat.bytes(t.getWeight()) + ")"));
         }
 
         ThemedJPanel north = new ThemedJPanel(BackgroundStyle.PRIMARY, new BorderLayout());
@@ -154,7 +170,7 @@ public final class JfrAnalysisWindow extends JFrame
 
         ThemedJPanel tableWrap = new ThemedJPanel(BackgroundStyle.PRIMARY, new BorderLayout());
         tableWrap.add(sectionLabel("Event types"), BorderLayout.NORTH);
-        tableWrap.add(table(new EventCountTableModel(r.getEventCounts()), null, new BarTableCellRenderer.Kind[]{BarTableCellRenderer.Kind.TEXT, BarTableCellRenderer.Kind.COUNT}), BorderLayout.CENTER);
+        tableWrap.add(counts(r.getEventTypes(), "Event type"), BorderLayout.CENTER);
 
         overview.add(north, BorderLayout.NORTH);
         overview.add(tableWrap, BorderLayout.CENTER);
@@ -164,11 +180,10 @@ public final class JfrAnalysisWindow extends JFrame
     private ThemedJPanel tile(String caption, String value)
     {
         ThemedJPanel tile = new ThemedJPanel(BackgroundStyle.SECONDARY, new BorderLayout());
-        tile.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(8, 14, 8, 14)));
+        tile.setBorder(ThemeStyles.themedInputBorder(8, 14, 8, 14));
         tile.setPreferredSize(new Dimension(160, 64));
 
         JLabel valueLabel = new JLabel(value);
-        valueLabel.setForeground(JStudioTheme.getTextPrimary());
         valueLabel.setFont(JStudioTheme.getUIFont(20).deriveFont(Font.BOLD));
         JLabel captionLabel = new JLabel(caption.toUpperCase());
         captionLabel.setForeground(JStudioTheme.getTextSecondary());
@@ -182,7 +197,6 @@ public final class JfrAnalysisWindow extends JFrame
     private JLabel highlight(String text)
     {
         JLabel label = new JLabel(text);
-        label.setForeground(JStudioTheme.getTextPrimary());
         label.setFont(JStudioTheme.getUIFont(12));
         return label;
     }
@@ -219,7 +233,6 @@ public final class JfrAnalysisWindow extends JFrame
         JScrollPane flameScroll = new ThemedJScrollPane(flame);
         JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, flameScroll, table);
         split.setResizeWeight(0.55);
-        split.setBorder(null);
 
         ThemedJPanel wrapper = new ThemedJPanel(BackgroundStyle.PRIMARY, new BorderLayout());
         wrapper.add(strip, BorderLayout.NORTH);
@@ -238,284 +251,33 @@ public final class JfrAnalysisWindow extends JFrame
         return strip;
     }
 
-    private Component hotMethodsTable(List<JfrRecording.MethodStat> methods)
+    private static Component scrolled(BarTable<?> table)
     {
-        HotMethodsTableModel model = new HotMethodsTableModel(methods);
-        return table(model, model, new BarTableCellRenderer.Kind[]{BarTableCellRenderer.Kind.TEXT, BarTableCellRenderer.Kind.COUNT, BarTableCellRenderer.Kind.COUNT});
-    }
-
-    private Component table(AbstractTableModel model, FrameRowSource nav, BarTableCellRenderer.Kind[] kinds)
-    {
-        ThemedJTable table = new ThemedJTable(model);
-        table.setAutoCreateRowSorter(true);
-        BarTableCellRenderer.install(table, kinds);
-        if (nav != null)
-        {
-            table.addMouseListener(new MouseAdapter()
-            {
-                @Override
-                public void mouseClicked(MouseEvent e)
-                {
-                    if (e.getClickCount() == 2 && table.getSelectedRow() >= 0)
-                    {
-                        navigate(nav.frameAt(table.convertRowIndexToModel(table.getSelectedRow())));
-                    }
-                }
-            });
-        }
         return new ThemedJScrollPane(table);
     }
 
-    private void navigate(FrameKey frame)
+    private static Component tallies(List<Tally> tallies, String name, String weight, DoubleFunction<String> format)
     {
-        if (frame != null)
-        {
-            mainFrame.openLiveFrame(frame.getClassInternal(), frame.getMethod());
-        }
+        return scrolled(new BarTable<>(tallies, List.of(BarColumn.text(name, Tally::getName), BarColumn.number("Count", Tally::getCount, JfrFormat::count), BarColumn.number(weight, Tally::getWeight, format))));
     }
 
-    private interface FrameRowSource
+    private static Component counts(List<Tally> tallies, String name)
     {
-        FrameKey frameAt(int modelRow);
+        return scrolled(new BarTable<>(tallies, List.of(BarColumn.text(name, Tally::getName), BarColumn.number("Count", Tally::getCount, JfrFormat::count))));
     }
 
-    private static final class HotMethodsTableModel extends AbstractTableModel implements FrameRowSource
+    private Component hotMethods(List<MethodSamples> methods)
     {
-        private static final String[] COLS = {"Method", "Self", "Total"};
-        private final List<JfrRecording.MethodStat> rows;
-
-        HotMethodsTableModel(List<JfrRecording.MethodStat> rows)
-        {
-            this.rows = rows;
-        }
-
-        @Override
-        public int getRowCount()
-        {
-            return rows.size();
-        }
-
-        @Override
-        public int getColumnCount()
-        {
-            return COLS.length;
-        }
-
-        @Override
-        public String getColumnName(int c)
-        {
-            return COLS[c];
-        }
-
-        @Override
-        public Class<?> getColumnClass(int c)
-        {
-            return c == 0 ? String.class : Long.class;
-        }
-
-        @Override
-        public Object getValueAt(int row, int col)
-        {
-            JfrRecording.MethodStat m = rows.get(row);
-            switch (col)
-            {
-                case 0:
-                    return m.getFrame().getClassInternal().replace('/', '.') + "." + m.getFrame().getMethod();
-                case 1:
-                    return m.getSelf();
-                default:
-                    return m.getTotal();
-            }
-        }
-
-        @Override
-        public FrameKey frameAt(int modelRow)
-        {
-            return rows.get(modelRow).getFrame();
-        }
+        BarTable<MethodSamples> table = new BarTable<>(methods, List.of(BarColumn.text("Method", samples -> samples.getMethod().getOwner().replace('/', '.') + "." + samples.getMethod().getName()), BarColumn.number("Self", MethodSamples::getSelf, JfrFormat::count), BarColumn.number("Total", MethodSamples::getTotal, JfrFormat::count)));
+        table.onOpened(samples -> open(samples.getMethod()));
+        return scrolled(table);
     }
 
-    private static final class TypeTableModel extends AbstractTableModel
+    private void open(MemberName method)
     {
-        private static final String[] COLS = {"Type", "Count", "Bytes"};
-        private final List<JfrRecording.TypeStat> rows;
-
-        TypeTableModel(List<JfrRecording.TypeStat> rows)
+        if (!method.equals(JfrRecording.LEFT_OUT))
         {
-            this.rows = rows;
-        }
-
-        @Override
-        public int getRowCount()
-        {
-            return rows.size();
-        }
-
-        @Override
-        public int getColumnCount()
-        {
-            return COLS.length;
-        }
-
-        @Override
-        public String getColumnName(int c)
-        {
-            return COLS[c];
-        }
-
-        @Override
-        public Class<?> getColumnClass(int c)
-        {
-            return c == 0 ? String.class : Long.class;
-        }
-
-        @Override
-        public Object getValueAt(int row, int col)
-        {
-            JfrRecording.TypeStat t = rows.get(row);
-            switch (col)
-            {
-                case 0:
-                    return t.getClassName();
-                case 1:
-                    return t.getCount();
-                default:
-                    return t.getBytes();
-            }
-        }
-    }
-
-    private static final class LockTableModel extends AbstractTableModel
-    {
-        private static final String[] COLS = {"Monitor", "Count", "Blocked"};
-        private final List<JfrRecording.LockStat> rows;
-
-        LockTableModel(List<JfrRecording.LockStat> rows)
-        {
-            this.rows = rows;
-        }
-
-        @Override
-        public int getRowCount()
-        {
-            return rows.size();
-        }
-
-        @Override
-        public int getColumnCount()
-        {
-            return COLS.length;
-        }
-
-        @Override
-        public String getColumnName(int c)
-        {
-            return COLS[c];
-        }
-
-        @Override
-        public Class<?> getColumnClass(int c)
-        {
-            return c == 0 ? String.class : (c == 1 ? Long.class : Double.class);
-        }
-
-        @Override
-        public Object getValueAt(int row, int col)
-        {
-            JfrRecording.LockStat l = rows.get(row);
-            switch (col)
-            {
-                case 0:
-                    return l.getClassName();
-                case 1:
-                    return l.getCount();
-                default:
-                    return l.getNanos() / 1_000_000.0;
-            }
-        }
-    }
-
-    private static final class ExceptionTableModel extends AbstractTableModel
-    {
-        private static final String[] COLS = {"Exception", "Count"};
-        private final List<JfrRecording.ExceptionStat> rows;
-
-        ExceptionTableModel(List<JfrRecording.ExceptionStat> rows)
-        {
-            this.rows = rows;
-        }
-
-        @Override
-        public int getRowCount()
-        {
-            return rows.size();
-        }
-
-        @Override
-        public int getColumnCount()
-        {
-            return COLS.length;
-        }
-
-        @Override
-        public String getColumnName(int c)
-        {
-            return COLS[c];
-        }
-
-        @Override
-        public Class<?> getColumnClass(int c)
-        {
-            return c == 0 ? String.class : Long.class;
-        }
-
-        @Override
-        public Object getValueAt(int row, int col)
-        {
-            JfrRecording.ExceptionStat e = rows.get(row);
-            return col == 0 ? e.getClassName() : e.getCount();
-        }
-    }
-
-    private static final class EventCountTableModel extends AbstractTableModel
-    {
-        private static final String[] COLS = {"Event type", "Count"};
-        private final List<Map.Entry<String, Long>> rows;
-
-        EventCountTableModel(Map<String, Long> counts)
-        {
-            this.rows = new ArrayList<>(counts.entrySet());
-        }
-
-        @Override
-        public int getRowCount()
-        {
-            return rows.size();
-        }
-
-        @Override
-        public int getColumnCount()
-        {
-            return COLS.length;
-        }
-
-        @Override
-        public String getColumnName(int c)
-        {
-            return COLS[c];
-        }
-
-        @Override
-        public Class<?> getColumnClass(int c)
-        {
-            return c == 0 ? String.class : Long.class;
-        }
-
-        @Override
-        public Object getValueAt(int row, int col)
-        {
-            Map.Entry<String, Long> e = rows.get(row);
-            return col == 0 ? e.getKey() : e.getValue();
+            mainFrame.getLiveTools().openMethod(method.getOwner(), method.getName(), method.getDescriptor());
         }
     }
 }

@@ -2,7 +2,6 @@ package com.tonic.model;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
 
 /** The project's bookmarks, keyed by id, with ten quick slots that each point at one of them. */
 public class BookmarkStore
@@ -102,21 +101,6 @@ public class BookmarkStore
     }
 
     /**
-     * Looks up the bookmark in a quick slot.
-     *
-     * @param slot the slot number, 0 to 9
-     * @return the bookmark, or null if the slot is empty or out of range
-     */
-    public Bookmark getQuickSlot(int slot)
-    {
-        if (slot < 0 || slot > 9)
-        {
-            return null;
-        }
-        return quickSlots[slot];
-    }
-
-    /**
      * Lists every bookmark, newest first.
      *
      * @return a new list of the bookmarks
@@ -129,20 +113,6 @@ public class BookmarkStore
     }
 
     /**
-     * Lists the bookmarks on one class, ordered by line.
-     *
-     * @param className the class's internal name, with slashes
-     * @return a new list of the class's bookmarks, empty if it has none
-     */
-    public List<Bookmark> getForClass(String className)
-    {
-        return bookmarksById.values().stream()
-                .filter(b -> className.equals(b.getClassName()))
-                .sorted(Comparator.comparingInt(Bookmark::getLineNumber))
-                .collect(Collectors.toList());
-    }
-
-    /**
      * Counts the bookmarks.
      *
      * @return the number of bookmarks
@@ -150,6 +120,16 @@ public class BookmarkStore
     public int getBookmarkCount()
     {
         return bookmarksById.size();
+    }
+
+    /**
+     * Moves the bookmarks along with the classes they are on.
+     *
+     * @param renames what was renamed
+     */
+    public void follow(Renames renames)
+    {
+        bookmarksById.values().forEach(bookmark -> bookmark.setClassName(renames.classAfter(bookmark.getClassName())));
     }
 
     /** Removes every bookmark and empties every quick slot. */

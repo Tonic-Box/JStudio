@@ -1,270 +1,168 @@
 package com.tonic.ui.vm.heap;
 
-import com.tonic.yabr.analysis.execution.vm.ObjectInstance;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.ui.theme.JStudioTheme;
-import com.tonic.ui.vm.heap.model.*;
-
-import javax.swing.*;
-import javax.swing.border.TitledBorder;
-import javax.swing.tree.DefaultMutableTreeNode;
-import javax.swing.tree.DefaultTreeCellRenderer;
-import javax.swing.tree.DefaultTreeModel;
-import java.awt.*;
+import com.tonic.service.vm.VmInstance;
+import com.tonic.service.vm.heap.model.HeapObject;
+import com.tonic.service.vm.heap.model.HeapWrite;
+import com.tonic.util.DescriptorParser;
+import com.tonic.yabr.analysis.execution.vm.ArrayInstance;
+import com.tonic.yabr.analysis.execution.vm.ObjectInstance;
+import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.FieldEntry;
+import com.tonic.yabr.type.AccessFlags;
+import java.awt.BorderLayout;
+import java.awt.Font;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
+import javax.swing.BorderFactory;
+import javax.swing.JLabel;
+import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
+import javax.swing.JTextArea;
 
-/** The heap forensics detail view of one object: its allocation provenance, captured fields and recorded mutations. */
+/** Shows one recorded object: what it holds at the end of the run, where it was allocated and what was written to it. */
 public class ObjectDetailPanel extends ThemedJPanel
 {
 
-    private final JLabel headerLabel;
-    private final JTextArea provenanceArea;
-    private final JTree fieldsTree;
-    private final DefaultMutableTreeNode rootNode;
-    private final DefaultTreeModel treeModel;
-    private final JTextArea mutationArea;
+    private static final int MOST_LINES = 1_000;
+    private static final int LONGEST_VALUE = 500;
 
-    private HeapForensicsTracker tracker;
+    private final JLabel header = new JLabel();
+    private final JTextArea contents = createArea();
+    private final JTextArea location = createArea();
+    private final JTextArea writes = createArea();
+    private VmInstance machine;
 
-    /** Builds the header, the provenance and fields tab and the mutations tab. */
+    /** Creates the panel showing no object. */
     public ObjectDetailPanel()
     {
-        super(BackgroundStyle.SECONDARY, new BorderLayout(UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL));
+        super(BackgroundStyle.SECONDARY, new BorderLayout());
+        header.setFont(header.getFont().deriveFont(Font.BOLD, UIConstants.FONT_SIZE_LARGE));
+        header.setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL));
+        add(header, BorderLayout.NORTH);
+        JTabbedPane tabs = new JTabbedPane();
+        tabs.addTab("Contents", new JScrollPane(contents));
+        tabs.addTab("Allocated in", new JScrollPane(location));
+        tabs.addTab("Writes", new JScrollPane(writes));
+        add(tabs, BorderLayout.CENTER);
+        setObject(null);
+    }
 
-        headerLabel = new JLabel("No object selected");
-        headerLabel.setFont(headerLabel.getFont().deriveFont(Font.BOLD, UIConstants.FONT_SIZE_LARGE));
-        headerLabel.setForeground(JStudioTheme.getTextPrimary());
-        headerLabel.setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL));
-        add(headerLabel, BorderLayout.NORTH);
-
-        JTabbedPane tabbedPane = new JTabbedPane();
-        tabbedPane.setBackground(JStudioTheme.getBgSecondary());
-
-        JPanel infoPanel = new JPanel(new BorderLayout(5, 5));
-        infoPanel.setBackground(JStudioTheme.getBgSecondary());
-
-        provenanceArea = new JTextArea(4, 30);
-        provenanceArea.setEditable(false);
-        provenanceArea.setBackground(JStudioTheme.getBgPrimary());
-        provenanceArea.setForeground(JStudioTheme.getTextPrimary());
-        provenanceArea.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_NORMAL));
-        provenanceArea.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), "Provenance", TitledBorder.LEFT, TitledBorder.TOP, null, JStudioTheme.getTextSecondary()));
-        infoPanel.add(new JScrollPane(provenanceArea), BorderLayout.NORTH);
-
-        rootNode = new DefaultMutableTreeNode("Fields");
-        treeModel = new DefaultTreeModel(rootNode);
-        fieldsTree = new JTree(treeModel);
-        fieldsTree.setBackground(JStudioTheme.getBgSecondary());
-        fieldsTree.setRootVisible(false);
-        fieldsTree.setShowsRootHandles(true);
-        fieldsTree.setCellRenderer(new FieldTreeCellRenderer());
-
-        JScrollPane fieldsScroll = new JScrollPane(fieldsTree);
-        fieldsScroll.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), "Fields", TitledBorder.LEFT, TitledBorder.TOP, null, JStudioTheme.getTextSecondary()));
-        fieldsScroll.getViewport().setBackground(JStudioTheme.getBgSecondary());
-        infoPanel.add(fieldsScroll, BorderLayout.CENTER);
-
-        tabbedPane.addTab("Info", infoPanel);
-
-        mutationArea = new JTextArea();
-        mutationArea.setEditable(false);
-        mutationArea.setBackground(JStudioTheme.getBgPrimary());
-        mutationArea.setForeground(JStudioTheme.getTextPrimary());
-        mutationArea.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_NORMAL));
-
-        JScrollPane mutationScroll = new JScrollPane(mutationArea);
-        mutationScroll.getViewport().setBackground(JStudioTheme.getBgPrimary());
-        tabbedPane.addTab("Mutations", mutationScroll);
-
-        add(tabbedPane, BorderLayout.CENTER);
+    private static JTextArea createArea()
+    {
+        JTextArea area = new JTextArea();
+        area.setEditable(false);
+        area.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_NORMAL));
+        return area;
     }
 
     /**
-     * Sets the tracker; with one set, reference fields show the object they point to.
+     * Sets the VM the objects belong to.
      *
-     * @param tracker the tracker, or null
+     * @param machine the VM of the recorded run, or null for none
      */
-    public void setTracker(HeapForensicsTracker tracker)
+    void setMachine(VmInstance machine)
     {
-        this.tracker = tracker;
+        this.machine = machine;
     }
 
     /**
-     * Shows an object, or clears the view.
+     * Shows an object.
      *
-     * @param object the object to show, or null to clear
+     * @param object the object, or null for none
      */
-    public void setObject(HeapObject object)
+    void setObject(HeapObject object)
     {
-
-        if (object == null)
-        {
-            headerLabel.setText("No object selected");
-            provenanceArea.setText("");
-            rootNode.removeAllChildren();
-            treeModel.reload();
-            mutationArea.setText("");
-            return;
-        }
-
-        String typeIcon = "";
-        if (object.isLambda()) typeIcon = "λ ";
-        else if (object.isArray()) typeIcon = "[] ";
-        else if (object.isString()) typeIcon = "\" ";
-
-        headerLabel.setText(typeIcon + object.getClassName() + " #" + object.getId());
-
-        updateProvenanceArea(object);
-        updateFieldsTree(object);
-        updateMutationArea(object);
+        header.setText(object == null ? "No object selected" : HeapObject.simpleName(object.getClassName()) + " #" + object.getId());
+        show(contents, object == null ? List.of() : describeContents(object));
+        show(location, object == null ? List.of() : object.getLocation() == null ? List.of("Not recorded") : object.getLocation().getFrames().stream().map(Object::toString).collect(Collectors.toList()));
+        show(writes, object == null ? List.of() : describeWrites(object.getWrites()));
     }
 
-    private void updateProvenanceArea(HeapObject object)
+    private static void show(JTextArea area, List<String> lines)
     {
-        ProvenanceInfo prov = object.getProvenance();
-        if (prov == null)
-        {
-            provenanceArea.setText("Provenance not tracked");
-            return;
-        }
+        area.setText(String.join("\n", lines));
+        area.setCaretPosition(0);
+    }
 
-        StringBuilder sb = new StringBuilder();
-        sb.append("Allocated at: ").append(prov.getMethodSignature()).append("\n");
-        sb.append("PC: ").append(prov.getPc());
-        if (prov.getLineNumber() > 0)
+    private List<String> describeContents(HeapObject object)
+    {
+        ObjectInstance instance = object.getInstance();
+        if (instance instanceof ArrayInstance)
         {
-            sb.append(" (line ").append(prov.getLineNumber()).append(")");
+            return describeElements((ArrayInstance) instance);
         }
-        sb.append("\n");
-        sb.append("Instruction: ").append(object.getAllocationTime());
-
-        List<ProvenanceInfo.StackFrameInfo> callStack = prov.getCallStack();
-        if (callStack != null && !callStack.isEmpty())
+        List<String> lines = new ArrayList<>();
+        if (object.getClassName().equals("java/lang/String"))
         {
-            sb.append("\n\nCall Stack:");
-            for (ProvenanceInfo.StackFrameInfo frame : callStack)
+            lines.add(describe(instance));
+        }
+        for (ClassFile type = machine.getClassPool().get(object.getClassName()); type != null; type = type.getSuperClassName() == null ? null : machine.getClassPool().get(type.getSuperClassName()))
+        {
+            for (FieldEntry field : type.getFields())
             {
-                sb.append("\n  at ").append(frame.getClassName())
-                        .append(".").append(frame.getMethodName());
-                if (frame.getLineNumber() > 0)
+                if ((field.getAccess() & AccessFlags.ACC_STATIC) == 0)
                 {
-                    sb.append(":").append(frame.getLineNumber());
+                    lines.add(DescriptorParser.formatFieldDescriptor(field.getDesc()) + " " + field.getName() + " = " + describe(instance.getField(field.getOwnerName(), field.getName(), field.getDesc())));
                 }
             }
         }
-
-        provenanceArea.setText(sb.toString());
-        provenanceArea.setCaretPosition(0);
+        return lines.isEmpty() ? describeLastWrites(object.getWrites()) : lines;
     }
 
-    private void updateFieldsTree(HeapObject object)
+    /** The VM makes some classes, such as those of lambdas, itself, and their fields are only known from the writes. */
+    private List<String> describeLastWrites(List<HeapWrite> written)
     {
-        rootNode.removeAllChildren();
+        Map<String, String> values = new LinkedHashMap<>();
+        written.forEach(write -> values.put(write.getTarget(), describe(write.getNewValue())));
+        return values.isEmpty() ? List.of("No fields") : values.entrySet().stream().map(field -> field.getKey() + " = " + field.getValue()).collect(Collectors.toList());
+    }
 
-        Map<String, FieldValue> fields = object.getFields();
-        if (fields.isEmpty())
+    private List<String> describeElements(ArrayInstance array)
+    {
+        List<String> lines = new ArrayList<>();
+        lines.add(array.getLength() + " elements");
+        for (int i = 0; i < Math.min(array.getLength(), MOST_LINES); i++)
         {
-            rootNode.add(new DefaultMutableTreeNode("(no fields)"));
+            lines.add("[" + i + "] = " + describe(array.get(i)));
         }
-        else
+        addRest(lines, array.getLength());
+        return lines;
+    }
+
+    private List<String> describeWrites(List<HeapWrite> written)
+    {
+        if (written.isEmpty())
         {
-            for (FieldValue field : fields.values())
-            {
-                DefaultMutableTreeNode fieldNode = new DefaultMutableTreeNode(field);
-
-                if (field.hasReferenceId() && tracker != null)
-                {
-                    fieldNode.add(new DefaultMutableTreeNode("-> Object #" + field.getReferenceId()));
-                }
-
-                rootNode.add(fieldNode);
-            }
+            return List.of("None recorded");
         }
-
-        treeModel.reload();
-        for (int i = 0; i < fieldsTree.getRowCount(); i++)
+        List<String> lines = new ArrayList<>();
+        for (HeapWrite write : written.subList(0, Math.min(written.size(), MOST_LINES)))
         {
-            fieldsTree.expandRow(i);
+            String place = write.getLocation() == null ? "" : " in " + write.getLocation().getMethod();
+            lines.add(write.getTarget() + ": " + describe(write.getOldValue()) + " -> " + describe(write.getNewValue()) + "  (instruction " + write.getInstruction() + place + ")");
+        }
+        addRest(lines, written.size());
+        return lines;
+    }
+
+    private static void addRest(List<String> lines, int count)
+    {
+        if (count > MOST_LINES)
+        {
+            lines.add("... and " + (count - MOST_LINES) + " more");
         }
     }
 
-    private void updateMutationArea(HeapObject object)
+    private String describe(Object value)
     {
-        List<MutationEvent> mutations = object.getMutations();
-        if (mutations.isEmpty())
-        {
-            mutationArea.setText("No mutations recorded");
-            return;
-        }
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("Mutation History (").append(mutations.size()).append(" events):\n\n");
-
-        int index = 1;
-        for (MutationEvent mut : mutations)
-        {
-            sb.append("#").append(index++).append(": ");
-            sb.append(mut.getFieldName());
-            sb.append(" <- ");
-            sb.append(formatValue(mut.getOldValue()));
-            sb.append(" -> ");
-            sb.append(formatValue(mut.getNewValue()));
-            sb.append("\n    @ instruction ").append(mut.getInstructionCount());
-            if (mut.getProvenance() != null)
-            {
-                sb.append(" in ").append(mut.getProvenance().getMethodName());
-            }
-            sb.append("\n\n");
-        }
-
-        mutationArea.setText(sb.toString());
-        mutationArea.setCaretPosition(0);
-    }
-
-    private String formatValue(Object value)
-    {
-        if (value == null) return "null";
-        if (value instanceof ObjectInstance)
-        {
-            ObjectInstance obj =
-                    (ObjectInstance) value;
-            return obj.getClassName() + " #" + obj.getIdentityHashCode();
-        }
-        return String.valueOf(value);
-    }
-
-    private static class FieldTreeCellRenderer extends DefaultTreeCellRenderer
-    {
-        @Override
-        public Component getTreeCellRendererComponent(JTree tree, Object value, boolean sel, boolean expanded, boolean leaf, int row, boolean hasFocus)
-        {
-            super.getTreeCellRendererComponent(tree, value, sel, expanded, leaf, row, hasFocus);
-
-            setBackgroundNonSelectionColor(JStudioTheme.getBgSecondary());
-            setBackgroundSelectionColor(JStudioTheme.getAccent());
-            setTextNonSelectionColor(JStudioTheme.getTextPrimary());
-            setTextSelectionColor(JStudioTheme.getTextPrimary());
-
-            if (value instanceof DefaultMutableTreeNode)
-            {
-                Object userObject = ((DefaultMutableTreeNode) value).getUserObject();
-                if (userObject instanceof FieldValue)
-                {
-                    FieldValue fv = (FieldValue) userObject;
-                    String display = fv.getName() + ": " + fv.getDisplayValue();
-                    setText(display);
-
-                    if (fv.isReference())
-                    {
-                        setForeground(JStudioTheme.getInfo());
-                    }
-                }
-            }
-
-            setIcon(null);
-            return this;
-        }
+        String text = machine.describe(value);
+        String cut = text.length() > LONGEST_VALUE ? text.substring(0, LONGEST_VALUE) + "..." : text;
+        return value instanceof ObjectInstance ? cut + " #" + ((ObjectInstance) value).getIdentityHashCode() : cut;
     }
 }

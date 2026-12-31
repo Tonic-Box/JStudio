@@ -1,514 +1,465 @@
 package com.tonic.live;
 
 import com.tonic.live.protocol.AgentInfo;
+import com.tonic.live.protocol.ClassBytes;
 import com.tonic.live.protocol.ContentionEdge;
+import com.tonic.live.protocol.FieldPage;
+import com.tonic.live.protocol.InstancePage;
 import com.tonic.live.protocol.LiveEvent;
-import com.tonic.live.protocol.LiveField;
-import com.tonic.live.protocol.LiveInstance;
+import com.tonic.live.protocol.LiveProtocol;
 import com.tonic.live.protocol.LoadedClass;
 import com.tonic.live.protocol.MetricsSnapshot;
 import com.tonic.live.protocol.ScanPage;
+import com.tonic.live.protocol.ScanQuery;
 import com.tonic.live.protocol.StaticField;
 import com.tonic.live.protocol.StaticMethod;
-import com.tonic.live.protocol.ThreadInfo;
 import com.tonic.live.protocol.ThreadStack;
-import lombok.Getter;
-
+import com.tonic.live.protocol.WireReader;
+import com.tonic.live.protocol.WireWriter;
 import java.io.Closeable;
 import java.io.IOException;
-import java.net.ServerSocket;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
+import lombok.Getter;
 
-/** A live session against one target JVM, holding the connected agent client; not thread-safe, since the connection is serial. */
-@Getter
+/** A live session with one target JVM. Several threads may use it; the agent works through ordinary requests one at a time and runs code beside them. Values are typed and shown as in Java source. Each method throws an IOException with the agent's reason when it cannot do what is asked, or when the connection has ended. */
 public final class LiveSession implements Closeable
 {
 
-    private final String pid;
-    private final AgentInfo info;
-    private final LiveAgentClient client;
+    private static final int CLASSES_AT_ONCE = 256;
+    private static final int CONNECT_SECONDS = 10;
 
-    private LiveSession(String pid, AgentInfo info, LiveAgentClient client)
+    @Getter
+    private final String pid;
+    @Getter
+    private final AgentInfo info;
+    private final LiveConnection connection;
+
+    LiveSession(String pid, AgentInfo info, LiveConnection connection)
     {
         this.pid = pid;
         this.info = info;
-        this.client = client;
+        this.connection = connection;
     }
 
     /**
-     * Loads the Java agent into a process on a free loopback port, then connects and handshakes.
+     * Loads the agent into a running JVM and waits for it to connect.
      *
      * @param pid the target process id
      * @param agentJarPath the agent jar's path
-     * @return the connected session
-     * @throws Exception if the attach, the agent load, or the connection fails
+     * @return the session
+     * @throws Exception if the JVM refuses the agent or the agent does not connect
      */
     public static LiveSession attach(String pid, String agentJarPath) throws Exception
     {
-        int port = freePort();
-        AttachLauncher.loadAgent(pid, agentJarPath, port);
-        return connect(pid, port);
-    }
-
-    /**
-     * Connects to an agent already loaded and listening, retrying until a 10 second deadline, then handshakes.
-     *
-     * @param pid the target process id, recorded for display
-     * @param port the loopback port the agent listens on
-     * @return the connected session
-     * @throws Exception if the connection or the handshake fails
-     */
-    public static LiveSession connect(String pid, int port) throws Exception
-    {
-        LiveAgentClient client = LiveAgentClient.connect("127.0.0.1", port, 10_000);
-        try
+        try (AgentListener listener = AgentListener.open())
         {
-            AgentInfo info = client.hello();
-            return new LiveSession(pid, info, client);
-        }
-        catch (IOException e)
-        {
-            client.close();
-            throw e;
+            AttachLauncher.loadAgent(pid, agentJarPath, "port=" + listener.getPort() + ",token=" + listener.getToken());
+            return listener.accept(pid, CONNECT_SECONDS);
         }
     }
 
     /**
-     * Lists every loaded class by name and access flags, without bytecode.
+     * Registers a listener for class loads, calls of traced methods and the end of the connection; it is called on one background thread.
      *
-     * @return the loaded classes
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public List<LoadedClass> enumerateClasses() throws IOException
-    {
-        return client.listClasses();
-    }
-
-    /**
-     * Fetches one class's current bytecode from the target.
-     *
-     * @param internalName the class's internal name, with slashes
-     * @return the class file bytes
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public byte[] fetchClassBytes(String internalName) throws IOException
-    {
-        return client.getClassBytes(internalName);
-    }
-
-    /**
-     * Replaces every registered event listener with one.
-     *
-     * @param listener the listener, or null to leave none
-     */
-    public void setEventListener(Consumer<LiveEvent> listener)
-    {
-        client.setEventListener(listener);
-    }
-
-    /**
-     * Registers an event listener alongside any others.
-     *
-     * @param listener the listener; null is ignored
+     * @param listener the listener
      */
     public void addEventListener(Consumer<LiveEvent> listener)
     {
-        client.addEventListener(listener);
+        connection.addEventListener(listener);
     }
 
     /**
-     * Unregisters an event listener.
+     * Unregisters a listener.
      *
-     * @param listener the listener to remove
+     * @param listener the listener
      */
     public void removeEventListener(Consumer<LiveEvent> listener)
     {
-        client.removeEventListener(listener);
+        connection.removeEventListener(listener);
+    }
+
+    private static Consumer<WireWriter> name(String internalName)
+    {
+        return to -> to.string(internalName);
+    }
+
+    private static Consumer<WireWriter> nothing()
+    {
+        return to ->
+        {
+        };
+    }
+
+    private void tell(int type, Consumer<WireWriter> body) throws IOException
+    {
+        connection.request(type, body, from -> null);
     }
 
     /**
-     * Lists the target's live threads.
+     * Lists the loaded classes, each name once, without the classes the JVM hides.
      *
-     * @return the threads
-     * @throws IOException if the request fails or the agent reports an error
+     * @return the classes
      */
-    public List<ThreadInfo> getThreads() throws IOException
+    public List<LoadedClass> listClasses() throws IOException
     {
-        return client.getThreads();
+        return connection.request(LiveProtocol.MSG_LIST_CLASSES, nothing(), from -> from.list(LoadedClass::read));
+    }
+
+    /**
+     * Fetches the current bytecode of loaded classes. Interrupting the thread ends it.
+     *
+     * @param internalNames the classes' internal names
+     * @param received receives them part by part, in the order asked for
+     */
+    public void fetchClasses(List<String> internalNames, Consumer<List<ClassBytes>> received) throws IOException
+    {
+        int done = 0;
+        while (done < internalNames.size())
+        {
+            List<String> next = internalNames.subList(done, Math.min(internalNames.size(), done + CLASSES_AT_ONCE));
+            List<ClassBytes> classes = connection.request(LiveProtocol.MSG_GET_CLASSES, to -> to.list(next, (name, item) -> item.string(name)), from -> from.list(ClassBytes::read));
+            received.accept(classes);
+            done += classes.size();
+        }
+    }
+
+    /**
+     * Fetches the current bytecode of one loaded class.
+     *
+     * @param internalName the class's internal name
+     * @return the class file
+     */
+    public byte[] fetchClassBytes(String internalName) throws IOException
+    {
+        List<ClassBytes> classes = connection.request(LiveProtocol.MSG_GET_CLASSES, to -> to.list(List.of(internalName), (name, item) -> item.string(name)), from -> from.list(ClassBytes::read));
+        ClassBytes only = classes.get(0);
+        if (only.getError() != null)
+        {
+            throw new IOException(only.getError());
+        }
+        return only.getBytes();
     }
 
     /**
      * Replaces a class's bytecode in the target.
      *
-     * @param internalName the class's internal name, with slashes
-     * @param classBytes the new class file bytes
-     * @throws IOException if the request fails or the agent rejects the redefinition
+     * @param internalName the class's internal name
+     * @param classBytes the new class file
      */
     public void redefineClass(String internalName, byte[] classBytes) throws IOException
     {
-        client.redefineClass(internalName, classBytes);
+        tell(LiveProtocol.MSG_REDEFINE_CLASS, to -> to.string(internalName).bytes(classBytes));
     }
 
     /**
-     * Turns streaming of runtime class loads, as class-loaded events carrying bytes, on or off.
+     * Runs classes with code that calls the trace hook, until they are untraced or the session ends. What it reports comes as events. Reading a class still gives its own code.
      *
-     * @param on whether to stream loads
-     * @throws IOException if the request fails or the agent reports an error
+     * @param hook the class file of the trace hook
+     * @param mostInSecond the most calls of each method to report in a second
+     * @param classes the classes with the code that is to run
+     * @return those that go on as they are, with the reason
+     */
+    public List<ClassBytes> trace(byte[] hook, int mostInSecond, List<ClassBytes> classes) throws IOException
+    {
+        return connection.request(LiveProtocol.MSG_TRACE, to -> to.bytes(hook).i32(mostInSecond).list(classes, ClassBytes::write), from -> from.list(ClassBytes::read));
+    }
+
+    /**
+     * Lets traced classes run their own code again.
+     *
+     * @param internalNames their internal names
+     */
+    public void untrace(List<String> internalNames) throws IOException
+    {
+        tell(LiveProtocol.MSG_UNTRACE, to -> to.list(internalNames, (name, item) -> item.string(name)));
+    }
+
+    /**
+     * Turns the events for classes that are being loaded on or off.
+     *
+     * @param on whether to send them
      */
     public void setCaptureLoads(boolean on) throws IOException
     {
-        client.setCaptureLoads(on);
+        tell(LiveProtocol.MSG_SET_CAPTURE_LOADS, to -> to.bool(on));
     }
 
     /**
-     * Snapshots the monitor wait-for graph, for deadlock detection.
+     * Lists which thread waits for which other one.
      *
-     * @return one edge per blocked thread, from the waiter to the monitor's owner
-     * @throws IOException if the request fails or the agent reports an error
+     * @return one entry for each blocked thread
      */
     public List<ContentionEdge> getContention() throws IOException
     {
-        return client.getContention();
+        return connection.request(LiveProtocol.MSG_GET_CONTENTION, nothing(), from -> from.list(ContentionEdge::read));
     }
 
     /**
-     * Triggers a HotSpot heap dump in the target.
+     * Lists the threads with their stacks.
      *
-     * @return the local path of the .hprof file
-     * @throws IOException if the request fails or the agent reports an error
+     * @param maxFrames the most frames of each thread
+     * @return the threads
      */
-    public String heapDump() throws IOException
+    public List<ThreadStack> getThreadStacks(int maxFrames) throws IOException
     {
-        return client.heapDump();
+        return connection.request(LiveProtocol.MSG_GET_THREAD_STACKS, to -> to.i32(maxFrames), from -> from.list(ThreadStack::read));
     }
 
-    /**
-     * Reports whether the target's agent can drive Flight Recorder.
-     *
-     * @return true when the target runtime has JFR
-     */
+    /** @return the memory, collector, CPU, thread and class numbers of this moment */
+    public MetricsSnapshot getMetrics() throws IOException
+    {
+        return connection.request(LiveProtocol.MSG_GET_METRICS, nothing(), MetricsSnapshot::read);
+    }
+
+    /** @return whether the target's Java has Flight Recorder */
     public boolean supportsJfr()
     {
-        return (info.getCapabilities() & com.tonic.live.protocol.LiveProtocol.CAP_JFR) != 0;
+        return (info.getCapabilities() & LiveProtocol.CAP_JFR) != 0;
     }
 
     /**
-     * Starts a JFR recording.
+     * Starts the session's one Flight Recorder recording.
      *
-     * @param profile the base JFR settings profile
-     * @param categoryMask the extra event categories to enable, as bits
-     * @param maxSizeMb the recording's size cap in megabytes, or 0 for unbounded
-     * @throws IOException if the request fails or the agent reports an error
+     * @param profile the name of the settings to start from, such as profile
+     * @param categoryMask the JFR_CAT_ bits of the events to record
+     * @param maxSizeMb the largest size in megabytes, or 0 for no limit
      */
     public void startRecording(String profile, int categoryMask, int maxSizeMb) throws IOException
     {
-        client.jfrStart(profile, categoryMask, maxSizeMb);
+        tell(LiveProtocol.MSG_JFR_START, to -> to.string(profile).i32(categoryMask).i32(maxSizeMb));
     }
 
     /**
-     * Stops the active JFR recording and dumps it.
+     * Ends the recording and writes it to a file, which the caller deletes.
      *
-     * @return the local path of the .jfr file
-     * @throws IOException if the request fails or the agent reports an error
+     * @return the file's path
      */
     public String stopRecording() throws IOException
     {
-        return client.jfrStop();
+        return connection.request(LiveProtocol.MSG_JFR_STOP, nothing(), WireReader::string);
     }
 
     /**
-     * Dumps the active JFR recording without stopping it.
+     * Writes what was recorded so far to a file, which the caller deletes; the recording goes on.
      *
-     * @return the local path of the .jfr file
-     * @throws IOException if the request fails or the agent reports an error
+     * @return the file's path
      */
     public String snapshotRecording() throws IOException
     {
-        return client.jfrSnapshot();
+        return connection.request(LiveProtocol.MSG_JFR_SNAPSHOT, nothing(), WireReader::string);
     }
 
     /**
-     * Reads the live static fields of a class.
+     * Reads the static fields of a class.
      *
-     * @param internalName the class's internal name, with slashes
-     * @return the fields with their current values
-     * @throws IOException if the request fails or the agent reports an error
+     * @param internalName the class's internal name
+     * @return the fields with their values
      */
     public List<StaticField> getStatics(String internalName) throws IOException
     {
-        return client.getStatics(internalName);
+        return connection.request(LiveProtocol.MSG_GET_STATICS, name(internalName), from -> from.list(StaticField::read));
     }
 
     /**
-     * Sets a static field's value, or sets it to null.
+     * Sets a static field.
      *
-     * @param className the declaring class's internal name
-     * @param field the field name
-     * @param setNull whether to set null and ignore value
-     * @param value the new value as text
-     * @return the field's value as re-read after the change
-     * @throws IOException if the request fails or the agent reports an error
+     * @param internalName the declaring class's internal name
+     * @param field the field's name
+     * @param typeDesc the field's descriptor, or empty for the first field of the name
+     * @param value the new value as typed
+     * @return the value the field has now
      */
-    public String setStatic(String className, String field, boolean setNull, String value) throws IOException
+    public String setStatic(String internalName, String field, String typeDesc, String value) throws IOException
     {
-        return client.setStatic(className, field, setNull, value);
-    }
-
-    /**
-     * Runs a first value scan over the app's roots, keeping the matching field locations as the new candidate set.
-     *
-     * @param valueType the value type, one of the protocol's SCAN_ constants
-     * @param scanKind how to match, one of the protocol's SCANKIND_ constants
-     * @param value the value to match, as text
-     * @param value2 the upper bound for a between scan
-     * @param pkgFilter the package prefix to restrict the walk to, or empty for all
-     * @param userClassesOnly whether to skip JDK classes
-     * @param maxVisited the cap on objects visited
-     * @param maxMatches the cap on matches retained
-     * @param limit how many matches to return in the first page
-     * @return the first page of matches
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public ScanPage scanFirst(int valueType, int scanKind, String value, String value2, String pkgFilter, boolean userClassesOnly, int maxVisited, int maxMatches, int limit) throws IOException
-    {
-        return scanFirst(valueType, scanKind, value, value2, pkgFilter, userClassesOnly, maxVisited, maxMatches, limit, false, false);
-    }
-
-    /**
-     * Runs a first value scan, optionally seeded with the object set parked by JDI.
-     *
-     * @param valueType the value type, one of the protocol's SCAN_ constants
-     * @param scanKind how to match, one of the protocol's SCANKIND_ constants
-     * @param value the value to match, as text
-     * @param value2 the upper bound for a between scan
-     * @param pkgFilter the package prefix to restrict the walk to, or empty for all
-     * @param userClassesOnly whether to skip JDK classes
-     * @param maxVisited the cap on objects visited
-     * @param maxMatches the cap on matches retained
-     * @param limit how many matches to return in the first page
-     * @param useDropbox whether to add the parked objects as extra roots; the caller must park them first
-     * @param rootsOnly whether to scan only the parked objects
-     * @return the first page of matches
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public ScanPage scanFirst(int valueType, int scanKind, String value, String value2, String pkgFilter, boolean userClassesOnly, int maxVisited, int maxMatches, int limit, boolean useDropbox, boolean rootsOnly) throws IOException
-    {
-        return client.scanFirst(valueType, scanKind, value, value2, pkgFilter, userClassesOnly, maxVisited, maxMatches, limit, useDropbox, rootsOnly);
-    }
-
-    /**
-     * Re-reads the retained candidates and narrows them by a comparison.
-     *
-     * @param comparator the comparison, one of the protocol's CMP_ constants
-     * @param value the value compared against, as text
-     * @param value2 the upper bound for a between comparison
-     * @param offset the index of the first match to return
-     * @param limit how many matches to return
-     * @return a page of the narrowed matches
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public ScanPage scanNext(int comparator, String value, String value2, int offset, int limit) throws IOException
-    {
-        return client.scanNext(comparator, value, value2, offset, limit);
-    }
-
-    /**
-     * Re-reads the current values of the candidate set, for live refresh.
-     *
-     * @param pinnedOnly whether to read only the pinned locations
-     * @param offset the index of the first location to return
-     * @param limit how many locations to return
-     * @return a page of locations with current values
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public ScanPage scanRead(boolean pinnedOnly, int offset, int limit) throws IOException
-    {
-        return client.scanRead(pinnedOnly, offset, limit);
-    }
-
-    /**
-     * Writes a value into a scanned field.
-     *
-     * @param id the scanned location's id
-     * @param isNull whether to write null and ignore value
-     * @param value the new value as text
-     * @return the field's value as re-read after the write
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public String scanWrite(long id, boolean isNull, String value) throws IOException
-    {
-        return client.scanWrite(id, isNull, value);
-    }
-
-    /**
-     * Walks the heap for live instances of a class.
-     *
-     * @param className the class's internal name
-     * @param maxInstances the cap on instances returned
-     * @param maxVisited the cap on objects visited
-     * @return handles to the instances found
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public List<LiveInstance> listInstances(String className, int maxInstances, int maxVisited) throws IOException
-    {
-        return listInstances(className, maxInstances, maxVisited, false);
-    }
-
-    /**
-     * Lists live instances of a class, by heap walk or from the object set parked by JDI.
-     *
-     * @param className the class's internal name
-     * @param maxInstances the cap on instances returned
-     * @param maxVisited the cap on objects visited
-     * @param fromDropbox whether to take the parked set instead of walking; the caller must park it first
-     * @return handles to the instances found
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public List<LiveInstance> listInstances(String className, int maxInstances, int maxVisited, boolean fromDropbox)
-            throws IOException
-    {
-        return client.listInstances(className, maxInstances, maxVisited, fromDropbox);
-    }
-
-    /**
-     * Reads the fields of a live instance.
-     *
-     * @param handleId the instance's handle
-     * @return the fields with their current values
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public List<LiveField> instanceFields(long handleId) throws IOException
-    {
-        return client.instanceFields(handleId);
-    }
-
-    /**
-     * Sets a field of a live instance.
-     *
-     * @param handleId the instance's handle
-     * @param field the field name
-     * @param isNull whether to set null and ignore value
-     * @param value the new value as text
-     * @return the field's value as re-read after the change
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public String setInstanceField(long handleId, String field, boolean isNull, String value) throws IOException
-    {
-        return client.setInstanceField(handleId, field, isNull, value);
-    }
-
-    /**
-     * Freezes a scanned field at a value, re-applied on a timer, or unfreezes it.
-     *
-     * @param id the scanned location's id
-     * @param on whether to freeze
-     * @param value the value to hold
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public void scanFreeze(long id, boolean on, String value) throws IOException
-    {
-        client.scanFreeze(id, on, value);
-    }
-
-    /**
-     * Pins a location to the watch list, where it survives narrowing, or unpins it.
-     *
-     * @param id the scanned location's id
-     * @param on whether to pin
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public void scanPin(long id, boolean on) throws IOException
-    {
-        client.scanPin(id, on);
-    }
-
-    /**
-     * Clears the scan session: candidates, pins and freezes.
-     *
-     * @throws IOException if the request fails or the agent reports an error
-     */
-    public void scanClear() throws IOException
-    {
-        client.scanClear();
+        return connection.request(LiveProtocol.MSG_SET_STATIC, to -> to.string(internalName).string(field).string(typeDesc).string(value), WireReader::string);
     }
 
     /**
      * Lists the static methods of a class.
      *
-     * @param internalName the class's internal name, with slashes
-     * @return the methods by name and descriptor
-     * @throws IOException if the request fails or the agent reports an error
+     * @param internalName the class's internal name
+     * @return the methods
      */
     public List<StaticMethod> listStaticMethods(String internalName) throws IOException
     {
-        return client.listStaticMethods(internalName);
+        return connection.request(LiveProtocol.MSG_LIST_STATIC_METHODS, name(internalName), from -> from.list(StaticMethod::read));
     }
 
     /**
-     * Invokes a static method in the target, marshalling the arguments from text.
+     * Starts a static method.
      *
-     * @param className the declaring class's internal name
-     * @param name the method name
-     * @param desc the method's JVM descriptor
-     * @param args the arguments as text
-     * @return the formatted result
-     * @throws IOException if the request fails or the agent reports an error
+     * @param internalName the declaring class's internal name
+     * @param method the method's name
+     * @param desc the method's descriptor
+     * @param args the arguments as typed
+     * @return the running call
      */
-    public String invokeStatic(String className, String name, String desc, List<String> args) throws IOException
+    public RemoteCall invokeStatic(String internalName, String method, String desc, List<String> args) throws IOException
     {
-        return client.invokeStatic(className, name, desc, args);
+        return new RemoteCall(connection.start(LiveProtocol.MSG_INVOKE_STATIC, to -> to.string(internalName).string(method).string(desc).list(args, (arg, item) -> item.string(arg))));
     }
 
     /**
-     * Defines compiled snippet classes in a throwaway child of a class's loader and runs the wrapper's static run method.
+     * Defines classes in a class loader of their own and starts the static run method of one of them.
      *
-     * @param classes the compiled class files by binary name
-     * @param mainBinaryName the binary name of the wrapper class to run
-     * @param contextClass the internal name of the class whose loader scopes visibility, or empty
-     * @return the captured output and the result or exception
-     * @throws IOException if the request fails or the agent reports an error
+     * @param classes the class files by binary name
+     * @param mainBinaryName the class whose run method is called
+     * @param contextClass the internal name of the loaded class whose class loader finds the others, or empty for the application's
+     * @return the running call
      */
-    public String eval(Map<String, byte[]> classes, String mainBinaryName, String contextClass) throws IOException
+    public RemoteCall eval(Map<String, byte[]> classes, String mainBinaryName, String contextClass) throws IOException
     {
-        return client.eval(classes, mainBinaryName, contextClass);
+        List<ClassBytes> files = classes.entrySet().stream().map(entry -> ClassBytes.of(entry.getKey(), entry.getValue())).collect(Collectors.toList());
+        return new RemoteCall(connection.start(LiveProtocol.MSG_EVAL, to -> to.list(files, ClassBytes::write).string(mainBinaryName).string(contextClass)));
     }
 
     /**
-     * Snapshots every thread with its current stack.
+     * Walks the heap and keeps every place that holds a wanted value, in place of what an earlier scan kept.
      *
-     * @param maxDepth the cap on frames per thread
-     * @return the threads with their stacks
-     * @throws IOException if the request fails or the agent reports an error
+     * @param query what to look for, and where
+     * @return the first matches
      */
-    public List<ThreadStack> getThreadStacks(int maxDepth) throws IOException
+    public ScanPage scanFirst(ScanQuery query) throws IOException
     {
-        return client.getThreadStacks(maxDepth);
+        return connection.request(LiveProtocol.MSG_SCAN_FIRST, query::write, ScanPage::read);
     }
 
     /**
-     * Reads the target's runtime metrics: memory, GC, CPU, threads and classes.
+     * Reads the kept places again and drops those that do not compare as asked.
      *
-     * @return the snapshot
-     * @throws IOException if the request fails or the agent reports an error
+     * @param comparator one of the protocol's CMP_ constants
+     * @param value the value to compare with as typed, or the lower bound
+     * @param upperValue the upper bound as typed, for a range
+     * @param pageSize the most places to return
+     * @return the first places left
      */
-    public MetricsSnapshot getMetrics() throws IOException
+    public ScanPage scanNext(int comparator, String value, String upperValue, int pageSize) throws IOException
     {
-        return client.getMetrics();
+        return connection.request(LiveProtocol.MSG_SCAN_NEXT, to -> to.i32(comparator).string(value).string(upperValue).i32(pageSize), ScanPage::read);
     }
 
+    /**
+     * Reads the current values of the kept places.
+     *
+     * @param pinnedOnly whether to read the pinned ones instead
+     * @param pageSize the most places to return
+     * @return the first places
+     */
+    public ScanPage scanRead(boolean pinnedOnly, int pageSize) throws IOException
+    {
+        return connection.request(LiveProtocol.MSG_SCAN_READ, to -> to.bool(pinnedOnly).i32(pageSize), ScanPage::read);
+    }
+
+    /**
+     * Writes a value into a kept place.
+     *
+     * @param id the place's id
+     * @param value the new value as typed
+     * @return the value it has now
+     */
+    public String scanWrite(long id, String value) throws IOException
+    {
+        return connection.request(LiveProtocol.MSG_SCAN_WRITE, to -> to.i64(id).string(value), WireReader::string);
+    }
+
+    /**
+     * Pins a kept place and writes a value into it over and over.
+     *
+     * @param id the place's id
+     * @param value the value to hold as typed
+     */
+    public void scanFreeze(long id, String value) throws IOException
+    {
+        tell(LiveProtocol.MSG_SCAN_FREEZE, to -> to.i64(id).bool(true).string(value));
+    }
+
+    /**
+     * Lets a frozen place change again.
+     *
+     * @param id the place's id
+     */
+    public void scanUnfreeze(long id) throws IOException
+    {
+        tell(LiveProtocol.MSG_SCAN_FREEZE, to -> to.i64(id).bool(false));
+    }
+
+    /**
+     * Pins a place, which later scans then do not drop, or unpins it.
+     *
+     * @param id the place's id
+     * @param on whether to pin it
+     */
+    public void scanPin(long id, boolean on) throws IOException
+    {
+        tell(LiveProtocol.MSG_SCAN_PIN, to -> to.i64(id).bool(on));
+    }
+
+    /** Forgets every kept, pinned and frozen place. */
+    public void scanClear() throws IOException
+    {
+        tell(LiveProtocol.MSG_SCAN_CLEAR, nothing());
+    }
+
+    /**
+     * Looks for the instances of a class by walking the heap, or among the objects the debugger parked.
+     *
+     * @param internalName the class's internal name
+     * @param withSubclasses whether instances of subclasses count
+     * @param maxInstances the most instances to return
+     * @param maxVisited the most objects to look at
+     * @param fromDropbox whether to take the parked objects
+     * @return the instances
+     */
+    public InstancePage listInstances(String internalName, boolean withSubclasses, int maxInstances, int maxVisited, boolean fromDropbox) throws IOException
+    {
+        return connection.request(LiveProtocol.MSG_LIST_INSTANCES, to -> to.string(internalName).bool(withSubclasses).i32(maxInstances).i32(maxVisited).bool(fromDropbox), InstancePage::read);
+    }
+
+    /**
+     * Reads the fields of an object, or some elements of an array.
+     *
+     * @param handleId the object's handle
+     * @param firstElement the first element of an array
+     * @param maxElements the most elements of an array
+     * @return the fields or elements
+     */
+    public FieldPage instanceFields(long handleId, int firstElement, int maxElements) throws IOException
+    {
+        return connection.request(LiveProtocol.MSG_INSTANCE_FIELDS, to -> to.i64(handleId).i32(firstElement).i32(maxElements), FieldPage::read);
+    }
+
+    /**
+     * Sets a field of an object or an element of an array.
+     *
+     * @param handleId the object's handle
+     * @param declaringClass the binary name of the class that declares the field, or empty for an array element
+     * @param field the field's name, or the element's index in brackets
+     * @param typeDesc the field's descriptor
+     * @param value the new value as typed
+     * @return the value it has now
+     */
+    public String setInstanceField(long handleId, String declaringClass, String field, String typeDesc, String value) throws IOException
+    {
+        return connection.request(LiveProtocol.MSG_SET_INSTANCE_FIELD, to -> to.i64(handleId).string(declaringClass).string(field).string(typeDesc).string(value), WireReader::string);
+    }
+
+    /**
+     * Tells whether the target can still be asked.
+     *
+     * @return false once the session was closed or the target has ended
+     */
+    public boolean isOpen()
+    {
+        return connection.isOpen();
+    }
+
+    /** Ends the session, upon which the agent undoes what it did for it. */
     @Override
-    public void close() throws IOException
+    public void close()
     {
-        client.close();
-    }
-
-    private static int freePort() throws IOException
-    {
-        try (ServerSocket s = new ServerSocket(0))
-        {
-            return s.getLocalPort();
-        }
+        connection.close();
     }
 }

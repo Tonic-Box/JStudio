@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Consumer;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JRootPane;
@@ -37,6 +38,8 @@ public final class LayoutController implements ViewHost
 
     private static final int SMALLEST = 60;
 
+    private static final double SAME_WEIGHT = 0.001;
+
     private final Map<ViewId, ViewSpec> specs = new LinkedHashMap<>();
 
     private final Map<StackId, ViewStackPane> strips = new LinkedHashMap<>();
@@ -49,9 +52,9 @@ public final class LayoutController implements ViewHost
 
     private final JPanel host = new JPanel(new BorderLayout());
 
-    private final Map<Divided, JSplitPane> made = new IdentityHashMap<>();
-
     private final Map<Node, JComponent> drawn = new IdentityHashMap<>();
+
+    private Node root;
 
     private Arrangement arrangement = Presets.shipped();
 
@@ -63,6 +66,10 @@ public final class LayoutController implements ViewHost
 
     private int stacksMade;
 
+    private transient Consumer<JRootPane> tornOutListener = window ->
+    {
+    };
+
     /**
      * Creates the working area with the navigator open in its side stack.
      *
@@ -73,6 +80,16 @@ public final class LayoutController implements ViewHost
     {
         this.bottomToolbar = bottomToolbar;
         open(ViewSpec.utility(Views.NAVIGATOR, TabLook.of("Navigator"), Stacks.NAVIGATOR, navigator));
+    }
+
+    /**
+     * Sets what is told of every window that is torn out.
+     *
+     * @param listener is given the root pane of the window
+     */
+    public void setTornOutListener(Consumer<JRootPane> listener)
+    {
+        tornOutListener = listener;
     }
 
     /**
@@ -104,6 +121,7 @@ public final class LayoutController implements ViewHost
     private void keepTheDividers()
     {
         arrangement = arrangement();
+        rebuild();
     }
 
     /**
@@ -351,17 +369,63 @@ public final class LayoutController implements ViewHost
 
     private void rebuild()
     {
-        made.clear();
+        final Node wanted = arrangement.working().orElse(null);
+        if (sameShape(root, wanted))
+        {
+            final Map<Node, JComponent> kept = new IdentityHashMap<>(drawn);
+            drawn.clear();
+            redraw(root, wanted, kept);
+        }
+        else
+        {
+            draw(wanted);
+        }
+        root = wanted;
+    }
+
+    private static boolean sameShape(Node was, Node now)
+    {
+        if (was instanceof Stack && now instanceof Stack)
+        {
+            return ((Stack) was).id().equals(((Stack) now).id());
+        }
+        if (was instanceof Divided && now instanceof Divided)
+        {
+            final Divided before = (Divided) was;
+            final Divided after = (Divided) now;
+            return before.horizontal() == after.horizontal() && sameShape(before.first(), after.first()) && sameShape(before.second(), after.second());
+        }
+        return false;
+    }
+
+    private void redraw(Node was, Node now, Map<Node, JComponent> kept)
+    {
+        final JComponent component = kept.get(was);
+        drawn.put(now, component);
+        if (now instanceof Stack)
+        {
+            fill((ViewStackPane) component, (Stack) now);
+            return;
+        }
+        final Divided before = (Divided) was;
+        final Divided after = (Divided) now;
+        redraw(before.first(), after.first(), kept);
+        redraw(before.second(), after.second(), kept);
+        ((Split) component).show(after);
+    }
+
+    private void draw(Node wanted)
+    {
         drawn.clear();
         host.removeAll();
-        arrangement.working().ifPresent(node ->
+        if (wanted != null)
         {
-            JComponent working = build(node, false, false);
+            JComponent working = build(wanted, false, false);
             JPanel wrapper = new JPanel(new BorderLayout());
             wrapper.add(working, BorderLayout.CENTER);
             wrapper.add(bottomToolbar, BorderLayout.SOUTH);
             host.add(wrapper, BorderLayout.CENTER);
-        });
+        }
         host.revalidate();
         host.repaint();
     }
@@ -381,26 +445,60 @@ public final class LayoutController implements ViewHost
             return strip;
         }
         final Divided divided = (Divided) node;
-        JSplitPane split = new JSplitPane(divided.horizontal() ? JSplitPane.HORIZONTAL_SPLIT : JSplitPane.VERTICAL_SPLIT, build(divided.first(), divided.horizontal(), false), build(divided.second(), divided.horizontal(), true));
-        split.setDividerSize(4);
-        split.setBorder(null);
-        split.setContinuousLayout(true);
-        split.setResizeWeight(divided.weight());
-        made.put(divided, split);
+        final Split split = new Split(divided, build(divided.first(), divided.horizontal(), false), build(divided.second(), divided.horizontal(), true));
         drawn.put(divided, split);
-
-        split.addComponentListener(new ComponentAdapter()
-        {
-            @Override
-            public void componentResized(ComponentEvent event)
-            {
-                if (place(divided, split))
-                {
-                    split.removeComponentListener(this);
-                }
-            }
-        });
         return split;
+    }
+
+    /** Draws two parts of the working area side by side or one above the other. */
+    private final class Split extends JSplitPane
+    {
+
+        private static final long serialVersionUID = 1L;
+
+        private transient Divided node;
+        private boolean placed;
+        private boolean firstAway;
+        private boolean secondAway;
+
+        private Split(Divided node, JComponent first, JComponent second)
+        {
+            super(node.horizontal() ? HORIZONTAL_SPLIT : VERTICAL_SPLIT, first, second);
+            this.node = node;
+            setDividerSize(4);
+            setContinuousLayout(true);
+            setResizeWeight(node.weight());
+            addComponentListener(new ComponentAdapter()
+            {
+                @Override
+                public void componentResized(ComponentEvent event)
+                {
+                    if (!placed)
+                    {
+                        placeDivider();
+                    }
+                }
+            });
+        }
+
+        private void show(Divided next)
+        {
+            final Double weight = measured(node, this);
+            node = next;
+            final boolean moved = weight == null || Math.abs(weight - next.weight()) > SAME_WEIGHT;
+            if (moved || firstAway != isPutAway(next.first()) || secondAway != isPutAway(next.second()))
+            {
+                setResizeWeight(next.weight());
+                placeDivider();
+            }
+        }
+
+        private void placeDivider()
+        {
+            firstAway = isPutAway(node.first());
+            secondAway = isPutAway(node.second());
+            placed = place(node, this);
+        }
     }
 
     /**
@@ -505,7 +603,7 @@ public final class LayoutController implements ViewHost
             {
                 continue;
             }
-            strip.insert(view, spec.look(), spec.body(), at);
+            strip.put(view, spec.look(), spec.body(), at);
             at++;
         }
         strip.order(stack.views());
@@ -522,8 +620,9 @@ public final class LayoutController implements ViewHost
     @Override
     public void open(ViewSpec spec)
     {
+        final boolean open = isOpen(spec.id());
         specs.put(spec.id(), spec);
-        if (isOpen(spec.id()))
+        if (open)
         {
             relook(spec.id(), spec.look());
             select(spec.id());
@@ -598,7 +697,7 @@ public final class LayoutController implements ViewHost
     @Override
     public Optional<StackId> stackOf(ViewId view)
     {
-        final Optional<StackId> inTheWindow = arrangement.stackOf(view);
+        final Optional<StackId> inTheWindow = specs.containsKey(view) ? arrangement.stackOf(view) : Optional.empty();
         if (inTheWindow.isPresent())
         {
             return inTheWindow;
@@ -663,6 +762,7 @@ public final class LayoutController implements ViewHost
         final StackId made = StackId.generated(++stacksMade);
         final FloatingStack window = new FloatingStack(made, () -> putBack(made));
         wire(window.strip());
+        tornOutListener.accept(window.rootPane());
         floating.put(made, window);
 
         if (arrangement.stackOf(view).isPresent())
@@ -1195,7 +1295,11 @@ public final class LayoutController implements ViewHost
 
     private Double measured(Divided divided)
     {
-        final JSplitPane split = made.get(divided);
+        return measured(divided, (JSplitPane) drawn.get(divided));
+    }
+
+    private Double measured(Divided divided, JSplitPane split)
+    {
         if (split == null || isPutAway(divided.first()) || isPutAway(divided.second()))
         {
             return null;

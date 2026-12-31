@@ -11,7 +11,6 @@ public class DecryptedString extends SimulationFinding
     private final String decryptedValue;
     private final String encryptedInput;
     private final String decryptionMethod;
-    private final int blockId;
 
     /**
      * Creates a decrypted-string finding.
@@ -26,12 +25,10 @@ public class DecryptedString extends SimulationFinding
      */
     public DecryptedString(String className, String methodName, String methodDesc, InvokeInstruction invokeInstr, String decryptedValue, String encryptedInput, String decryptionMethod)
     {
-        super(className, methodName, methodDesc, FindingType.DECRYPTED_STRING, Severity.INFO, offsetOf(invokeInstr));
+        super(className, methodName, methodDesc, FindingType.DECRYPTED_STRING, Severity.INFO, offsetOf(invokeInstr), blockIdOf(invokeInstr));
         this.decryptedValue = decryptedValue;
         this.encryptedInput = encryptedInput;
         this.decryptionMethod = decryptionMethod;
-        this.blockId = invokeInstr != null && invokeInstr.getBlock() != null
-                ? invokeInstr.getBlock().getId() : -1;
     }
 
     @Override

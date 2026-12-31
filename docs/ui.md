@@ -3,6 +3,15 @@
 Design notes for the parts of `com.tonic.ui` not covered by `layout.md`, `editor.md` or `live.md`. The code carries
 no comments; the reasons behind its less obvious choices are recorded here.
 
+## Commands
+
+- `MainCommands` is the one list of what the window can do. The menus, the toolbar, the keys, the help page and the command
+  palette are made from it, so a command is added in one place and none of them can disagree.
+- A command that cannot run says why (`obstacle`), which the menus show as a tooltip and the palette beside the name.
+- `CommandKeys` gives a key to the component with the focus first, so copying in a text field copies its text. Function keys are
+  the exception, because tables and dividers take some of them. Commands that are `overriding`, the steps of the debugger,
+  have their key to themselves while they can run, in every window.
+
 ## Navigator
 
 - Tree expansion and selection are captured before a rebuild and restored afterwards by name-path keys (display
@@ -31,26 +40,21 @@ no comments; the reasons behind its less obvious choices are recorded here.
 
 ## Themes and icons
 
-- The view-mode dropdown is themed explicitly so it is not the look-and-feel default on first show.
 - The analysis icon is an ascending bar chart, deliberately distinct from the run triangle so "Run Analysis" is not
   mistaken for running a main method.
 - The runnable overlay draws a background disc before the green triangle for contrast with the base icon.
 
 ## Application
 
-- `JStudio` installs diagnostics for a recurring silent close, appending to `~/.jstudio/close-diagnostics.log`:
-  a security manager that records any `System.exit` or `halt`, a default uncaught-exception handler, a shutdown-hook
-  thread dump, a startup marker, and an EDT wrapper that logs and rethrows any exception, so a silent EDT death is
-  captured.
+- An exception nobody caught goes to the standard error output and to the console, with its stack trace.
 - Navigation history is browser-style: opening a class while not at the end drops the forward entries.
 - The status bar clears messages after five seconds.
 
 ## VM tools
 
-- The VM caches a defensive snapshot of the project's user-class bytes and reuses it across isolated VM instances
-  until the project's bytecode changes; a class that cannot be serialized is left out.
-- Debugger breakpoints are toggled against the displayed method, which differs from the entry method while
-  stepping through callees in recursive mode.
+- Every run, fuzzing session, debugger and plugin session has a `VmInstance` of its own. `ProgramClasses` gives it copies
+  of the project's classes the way they are when it first needs them, so an edit does not change a method that runs.
+- The console's VM lives on between commands and starts anew when the project's bytecode has changed.
 
 ## Profiler and recorder
 
@@ -60,18 +64,7 @@ no comments; the reasons behind its less obvious choices are recorded here.
 - Charts keep 180 samples per series, about three minutes at one sample a second.
 - Flame graph frames narrower than three pixels are not drawn; zooming reveals them. Colour hue follows the package
   so a package reads as one family, with brightness varied per method.
-- The recorder disables every action while a request is in flight, because the connection is serial.
-
-## VM isolation
-
-- `SnapshotClassPool` serves user classes from a frozen byte snapshot parsed on first access, so edits to the live
-  project cannot disturb a running VM; JDK and library classes are never edited and come from the live pool. The
-  YABR engine has no global mutable state, so separate `VmInstance`s, one per AI session, do not interfere.
-  `VmSupport` is shared by that path and `VMExecutionService`.
-- The debugger's source view shows only the current method, cut from the decompiled class by the per-method spans.
-  The executing statement comes from the PC through the offset-to-line maps and breakpoints go back through them;
-  text, maps and spans are shared with the editor through the class model's cache. Stepping into another method
-  re-cuts the view first.
+- The recorder disables its actions while a request is in flight, because there is one recording at a time.
 
 ## Graphs, queries and updates
 
@@ -87,16 +80,19 @@ no comments; the reasons behind its less obvious choices are recorded here.
   case-insensitive to match the lexer.
 - Line diffs trim the common prefix and suffix first; only the middle goes through LCS, capped at four million
   cells, beyond which it becomes plain delete and insert blocks.
-- Remove Dead Code has no undo, so its preview tree is the safety net.
+- Remove Dead Members shows what goes in a preview tree first; the classes as they were stay in the local history.
 - `AppVersion` reads `Implementation-Version`, which only a release jar has; in development runs it is null and
   update checks are skipped. After `UpdateInstaller.applyAndRestart` the caller must exit at once so the updater can
   replace the jar.
 
 ## Theme helpers
 
-- `ThemeStyles` helpers copy existing inline styling exactly, changing how a colour is applied but never when; live
-  re-theming stays with the `Themed*` base classes. The dual view's link highlight is separate from the current-line
-  highlight so a linked line stands out from the caret line.
+- The colours of `JStudioTheme` and `SyntaxColors` ask the current theme for their value each time they are painted,
+  so a component is given its colours once and needs no listener. `ThemeManager` makes them the look-and-feel
+  defaults, so most components need none at all. What is made from a colour once, such as an image, HTML or a darker
+  shade, does not follow; `ThemeChanges.follow` makes that anew.
+- `ThemeStyles` holds the looks that are used in many places. The dual view's link highlight is separate from the
+  current-line highlight so a linked line stands out from the caret line.
 - `WrapLayout` exists because `FlowLayout` always reports a single-row preferred height, clipping wrapped rows.
 - `SwingWorkers` hands the error callback the unwrapped cause, not the `ExecutionException`.
 - Listener-count getters on `ThemeManager`, `ProjectDatabaseService` and `LocalHistoryService` exist only for leak

@@ -1,18 +1,20 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.FindUsagesEvent;
 import com.tonic.event.events.StatusMessageEvent;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.FieldEntryModel;
+import com.tonic.model.LineSpan;
+import com.tonic.model.MemberLines;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.service.XrefQueryService;
+import com.tonic.yabr.analysis.xref.XrefDatabase;
 import com.tonic.util.Settings;
+import com.tonic.ui.core.component.LatestLoad;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 
-import javax.swing.SwingWorker;
 import java.awt.Cursor;
 import java.awt.Graphics2D;
 import java.awt.event.InputEvent;
@@ -20,7 +22,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
@@ -29,20 +31,18 @@ final class UsageLensController
 
     private final RSyntaxTextArea textArea;
     private final ClassEntryModel classEntry;
-    private final BooleanSupplier dirty;
+    private final Supplier<ShownSource> shownSource;
     private final Supplier<ProjectModel> projectModel;
-    private final Supplier<int[]> annotationLineMap;
     private final UsageLensOverlay lensOverlay = new UsageLensOverlay();
     private boolean enabled = Settings.getInstance().isUsageLensEnabled();
-    private int generation;
+    private final LatestLoad counting = new LatestLoad();
 
-    UsageLensController(RSyntaxTextArea textArea, ClassEntryModel classEntry, BooleanSupplier dirty, Supplier<ProjectModel> projectModel, Supplier<int[]> annotationLineMap)
+    UsageLensController(RSyntaxTextArea textArea, ClassEntryModel classEntry, Supplier<ShownSource> shownSource, Supplier<ProjectModel> projectModel)
     {
         this.textArea = textArea;
         this.classEntry = classEntry;
-        this.dirty = dirty;
+        this.shownSource = shownSource;
         this.projectModel = projectModel;
-        this.annotationLineMap = annotationLineMap;
         installMouseHandling();
     }
 
@@ -64,81 +64,61 @@ final class UsageLensController
 
     void scheduleUpdate()
     {
-        int gen = ++generation;
-        Map<String, DecompileResult.MethodSpan> methodSpans = classEntry.getMethodSpans();
-        Map<String, DecompileResult.MemberSpan> fieldSpans = classEntry.getFieldSpans();
-        DecompileResult.MemberSpan classSpan = classEntry.getClassSpan();
-        if (!enabled || dirty.getAsBoolean()
-                || projectModel.get() == null || methodSpans == null)
+        ShownSource source = shownSource.get();
+        ProjectModel project = projectModel.get();
+        if (!enabled || source == null || project == null)
         {
+            counting.cancel();
             lensOverlay.clear();
             textArea.repaint();
             return;
         }
-        String className = classEntry.getClassName();
-        ProjectModel project = projectModel.get();
-        List<MethodEntryModel> methods = classEntry.getMethods();
-        List<FieldEntryModel> fields = classEntry.getFields();
-        new SwingWorker<List<UsageLens.LensTarget>, Void>()
+        counting.run(load -> UsageLens.compute(source.getText().split("\n", -1), countUsages(project, source.getLines(), load::isCancelled)), entries ->
         {
-            @Override
-            protected List<UsageLens.LensTarget> doInBackground()
+            if (shownSource.get() == source)
             {
-                if (project.getXrefDatabase() == null || project.getXrefDatabase().isEmpty())
-                {
-                    EventBus.getInstance().post(new StatusMessageEvent(this, "Building cross-reference database..."));
-                    XrefQueryService.ensureDatabase(project);
-                    EventBus.getInstance().post(new StatusMessageEvent(this, "Cross-reference database ready."));
-                }
-                List<UsageLens.LensTarget> targets = new ArrayList<>();
-                for (MethodEntryModel method : methods)
-                {
-                    DecompileResult.MemberSpan span = methodSpans.get(method.getName() + method.getDescriptor());
-                    if (span != null)
-                    {
-                        int count = XrefQueryService.getUsages(project, FindUsagesEvent.TargetType.METHOD, className, method.getName(), method.getDescriptor()).size();
-                        targets.add(new UsageLens.LensTarget(FindUsagesEvent.TargetType.METHOD, method.getName(), method.getDescriptor(), span, count));
-                    }
-                }
-                if (fieldSpans != null)
-                {
-                    for (FieldEntryModel field : fields)
-                    {
-                        DecompileResult.MemberSpan span = fieldSpans.get(field.getName() + field.getDescriptor());
-                        if (span != null)
-                        {
-                            int count = XrefQueryService.getUsages(project, FindUsagesEvent.TargetType.FIELD, className, field.getName(), field.getDescriptor()).size();
-                            targets.add(new UsageLens.LensTarget(FindUsagesEvent.TargetType.FIELD, field.getName(), field.getDescriptor(), span, count));
-                        }
-                    }
-                }
-                if (classSpan != null)
-                {
-                    int count = XrefQueryService.getUsages(project, FindUsagesEvent.TargetType.CLASS, className, null, null).size();
-                    targets.add(new UsageLens.LensTarget(FindUsagesEvent.TargetType.CLASS, className, null, classSpan, count));
-                }
-                return targets;
+                lensOverlay.setEntries(entries);
+                textArea.repaint();
             }
+        });
+    }
 
-            @Override
-            protected void done()
+    private List<UsageLens.LensTarget> countUsages(ProjectModel project, MemberLines lines, BooleanSupplier outdated)
+    {
+        if (!project.isXrefDatabaseReady())
+        {
+            EventBus.getInstance().post(new StatusMessageEvent(this, "Building cross-reference database..."));
+            project.xrefDatabase();
+            EventBus.getInstance().post(new StatusMessageEvent(this, "Cross-reference database ready."));
+        }
+        XrefDatabase database = project.xrefDatabase();
+        List<UsageLens.LensTarget> targets = new ArrayList<>();
+        if (lines.getDeclaration() != null)
+        {
+            addTarget(project, database, FindUsagesEvent.TargetType.CLASS, classEntry.getClassName(), null, lines.getDeclaration(), targets);
+        }
+        for (MethodEntryModel method : classEntry.getMethods())
+        {
+            if (outdated.getAsBoolean())
             {
-                if (gen != generation || dirty.getAsBoolean())
-                {
-                    return;
-                }
-                try
-                {
-                    List<UsageLens.LensTarget> targets = get();
-                    String[] lines = textArea.getText().split("\n", -1);
-                    lensOverlay.setEntries(UsageLens.compute(lines, targets, annotationLineMap.get()));
-                    textArea.repaint();
-                }
-                catch (Exception ignored)
-                {
-                }
+                throw new CancellationException();
             }
-        }.execute();
+            addTarget(project, database, FindUsagesEvent.TargetType.METHOD, method.getName(), method.getDescriptor(), lines.getMethods().get(method.getName() + method.getDescriptor()), targets);
+        }
+        for (FieldEntryModel field : classEntry.getFields())
+        {
+            addTarget(project, database, FindUsagesEvent.TargetType.FIELD, field.getName(), field.getDescriptor(), lines.getFields().get(field.getName() + field.getDescriptor()), targets);
+        }
+        return targets;
+    }
+
+    private void addTarget(ProjectModel project, XrefDatabase database, FindUsagesEvent.TargetType type, String name, String descriptor, LineSpan span, List<UsageLens.LensTarget> targets)
+    {
+        if (span != null)
+        {
+            String member = type == FindUsagesEvent.TargetType.CLASS ? null : name;
+            targets.add(new UsageLens.LensTarget(type, name, descriptor, span, XrefQueryService.getUsages(project, database, type, classEntry.getClassName(), member, descriptor).size()));
+        }
     }
 
     private void postFindUsages(UsageLens.LensEntry lens)

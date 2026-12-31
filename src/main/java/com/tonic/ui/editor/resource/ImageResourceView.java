@@ -7,30 +7,29 @@ import com.tonic.ui.theme.JStudioTheme;
 
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
-import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JToolBar;
-import javax.swing.SwingConstants;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 
 /** A zoomable view of an image resource over a checkerboard, with zoom controls and a size readout. */
 public class ImageResourceView extends AbstractEditorView
 {
 
     private final ResourceEntryModel resource;
-    private final JLabel imageLabel;
+    private final Canvas canvas = new Canvas();
     private final JScrollPane scrollPane;
-    private final JToolBar toolbar;
     private final JLabel infoLabel;
     private BufferedImage originalImage;
     private double zoomFactor = 1.0;
@@ -38,9 +37,11 @@ public class ImageResourceView extends AbstractEditorView
     private static final double ZOOM_INCREMENT = 0.25;
     private static final double MIN_ZOOM = 0.1;
     private static final double MAX_ZOOM = 10.0;
+    private static final Color LIGHT = new Color(200, 200, 200);
+    private static final Color DARK = new Color(150, 150, 150);
 
     /**
-     * Creates the view and decodes the resource's image at 100 percent.
+     * Creates the view; the image is decoded when it is shown, at 100 percent.
      *
      * @param resource the image resource to show
      */
@@ -48,40 +49,24 @@ public class ImageResourceView extends AbstractEditorView
     {
         this.resource = resource;
 
-        toolbar = createToolbar();
-        add(toolbar, BorderLayout.NORTH);
+        add(createToolbar(), BorderLayout.NORTH);
 
-        imageLabel = new JLabel();
-        imageLabel.setHorizontalAlignment(SwingConstants.CENTER);
-        imageLabel.setVerticalAlignment(SwingConstants.CENTER);
-
-        JPanel imagePanel = new JPanel(new BorderLayout())
-        {
-            @Override
-            protected void paintComponent(Graphics g)
-            {
-                super.paintComponent(g);
-                paintCheckerboard(g);
-            }
-        };
-        imagePanel.add(imageLabel, BorderLayout.CENTER);
-
-        scrollPane = new JScrollPane(imagePanel);
-        scrollPane.setBorder(null);
+        scrollPane = new JScrollPane(canvas);
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
         scrollPane.getViewport().setBackground(JStudioTheme.getBgTertiary());
-        add(scrollPane, BorderLayout.CENTER);
+        add(loadingOverlay.over(scrollPane), BorderLayout.CENTER);
 
         infoLabel = new JLabel();
+        infoLabel.setForeground(JStudioTheme.getTextSecondary());
         infoLabel.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
         add(infoLabel, BorderLayout.SOUTH);
-
-        loadImage();
     }
 
     private JToolBar createToolbar()
     {
         JToolBar tb = new JToolBar();
         tb.setFloatable(false);
+        tb.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, JStudioTheme.getBorder()));
 
         JButton zoomInBtn = new JButton(Icons.getIcon("zoom_in", 16));
         zoomInBtn.setToolTipText("Zoom In");
@@ -118,68 +103,33 @@ public class ImageResourceView extends AbstractEditorView
         return tb;
     }
 
-    private void loadImage()
+    @Override
+    protected void startLoading()
     {
-        try
+        load("Reading the image...", load -> decode(), image ->
         {
-            ByteArrayInputStream bais = new ByteArrayInputStream(resource.getData());
-            originalImage = ImageIO.read(bais);
-            if (originalImage != null)
-            {
-                updateImageDisplay();
-                updateInfoLabel();
-            }
-            else
-            {
-                imageLabel.setText("Unable to load image");
-            }
-        }
-        catch (Exception e)
-        {
-            imageLabel.setText("Error loading image: " + e.getMessage());
-        }
+            originalImage = image;
+            showZoom();
+        });
     }
 
-    private void updateImageDisplay()
+    private BufferedImage decode() throws IOException
     {
-        if (originalImage == null) return;
-
-        int newWidth = (int) (originalImage.getWidth() * zoomFactor);
-        int newHeight = (int) (originalImage.getHeight() * zoomFactor);
-
-        BufferedImage scaled = new BufferedImage(newWidth, newHeight, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g2d = scaled.createGraphics();
-        g2d.setRenderingHint(RenderingHints.KEY_INTERPOLATION, zoomFactor < 1 ? RenderingHints.VALUE_INTERPOLATION_BILINEAR : RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-        g2d.drawImage(originalImage, 0, 0, newWidth, newHeight, null);
-        g2d.dispose();
-
-        imageLabel.setIcon(new ImageIcon(scaled));
-        imageLabel.setPreferredSize(new Dimension(newWidth, newHeight));
-        scrollPane.revalidate();
+        BufferedImage image = ImageIO.read(new ByteArrayInputStream(resource.getData()));
+        if (image == null)
+        {
+            throw new IOException("The format of " + resource.getName() + " is not supported");
+        }
+        return image;
     }
 
-    private void updateInfoLabel()
+    private void showZoom()
     {
         if (originalImage != null)
         {
-            String info = String.format("%s | %dx%d | %s | Zoom: %.0f%%", resource.getName(), originalImage.getWidth(), originalImage.getHeight(), resource.getFormattedSize(), zoomFactor * 100);
-            infoLabel.setText(info);
-        }
-    }
-
-    private void paintCheckerboard(Graphics g)
-    {
-        int tileSize = 10;
-        Color light = new Color(200, 200, 200);
-        Color dark = new Color(150, 150, 150);
-
-        for (int y = 0; y < getHeight(); y += tileSize)
-        {
-            for (int x = 0; x < getWidth(); x += tileSize)
-            {
-                g.setColor(((x + y) / tileSize) % 2 == 0 ? light : dark);
-                g.fillRect(x, y, tileSize, tileSize);
-            }
+            infoLabel.setText(String.format("%s | %dx%d | %s | Zoom: %.0f%%", resource.getName(), originalImage.getWidth(), originalImage.getHeight(), resource.getFormattedSize(), zoomFactor * 100));
+            canvas.revalidate();
+            canvas.repaint();
         }
     }
 
@@ -189,8 +139,7 @@ public class ImageResourceView extends AbstractEditorView
         if (zoomFactor < MAX_ZOOM)
         {
             zoomFactor = Math.min(MAX_ZOOM, zoomFactor + ZOOM_INCREMENT);
-            updateImageDisplay();
-            updateInfoLabel();
+            showZoom();
         }
     }
 
@@ -200,8 +149,7 @@ public class ImageResourceView extends AbstractEditorView
         if (zoomFactor > MIN_ZOOM)
         {
             zoomFactor = Math.max(MIN_ZOOM, zoomFactor - ZOOM_INCREMENT);
-            updateImageDisplay();
-            updateInfoLabel();
+            showZoom();
         }
     }
 
@@ -215,25 +163,53 @@ public class ImageResourceView extends AbstractEditorView
         double heightRatio = (double) viewSize.height / originalImage.getHeight();
         zoomFactor = Math.min(widthRatio, heightRatio) * 0.95;
         zoomFactor = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoomFactor));
-        updateImageDisplay();
-        updateInfoLabel();
+        showZoom();
     }
 
     /** Resets the zoom to 100 percent. */
     public void actualSize()
     {
         zoomFactor = 1.0;
-        updateImageDisplay();
-        updateInfoLabel();
+        showZoom();
     }
 
-    @Override
-    protected void applyChildThemes()
+    /** Draws the part of the image that is in view, scaled, over a checkerboard. */
+    private final class Canvas extends JPanel
     {
-        toolbar.setBackground(JStudioTheme.getBgSecondary());
-        toolbar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, JStudioTheme.getBorder()));
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgTertiary());
-        infoLabel.setBackground(JStudioTheme.getBgSecondary());
-        infoLabel.setForeground(JStudioTheme.getTextSecondary());
+
+        private static final int TILE = 10;
+
+        @Override
+        public Dimension getPreferredSize()
+        {
+            return originalImage == null ? new Dimension() : new Dimension((int) (originalImage.getWidth() * zoomFactor), (int) (originalImage.getHeight() * zoomFactor));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g)
+        {
+            paintCheckerboard(g);
+            if (originalImage != null)
+            {
+                Dimension size = getPreferredSize();
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, zoomFactor < 1 ? RenderingHints.VALUE_INTERPOLATION_BILINEAR : RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+                g2.drawImage(originalImage, (getWidth() - size.width) / 2, (getHeight() - size.height) / 2, size.width, size.height, null);
+                g2.dispose();
+            }
+        }
+
+        private void paintCheckerboard(Graphics g)
+        {
+            Rectangle clip = g.getClipBounds();
+            for (int y = clip.y / TILE; y * TILE < clip.y + clip.height; y++)
+            {
+                for (int x = clip.x / TILE; x * TILE < clip.x + clip.width; x++)
+                {
+                    g.setColor((x + y) % 2 == 0 ? LIGHT : DARK);
+                    g.fillRect(x * TILE, y * TILE, TILE, TILE);
+                }
+            }
+        }
     }
 }

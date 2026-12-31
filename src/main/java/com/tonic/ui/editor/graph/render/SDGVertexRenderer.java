@@ -1,149 +1,86 @@
 package com.tonic.ui.editor.graph.render;
 
-import com.tonic.yabr.analysis.pdg.node.PDGNode;
-import com.tonic.yabr.analysis.pdg.sdg.node.*;
+import com.tonic.ui.graph.diagram.GraphLabel;
+import com.tonic.ui.graph.diagram.GraphVertexRenderer;
+import com.tonic.ui.graph.diagram.VertexStyle;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.yabr.analysis.pdg.node.PDGNode;
+import com.tonic.yabr.analysis.pdg.sdg.node.SDGActualInNode;
+import com.tonic.yabr.analysis.pdg.sdg.node.SDGActualOutNode;
+import com.tonic.yabr.analysis.pdg.sdg.node.SDGCallNode;
+import com.tonic.yabr.analysis.pdg.sdg.node.SDGEntryNode;
+import com.tonic.yabr.analysis.pdg.sdg.node.SDGFormalInNode;
+import com.tonic.yabr.analysis.pdg.sdg.node.SDGFormalOutNode;
 
-import java.awt.*;
-
-/** Renders system dependence graph nodes as HTML labels and picks their styles by node kind. */
+/** Shows the nodes of system dependence graphs. */
 public class SDGVertexRenderer implements GraphVertexRenderer<PDGNode>
 {
 
-    @Override
-    public String renderHtml(PDGNode node)
-    {
-        StringBuilder sb = new StringBuilder();
-        sb.append("<html><pre style='margin:4px;font-family:monospace;font-size:10px'>");
+    private static final int MAX_NAME_LENGTH = 35;
 
+    @Override
+    public GraphLabel label(PDGNode node)
+    {
+        GraphLabel.Builder label = new GraphLabel.Builder();
+        VertexStyle style = style(node);
         if (node instanceof SDGEntryNode)
         {
-            renderEntryNode(sb, (SDGEntryNode) node);
+            String name = ((SDGEntryNode) node).getMethodName();
+            label.title("entry:", style.getColor()).newLine();
+            label.words("method: ", GraphLabel.FADED).words(name(name == null ? null : name.substring(name.lastIndexOf('.') + 1)), JStudioTheme.getTextSecondary());
         }
         else if (node instanceof SDGCallNode)
         {
-            renderCallNode(sb, (SDGCallNode) node);
+            label.title("call:", style.getColor()).newLine();
+            label.words("target: ", GraphLabel.FADED).words(name(((SDGCallNode) node).getTargetName()), JStudioTheme.getTextSecondary());
         }
         else if (node instanceof SDGFormalInNode)
         {
-            renderFormalIn(sb, (SDGFormalInNode) node);
+            label.title("formal_in:", style.getColor()).newLine().words("param[" + ((SDGFormalInNode) node).getParameterIndex() + "]", GraphLabel.FADED);
         }
         else if (node instanceof SDGFormalOutNode)
         {
-            renderFormalOut(sb);
+            label.title("formal_out:", style.getColor()).newLine().words("return value", GraphLabel.FADED);
         }
         else if (node instanceof SDGActualInNode)
         {
-            renderActualIn(sb, (SDGActualInNode) node);
+            label.title("actual_in:", style.getColor()).newLine().words("arg[" + ((SDGActualInNode) node).getParameterIndex() + "]", GraphLabel.FADED);
         }
         else if (node instanceof SDGActualOutNode)
         {
-            renderActualOut(sb);
+            label.title("actual_out:", style.getColor()).newLine().words("result", GraphLabel.FADED);
         }
         else
         {
-            sb.append("<b style='color:").append(toHex(JStudioTheme.getTextPrimary())).append("'>")
-                    .append(escapeHtml(node.getType().name().toLowerCase())).append(":</b>\n");
+            label.title(node.getType().name().toLowerCase() + ":", JStudioTheme.getTextPrimary());
         }
-
-        sb.append("</pre></html>");
-        return sb.toString();
+        return label.build();
     }
 
-    private void renderEntryNode(StringBuilder sb, SDGEntryNode node)
+    private static String name(String name)
     {
-        sb.append("<b style='color:#27ae60'>entry:</b>\n");
-        String name = node.getMethodName();
-        if (name != null)
-        {
-            int lastDot = name.lastIndexOf('.');
-            if (lastDot >= 0)
-            {
-                name = name.substring(lastDot + 1);
-            }
-            sb.append("<span style='color:#888'>method: </span>");
-            sb.append("<span style='color:").append(toHex(JStudioTheme.getTextSecondary()))
-                    .append("'>").append(escapeHtml(truncate(name, 35))).append("</span>\n");
-        }
-    }
-
-    private void renderCallNode(StringBuilder sb, SDGCallNode node)
-    {
-        sb.append("<b style='color:#9b59b6'>call:</b>\n");
-        String target = node.getTargetName();
-        if (target != null)
-        {
-            sb.append("<span style='color:#888'>target: </span>");
-            sb.append("<span style='color:").append(toHex(JStudioTheme.getTextSecondary()))
-                    .append("'>").append(escapeHtml(truncate(target, 35))).append("</span>\n");
-        }
-    }
-
-    private void renderFormalIn(StringBuilder sb, SDGFormalInNode node)
-    {
-        sb.append("<b style='color:").append(toHex(JStudioTheme.getInfo())).append("'>formal_in:</b>\n");
-        sb.append("<span style='color:#888'>param[").append(node.getParameterIndex()).append("]</span>\n");
-    }
-
-    private void renderFormalOut(StringBuilder sb)
-    {
-        sb.append("<b style='color:#e74c3c'>formal_out:</b>\n");
-        sb.append("<span style='color:#888'>return value</span>\n");
-    }
-
-    private void renderActualIn(StringBuilder sb, SDGActualInNode node)
-    {
-        sb.append("<b style='color:").append(toHex(JStudioTheme.getInfo())).append("'>actual_in:</b>\n");
-        sb.append("<span style='color:#888'>arg[").append(node.getParameterIndex()).append("]</span>\n");
-    }
-
-    private void renderActualOut(StringBuilder sb)
-    {
-        sb.append("<b style='color:#e74c3c'>actual_out:</b>\n");
-        sb.append("<span style='color:#888'>result</span>\n");
+        return GraphLabel.cut(name, MAX_NAME_LENGTH);
     }
 
     @Override
-    public String getNodeStyle(PDGNode node)
+    public VertexStyle style(PDGNode node)
     {
         if (node instanceof SDGEntryNode)
         {
-            return "ENTRY";
+            return VertexStyle.ENTRY;
         }
         if (node instanceof SDGCallNode)
         {
-            return "CALL";
+            return VertexStyle.CALL;
         }
         if (node instanceof SDGFormalInNode || node instanceof SDGActualInNode)
         {
-            return "BLOCK";
+            return VertexStyle.BLOCK;
         }
         if (node instanceof SDGFormalOutNode || node instanceof SDGActualOutNode)
         {
-            return "EXIT";
+            return VertexStyle.EXIT;
         }
-        return "NODE";
-    }
-
-    private String truncate(String text, int maxLen)
-    {
-        if (text == null) return "";
-        if (text.length() <= maxLen) return text;
-        return text.substring(0, maxLen - 3) + "...";
-    }
-
-    private String escapeHtml(String text)
-    {
-        if (text == null) return "";
-        return text
-                .replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;")
-                .replace("\"", "&quot;");
-    }
-
-    private static String toHex(Color c)
-    {
-        return String.format("#%02x%02x%02x", c.getRed(), c.getGreen(), c.getBlue());
+        return VertexStyle.NODE;
     }
 }

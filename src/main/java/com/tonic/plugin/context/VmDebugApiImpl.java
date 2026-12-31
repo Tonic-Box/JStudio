@@ -1,25 +1,28 @@
 package com.tonic.plugin.context;
 
-import com.tonic.yabr.analysis.execution.vm.Outcome;
-import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.model.CodePlace;
+import com.tonic.model.ProjectModel;
 import com.tonic.plugin.api.VmDebugApi;
-import com.tonic.ui.vm.VMExecutionService;
-import com.tonic.ui.vm.VmInstance;
-import com.tonic.ui.vm.debugger.DebugStateModel;
-import com.tonic.ui.vm.debugger.FrameEntry;
-import com.tonic.ui.vm.debugger.LocalEntry;
-import com.tonic.ui.vm.debugger.StackEntry;
-import com.tonic.ui.vm.debugger.VMDebugSession;
+import com.tonic.service.ProjectService;
+import com.tonic.service.debug.DebugTarget.Move;
+import com.tonic.service.debug.Variable;
+import com.tonic.service.live.LiveNames;
+import com.tonic.service.vm.ProgramClasses;
+import com.tonic.service.vm.VmInstance;
+import com.tonic.service.vm.VmLimits;
+import com.tonic.service.vm.VmTarget;
+import com.tonic.yabr.parser.MethodEntry;
+import lombok.RequiredArgsConstructor;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
-/** The VmDebugApi over VMDebugSession, keeping up to 16 sessions keyed by random handles, each on its own snapshot VM; thread-safe. */
+/** Keeps up to 16 debugged methods by random handles, each in a VM of its own; thread-safe. */
 public class VmDebugApiImpl implements VmDebugApi
 {
 
@@ -27,152 +30,149 @@ public class VmDebugApiImpl implements VmDebugApi
 
     private final Map<String, Session> sessions = new LinkedHashMap<>();
 
-    private static final class Session
+    @Override
+    public DebugState start(String className, String methodName, String descriptor, List<ArgSpec> args, boolean recursive)
     {
-        final VmInstance instance;
-        final VMDebugSession debug;
-
-        Session(VmInstance instance, VMDebugSession debug)
+        ProjectModel project = ProjectService.getInstance().getCurrentProject();
+        if (project == null)
         {
-            this.instance = instance;
-            this.debug = debug;
+            throw new IllegalStateException("No project loaded. Load a project before starting a VM session.");
+        }
+        LiveNames names = new LiveNames(project);
+        VmLimits limits = VmLimits.saved();
+        VmInstance machine = new VmInstance(new ProgramClasses(names), limits, recursive);
+        MethodEntry method = machine.requireMethod(className, methodName, descriptor);
+        VmTarget target = new VmTarget(methodName, names, machine, method, VmValueBuilder.build(machine, args), limits.getInstructions());
+        Session session = new Session(UUID.randomUUID().toString(), target);
+        synchronized (sessions)
+        {
+            stopOldest();
+            sessions.put(session.handle, session);
+        }
+        return session.move(Move.INSTRUCTION);
+    }
+
+    private void stopOldest()
+    {
+        Iterator<Session> oldest = sessions.values().iterator();
+        while (sessions.size() >= MAX_SESSIONS)
+        {
+            oldest.next().target.close();
+            oldest.remove();
+        }
+    }
+
+    private Session find(String handle)
+    {
+        synchronized (sessions)
+        {
+            return sessions.get(handle);
         }
     }
 
     @Override
-    public synchronized DebugState start(String className, String methodName, String descriptor, List<ArgSpec> args, boolean recursive)
+    public DebugState step(String handle, StepMode mode)
     {
-        VmInstance instance = VMExecutionService.getInstance().createSnapshotInstance(recursive);
-        MethodEntry method = instance.findMethod(className, methodName, descriptor);
-        if (method == null)
-        {
-            instance.dispose();
-            throw new IllegalArgumentException("Method not found: " + className + "." + methodName + descriptor);
-        }
-        VMDebugSession debug = new VMDebugSession();
-        try
-        {
-            debug.start(instance, method, VmValueBuilder.build(instance, args));
-        }
-        catch (RuntimeException e)
-        {
-            instance.dispose();
-            throw e;
-        }
-
-        evictIfFull();
-        String handle = UUID.randomUUID().toString();
-        sessions.put(handle, new Session(instance, debug));
-        return toState(handle, debug);
+        Session session = find(handle);
+        return session == null ? inactive(handle, null) : session.move(moveOf(mode));
     }
 
-    @Override
-    public synchronized DebugState step(String handle, StepMode mode)
+    private static Move moveOf(StepMode mode)
     {
-        Session s = sessions.get(handle);
-        if (s == null || !s.debug.isStarted())
-        {
-            return inactive(handle);
-        }
         switch (mode)
         {
             case OVER:
-                s.debug.stepOver();
-                break;
+                return Move.OVER;
             case OUT:
-                s.debug.stepOut();
-                break;
+                return Move.OUT;
             default:
-                s.debug.stepInto();
-                break;
+                return Move.INSTRUCTION;
         }
-        return toState(handle, s.debug);
     }
 
     @Override
-    public synchronized DebugState current(String handle)
+    public DebugState current(String handle)
     {
-        Session s = sessions.get(handle);
-        return s != null ? toState(handle, s.debug) : inactive(handle);
+        Session session = find(handle);
+        return session == null ? inactive(handle, null) : session.look();
     }
 
     @Override
-    public synchronized boolean isActive(String handle)
+    public boolean isActive(String handle)
     {
-        Session s = sessions.get(handle);
-        return s != null && s.debug.isStarted() && !s.debug.isStopped();
+        return current(handle).isActive();
     }
 
     @Override
-    public synchronized void stop(String handle)
+    public void stop(String handle)
     {
-        Session s = sessions.remove(handle);
-        if (s != null)
+        Session session;
+        synchronized (sessions)
         {
-            s.debug.stop();
-            s.instance.dispose();
+            session = sessions.remove(handle);
+        }
+        if (session != null)
+        {
+            session.target.close();
         }
     }
 
-    private void evictIfFull()
+    private static DebugState inactive(String handle, DebugResult result)
     {
-        while (sessions.size() >= MAX_SESSIONS)
-        {
-            Iterator<Map.Entry<String, Session>> it = sessions.entrySet().iterator();
-            if (!it.hasNext())
-            {
-                return;
-            }
-            Session oldest = it.next().getValue();
-            it.remove();
-            oldest.debug.stop();
-            oldest.instance.dispose();
-        }
+        return new DebugState(handle, false, result != null, result, "", "", "", -1, -1, List.of(), List.of(), List.of());
     }
 
-    private static DebugState inactive(String handle)
+    private static DebugState stateOf(String handle, VmTarget target)
     {
-        return new DebugState(handle, false, false, null, "", "", "", -1, -1, Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
-    }
-
-    private static DebugState toState(String handle, VMDebugSession s)
-    {
-        boolean terminated = s.isStopped();
-        boolean active = s.isStarted() && !terminated;
-        DebugResult result = terminated ? terminalResult(s) : null;
-
-        DebugStateModel m = s.getLastState();
-        if (m == null)
+        DebugResult result = resultOf(target);
+        List<CodePlace> callStack = target.getCallStack();
+        if (result != null || callStack.isEmpty())
         {
-            return new DebugState(handle, active, terminated, result, "", "", "", -1, -1, Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
-        }
-
-        List<StackSlot> stack = new ArrayList<>();
-        for (StackEntry e : m.getOperandStack())
-        {
-            stack.add(new StackSlot(e.getIndex(), e.getValue(), e.getTypeName(), e.isWide()));
-        }
-        List<Local> locals = new ArrayList<>();
-        for (LocalEntry e : m.getLocalVariables())
-        {
-            locals.add(new Local(e.getSlot(), e.getName(), e.getTypeName(), e.getValue()));
+            return inactive(handle, result);
         }
         List<Frame> frames = new ArrayList<>();
-        for (FrameEntry f : m.getCallStack())
+        for (CodePlace place : callStack)
         {
-            frames.add(new Frame(f.getClassName(), f.getMethodName(), f.getDescriptor(), f.getInstructionIndex(), f.getLineNumber(), f.isCurrent()));
+            int index = frames.size();
+            frames.add(new Frame(place.getMethod().getOwner(), place.getMethod().getName(), place.getMethod().getDescriptor(), place.getOffset(), target.getLineNumber(index), index == 0));
         }
-        return new DebugState(handle, active, terminated, result, m.getClassName(), m.getMethodName(), m.getDescriptor(), m.getInstructionIndex(), m.getLineNumber(), stack, locals, frames);
+        List<StackSlot> operands = new ArrayList<>();
+        List<Variable> fromTop = target.getOperandStack(0);
+        for (int i = 0; i < fromTop.size(); i++)
+        {
+            Variable operand = fromTop.get(fromTop.size() - 1 - i);
+            operands.add(new StackSlot(i, operand.getValue(), operand.getType(), operand.getType().equals("long") || operand.getType().equals("double")));
+        }
+        List<Local> locals = target.getVariables(0).stream().map(local -> new Local(local.getSlot(), local.getName(), local.getType(), local.getValue())).collect(Collectors.toList());
+        Frame top = frames.get(0);
+        return new DebugState(handle, true, false, null, top.getClassName(), top.getMethodName(), top.getDescriptor(), top.getPc(), top.getLine(), operands, locals, frames);
     }
 
-    private static DebugResult terminalResult(VMDebugSession s)
+    private static DebugResult resultOf(VmTarget target)
     {
-        Outcome outcome = s.getResult();
-        if (outcome == null)
+        return target.hasEnded() ? new DebugResult(target.getFailure() == null, target.getReturnValue(), target.getFailure(), target.getInstructionsRun()) : null;
+    }
+
+    /** A debugged method, moved and looked at by one thread at a time. Closing its target needs no turn, so that it also ends a move that is under way. */
+    @RequiredArgsConstructor
+    private static final class Session
+    {
+
+        private final String handle;
+        private final VmTarget target;
+
+        private synchronized DebugState move(Move move)
         {
-            return null;
+            if (!target.hasEnded())
+            {
+                target.go(move);
+            }
+            return stateOf(handle, target);
         }
-        String failure = s.getMachine().failureOf(outcome);
-        return new DebugResult(failure == null, s.describeReturnValue(), failure, s.getInstructionsExecuted());
+
+        private synchronized DebugState look()
+        {
+            return stateOf(handle, target);
+        }
     }
 }

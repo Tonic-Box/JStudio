@@ -3,14 +3,10 @@ package com.tonic.plugin.context;
 import com.tonic.yabr.analysis.CodePrinter;
 
 import com.tonic.yabr.analysis.DisassemblyOptions;
-import com.tonic.yabr.analysis.callgraph.CallGraph;
-import com.tonic.yabr.analysis.dataflow.DataFlowGraph;
 import com.tonic.yabr.analysis.source.ast.ASTPrinter;
-import com.tonic.yabr.analysis.source.ast.stmt.BlockStmt;
-import com.tonic.yabr.analysis.source.recovery.MethodRecoverer;
-import com.tonic.yabr.analysis.source.recovery.RecoveryLifter;
+import com.tonic.yabr.analysis.source.decompile.BodyNormalizer;
+import com.tonic.yabr.analysis.source.decompile.DecompilerConfig;
 import com.tonic.yabr.analysis.ssa.SSA;
-import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.yabr.parser.attribute.CodeAttribute;
@@ -19,8 +15,13 @@ import com.tonic.ui.editor.ir.IRFormatter;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
+import com.tonic.model.Snapshot;
+import com.tonic.plugin.analyses.DataFlowGraphs;
+import com.tonic.service.ProjectEdits;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -65,53 +66,20 @@ public class YabrAccessImpl implements YabrAccess
         MethodEntryModel methodEntry = classEntry.getMethod(methodName, descriptor);
         if (methodEntry == null) return Optional.empty();
 
-        if (methodEntry.getCachedIR() == null)
-        {
-            MethodEntry method = methodEntry.getMethodEntry();
-            if (method == null || method.getCodeAttribute() == null)
-            {
-                return Optional.empty();
-            }
-            methodEntry.setCachedIR(new SSA(classEntry.getClassFile().getConstPool()).lift(method));
-        }
-        return Optional.ofNullable(methodEntry.getCachedIR());
+        MethodEntry method = methodEntry.getMethodEntry();
+        return method.getCodeAttribute() == null ? Optional.empty() : Optional.of(new SSA(classEntry.getClassFile().getConstPool()).lift(method));
     }
 
     @Override
     public Object buildCallGraph()
     {
-        com.tonic.yabr.parser.ClassPool pool = projectModel.getClassPool();
-        if (pool == null) return null;
-        return CallGraph.build(pool);
+        return projectModel.callGraph();
     }
 
     @Override
     public Object buildDataFlowGraph(String className, String methodName, String descriptor)
     {
-        ClassEntryModel classEntry = projectModel.findClassByName(className);
-        if (classEntry == null) return null;
-
-        MethodEntryModel methodModel = classEntry.getMethod(methodName, descriptor);
-        if (methodModel == null) return null;
-
-        MethodEntry method = methodModel.getMethodEntry();
-        if (method == null || method.getCodeAttribute() == null) return null;
-
-        try
-        {
-            SSA ssa = new SSA(classEntry.getClassFile().getConstPool());
-            IRMethod irMethod = ssa.lift(method);
-            if (irMethod == null || irMethod.getEntryBlock() == null) return null;
-
-            DataFlowGraph dfg =
-                    new DataFlowGraph(irMethod);
-            dfg.build();
-            return dfg;
-        }
-        catch (Exception e)
-        {
-            return null;
-        }
+        return DataFlowGraphs.of(projectModel, className, methodName, descriptor).orElse(null);
     }
 
     @Override
@@ -174,9 +142,7 @@ public class YabrAccessImpl implements YabrAccess
         }
         try
         {
-            IRMethod ir = new RecoveryLifter(classEntry.getClassFile().getConstPool()).lift(methodModel.getMethodEntry());
-            BlockStmt body = MethodRecoverer.recoverMethod(ir, methodModel.getMethodEntry());
-            return body != null ? Optional.of(ASTPrinter.format(body)) : Optional.empty();
+            return Optional.of(ASTPrinter.format(new BodyNormalizer(classEntry.getClassFile(), DecompilerConfig.defaults()).recover(methodModel.getMethodEntry())));
         }
         catch (Exception e)
         {
@@ -210,15 +176,13 @@ public class YabrAccessImpl implements YabrAccess
     public byte[] getClassBytes(String className)
     {
         ClassEntryModel entry = projectModel.findClassByName(className);
-        if (entry == null) return new byte[0];
         try
         {
-            ClassFile cf = entry.getClassFile();
-            return cf != null ? cf.write() : new byte[0];
+            return entry == null ? new byte[0] : entry.getClassFile().write();
         }
-        catch (Exception e)
+        catch (IOException e)
         {
-            return new byte[0];
+            throw new UncheckedIOException(className + " cannot be written", e);
         }
     }
 
@@ -227,8 +191,7 @@ public class YabrAccessImpl implements YabrAccess
     {
         try
         {
-            ClassFile cf = new ClassFile(new ByteArrayInputStream(bytecode));
-            projectModel.addClass(cf);
+            add(new ClassFile(new ByteArrayInputStream(bytecode)));
         }
         catch (Exception e)
         {
@@ -236,10 +199,15 @@ public class YabrAccessImpl implements YabrAccess
         }
     }
 
+    private void add(ClassFile classFile)
+    {
+        ProjectEdits.apply(this, projectModel, "Plugin adds " + classFile.getClassName(), Snapshot.Trigger.PLUGIN, project -> project.addClass(classFile));
+    }
+
     @Override
     public void removeClass(String name)
     {
-        projectModel.removeClass(name);
+        ProjectEdits.apply(this, projectModel, "Plugin removes " + name, Snapshot.Trigger.PLUGIN, project -> project.removeClass(name));
     }
 
     private class ClassPoolImpl implements ClassPool
@@ -278,16 +246,11 @@ public class YabrAccessImpl implements YabrAccess
         @Override
         public void putClassNode(String name, Object classNode)
         {
-            if (classNode instanceof ClassFile)
+            if (!(classNode instanceof ClassFile))
             {
-                projectModel.addClass((ClassFile) classNode);
+                throw new IllegalArgumentException("Not a class file: " + classNode);
             }
-        }
-
-        @Override
-        public void clear()
-        {
-            throw new UnsupportedOperationException("plugins cannot clear the open project");
+            add((ClassFile) classNode);
         }
 
         @Override

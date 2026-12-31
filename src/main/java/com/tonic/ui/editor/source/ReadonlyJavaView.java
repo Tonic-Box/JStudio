@@ -22,7 +22,6 @@ public final class ReadonlyJavaView extends JPanel
         super(new BorderLayout());
         editor = JavaEditorFactory.createEditor(false);
         RTextScrollPane scrollPane = JavaEditorFactory.createScrollPane(editor);
-        JavaEditorFactory.applyTheme(editor, scrollPane);
         add(scrollPane, BorderLayout.CENTER);
         setSource(source);
     }

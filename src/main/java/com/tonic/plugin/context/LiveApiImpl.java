@@ -2,222 +2,203 @@ package com.tonic.plugin.context;
 
 import com.tonic.live.Deadlocks;
 import com.tonic.live.LiveSession;
+import com.tonic.live.protocol.CodeResult;
 import com.tonic.live.protocol.ContentionEdge;
+import com.tonic.live.protocol.FieldPage;
+import com.tonic.live.protocol.InstancePage;
+import com.tonic.live.protocol.LiveField;
+import com.tonic.live.protocol.LiveInstance;
 import com.tonic.live.protocol.MetricsSnapshot;
-import com.tonic.live.protocol.StackFrame;
 import com.tonic.live.protocol.ThreadStack;
+import com.tonic.live.value.TypeNames;
 import com.tonic.model.ClassEntryModel;
-import com.tonic.model.ProjectModel;
+import com.tonic.model.FieldEntryModel;
+import com.tonic.model.MemberName;
+import com.tonic.model.Renames;
 import com.tonic.plugin.api.LiveApi;
-import com.tonic.service.ProjectService;
-import com.tonic.ui.live.LiveAttachService;
-import com.tonic.ui.live.LiveHeapService;
-import com.tonic.ui.live.eval.ProjectClasspath;
-import com.tonic.ui.live.eval.SnippetCompiler;
-import com.tonic.ui.live.heap.HprofSnapshot;
+import com.tonic.service.live.LiveNames;
+import com.tonic.service.live.LiveProject;
+import com.tonic.service.live.SnippetRunner;
+import com.tonic.service.recording.JfrRecording;
+import com.tonic.service.debug.ObjectReach;
+import com.tonic.service.live.LiveAttachService;
+import com.tonic.util.Failures;
+import com.tonic.yabr.type.ClassNameMapper;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Collections;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
-/** The LiveApi over LiveAttachService's session, read on every call so attach and detach show at once; it borrows the session and never closes it. */
-@SuppressWarnings("resource")
+/** The LiveApi over the attached JVM, looked up on every call so attach and detach show at once. Classes and members have the names they have in the project. */
 public class LiveApiImpl implements LiveApi
 {
+
+    private static final int MAX_INSTANCES = 100_000;
+    private static final int MAX_VISITED = 10_000_000;
+    private static final int MAX_ELEMENTS = 100;
+
+    private Found lastFound;
 
     @Override
     public boolean isAttached()
     {
-        LiveAttachService service = LiveAttachService.getInstance();
-        return service.isAttached() && service.getSession() != null;
+        return LiveAttachService.getInstance().isAttached();
     }
 
     @Override
     public String attachInfo()
     {
-        if (!isAttached())
-        {
-            return "not attached";
-        }
-        return "attached to pid " + LiveAttachService.getInstance().getSession().getPid();
+        LiveProject live = LiveAttachService.getInstance().getLive();
+        return live == null ? "not attached" : "attached to pid " + live.getSession().getPid();
     }
 
-    private LiveSession session()
+    private static LiveProject live()
     {
-        if (!isAttached())
+        LiveProject live = LiveAttachService.getInstance().getLive();
+        if (live == null)
         {
             throw new IllegalStateException("Not attached to a live JVM.");
         }
-        return LiveAttachService.getInstance().getSession();
+        return live;
+    }
+
+    private static <T> T ask(Callable<T> request)
+    {
+        try
+        {
+            return request.call();
+        }
+        catch (IOException e)
+        {
+            throw new UncheckedIOException(e.getMessage(), e);
+        }
+        catch (RuntimeException e)
+        {
+            throw e;
+        }
+        catch (Exception e)
+        {
+            throw new IllegalStateException(Failures.describe(e), e);
+        }
     }
 
     @Override
     public Metrics metrics()
     {
-        try
-        {
-            MetricsSnapshot m = session().getMetrics();
-            List<Gc> gc = new ArrayList<>();
-            for (MetricsSnapshot.GcStat g : m.gcStats)
-            {
-                gc.add(new Gc(g.name, g.collectionCount, g.collectionTimeMs));
-            }
-            List<Pool> pools = new ArrayList<>();
-            for (MetricsSnapshot.MemoryPool p : m.memoryPools)
-            {
-                pools.add(new Pool(p.name, p.used, p.max));
-            }
-            return new Metrics(m.uptimeMs, m.heapUsed, m.heapMax, m.nonHeapUsed, m.nonHeapMax, m.processCpuLoad, m.systemCpuLoad, m.availableProcessors, m.threadCount, m.daemonThreadCount, m.peakThreadCount, m.loadedClassCount, m.totalLoadedClassCount, gc, pools);
-        }
-        catch (IOException e)
-        {
-            throw new RuntimeException(e.getMessage(), e);
-        }
+        MetricsSnapshot now = ask(live().getSession()::getMetrics);
+        List<Gc> collectors = now.getGcStats().stream().map(gc -> new Gc(gc.getName(), gc.getCollectionCount(), gc.getCollectionTimeMs())).collect(Collectors.toList());
+        List<Pool> pools = now.getMemoryPools().stream().map(pool -> new Pool(pool.getName(), pool.getUsed(), pool.getMax())).collect(Collectors.toList());
+        return new Metrics(now.getUptimeMs(), now.getHeapUsed(), now.getHeapMax(), now.getNonHeapUsed(), now.getNonHeapMax(), now.getProcessCpuLoad(), now.getSystemCpuLoad(), now.getAvailableProcessors(), now.getThreadCount(), now.getDaemonThreadCount(), now.getPeakThreadCount(), now.getLoadedClassCount(), now.getTotalLoadedClassCount(), collectors, pools);
     }
 
     @Override
     public List<ThreadDump> threads(int maxDepth)
     {
-        try
-        {
-            List<ThreadDump> out = new ArrayList<>();
-            for (ThreadStack ts : session().getThreadStacks(maxDepth))
-            {
-                List<Frame> frames = new ArrayList<>();
-                for (StackFrame f : ts.getFrames())
-                {
-                    frames.add(new Frame(f.getDeclaringClass(), f.getMethod(), f.getFile(), f.getLine()));
-                }
-                out.add(new ThreadDump(ts.getId(), ts.getName(), ts.getStateEnum().name(), frames));
-            }
-            return out;
-        }
-        catch (IOException e)
-        {
-            throw new RuntimeException(e.getMessage(), e);
-        }
+        LiveProject live = live();
+        List<ThreadStack> stacks = ask(() -> live.getSession().getThreadStacks(maxDepth));
+        return stacks.stream().map(stack -> new ThreadDump(stack.getId(), stack.getName(), stack.getStateEnum().name(), framesOf(stack, live))).collect(Collectors.toList());
+    }
+
+    private static List<Frame> framesOf(ThreadStack stack, LiveProject live)
+    {
+        Renames toProject = live.getNames().toProject();
+        return stack.getFrames().stream().map(frame -> new Frame(toProject.classAfter(frame.getDeclaringClass()), live.getNames().methodInProject(frame.getDeclaringClass(), frame.getMethod()), frame.getFile(), frame.getLine())).collect(Collectors.toList());
     }
 
     @Override
     public List<Deadlock> deadlocks()
     {
-        try
-        {
-            List<Deadlock> out = new ArrayList<>();
-            for (List<ContentionEdge> cycle : Deadlocks.find(session().getContention()))
-            {
-                List<String> edges = new ArrayList<>();
-                for (ContentionEdge e : cycle)
-                {
-                    edges.add(e.getThreadName() + " waits on " + e.getMonitorClass() + " held by " + e.getOwnerThreadName());
-                }
-                out.add(new Deadlock(edges));
-            }
-            return out;
-        }
-        catch (IOException e)
-        {
-            throw new RuntimeException(e.getMessage(), e);
-        }
+        List<ContentionEdge> waiting = ask(live().getSession()::getContention);
+        return Deadlocks.find(waiting).stream().map(cycle -> new Deadlock(cycle.stream().map(edge -> edge.getThreadName() + " waits on " + edge.getMonitorClass() + " held by " + edge.getOwnerThreadName()).collect(Collectors.toList()))).collect(Collectors.toList());
     }
 
     @Override
     public List<StaticField> statics(String className)
     {
-        try
+        LiveProject live = live();
+        Renames toProject = live.getNames().toProject();
+        String classInJvm = classInJvm(live, className);
+        return ask(() -> live.getSession().getStatics(classInJvm)).stream().map(field ->
         {
-            List<StaticField> out = new ArrayList<>();
-            for (com.tonic.live.protocol.StaticField f : session().getStatics(className.replace('.', '/')))
-            {
-                out.add(new StaticField(f.getName(), f.getTypeDesc(), f.getValue()));
-            }
-            return out;
-        }
-        catch (IOException e)
-        {
-            throw new RuntimeException(e.getMessage(), e);
-        }
+            MemberName inProject = toProject.memberAfter(new MemberName(classInJvm, field.getName(), field.getTypeDesc()));
+            return new StaticField(inProject.getName(), inProject.getDescriptor(), live.getNames().valueInProject(field.getValue()));
+        }).collect(Collectors.toList());
+    }
+
+    private static String classInJvm(LiveProject live, String className)
+    {
+        return live.getNames().toJvm().classAfter(className.replace('.', '/'));
     }
 
     @Override
     public String jfr(int seconds, int categoryMask)
     {
-        LiveSession s = session();
-        if (!s.supportsJfr())
+        LiveProject live = live();
+        LiveSession session = live.getSession();
+        if (!session.supportsJfr())
         {
             return "JFR is not available on the target JVM.";
         }
-        int secs = Math.max(1, Math.min(30, seconds));
-        try
+        int recorded = Math.max(1, Math.min(30, seconds));
+        return ask(() ->
         {
-            s.startRecording("profile", categoryMask, 0);
+            session.startRecording("profile", categoryMask, 0);
             try
             {
-                Thread.sleep(secs * 1000L);
+                TimeUnit.SECONDS.sleep(recorded);
             }
-            catch (InterruptedException ie)
+            catch (InterruptedException e)
             {
                 Thread.currentThread().interrupt();
             }
-            return JfrSummary.summarize(s.stopRecording());
-        }
-        catch (IOException e)
-        {
-            throw new RuntimeException(e.getMessage(), e);
-        }
+            Path recording = Path.of(session.stopRecording());
+            try
+            {
+                return JfrSummary.describe(JfrRecording.read(recording.toFile(), live.getNames().toProject()));
+            }
+            finally
+            {
+                Files.deleteIfExists(recording);
+            }
+        });
     }
 
     @Override
-    public Instances instances(String className, int offset, int limit, boolean refresh)
+    public synchronized Instances instances(String className, int offset, int limit, boolean refresh)
     {
-        LiveSession s = session();
-        try
+        LiveProject live = live();
+        String classInJvm = classInJvm(live, className);
+        if (refresh || lastFound == null || lastFound.live != live || !lastFound.classInJvm.equals(classInJvm))
         {
-            HprofSnapshot snap = refresh
-                    ? LiveHeapService.get().snapshot(s) : LiveHeapService.get().ensureSnapshot(s);
-            List<Long> ids = snap.instancesOf(className.replace('.', '/'));
-            List<InstanceRef> page = new ArrayList<>();
-            int start = Math.min(Math.max(0, offset), ids.size());
-            int end = (int) Math.min(ids.size(), (long) start + Math.max(0, limit));
-            for (int i = start; i < end; i++)
-            {
-                long id = ids.get(i);
-                page.add(new InstanceRef(hex(id), snap.labelFor(id)));
-            }
-            return new Instances(className.replace('.', '/'), ids.size(), page);
+            InstancePage found = ask(() -> ObjectReach.listInstances(live.getSession(), classInJvm, false, MAX_INSTANCES, MAX_VISITED));
+            lastFound = new Found(live, classInJvm, found);
         }
-        catch (IOException e)
-        {
-            throw new RuntimeException(e.getMessage(), e);
-        }
+        List<LiveInstance> instances = lastFound.page.getInstances();
+        List<InstanceRef> page = instances.stream().skip(Math.max(0, offset)).limit(Math.max(0, limit)).map(instance -> new InstanceRef(hex(instance.getHandleId()), live.getNames().valueInProject(instance.getLabel()))).collect(Collectors.toList());
+        return new Instances(className.replace('.', '/'), instances.size(), lastFound.page.getEnd().getNote(), page);
     }
 
     @Override
     public InstanceInfo instance(String id)
     {
-        session();
-        HprofSnapshot snap = LiveHeapService.get().getSnapshot();
-        if (snap == null)
-        {
-            throw new IllegalStateException("No heap snapshot yet - enumerate a class with live_instances first.");
-        }
-        long objId = parseHex(id);
-        try
-        {
-            HprofSnapshot.InstanceData data = snap.decode(objId);
-            List<Field> fields = new ArrayList<>();
-            for (HprofSnapshot.FieldValue f : data.fields)
-            {
-                String refId = "ref".equals(f.type) && f.refId != 0 ? hex(f.refId) : null;
-                fields.add(new Field(f.name, f.type, f.display, refId));
-            }
-            return new InstanceInfo(hex(objId), data.className, fields);
-        }
-        catch (IOException e)
-        {
-            throw new RuntimeException(e.getMessage(), e);
-        }
+        LiveProject live = live();
+        long handle = parseHex(id);
+        FieldPage page = ask(() -> live.getSession().instanceFields(handle, 0, MAX_ELEMENTS));
+        String type = ClassNameMapper.mapDescriptor(page.getTypeDesc(), live.getNames().toProject()::classAfter);
+        String className = type.startsWith("L") ? type.substring(1, type.length() - 1) : TypeNames.simple(type).replace("[]", "[" + page.getTotal() + "]");
+        return new InstanceInfo(hex(handle), className, page.getFields().stream().map(field -> describe(field, live.getNames())).collect(Collectors.toList()));
+    }
+
+    private static Field describe(LiveField field, LiveNames names)
+    {
+        MemberName inProject = names.toProject().memberAfter(new MemberName(field.getDeclaringClass().replace('.', '/'), field.getName(), field.getTypeDesc()));
+        return new Field(inProject.getName(), TypeNames.simple(inProject.getDescriptor()), names.valueInProject(field.getDisplay()), field.isReference() ? hex(field.getRefHandleId()) : null);
     }
 
     private static String hex(long id)
@@ -227,14 +208,10 @@ public class LiveApiImpl implements LiveApi
 
     private static long parseHex(String id)
     {
-        String s = id.trim();
-        if (s.startsWith("0x") || s.startsWith("0X"))
-        {
-            s = s.substring(2);
-        }
+        String digits = id.trim();
         try
         {
-            return Long.parseUnsignedLong(s, 16);
+            return Long.parseUnsignedLong(digits.regionMatches(true, 0, "0x", 0, 2) ? digits.substring(2) : digits, 16);
         }
         catch (NumberFormatException e)
         {
@@ -245,100 +222,70 @@ public class LiveApiImpl implements LiveApi
     @Override
     public EvalResult eval(String code, String contextClass)
     {
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project == null)
-        {
-            return new EvalResult(false, "No project is loaded.");
-        }
-        LiveSession s = session();
+        LiveProject live = live();
         try
         {
-            SnippetCompiler compiler = new SnippetCompiler(new ProjectClasspath(project), targetRelease(project));
-            SnippetCompiler.Result result = compiler.compile(code);
-            if (!result.isSuccess())
-            {
-                return new EvalResult(false, "Compilation failed:\n" + String.join("\n", result.getMessages()));
-            }
-            String context = contextClass != null && !contextClass.trim().isEmpty()
-                    ? contextClass.replace('/', '.') : defaultContext(project);
-            return new EvalResult(true, s.eval(result.getClasses(), result.getMainBinaryName(), context));
+            CodeResult result = new SnippetRunner(live).run(code, contextClass == null || contextClass.isBlank() ? firstClass(live) : contextClass.replace('.', '/')).await();
+            return new EvalResult(result.isSuccess(), result.describe());
         }
-        catch (IOException e)
+        catch (IOException | IllegalArgumentException e)
         {
-            return new EvalResult(false, e.getMessage());
+            return new EvalResult(false, Failures.describe(e));
         }
+    }
+
+    private static String firstClass(LiveProject live)
+    {
+        return live.getProject().getUserClassNames().stream().sorted().findFirst().orElseThrow(() -> new IllegalArgumentException("The project has no class whose class loader could run the code"));
     }
 
     @Override
     public String setStatic(String className, String field, boolean setNull, String value)
     {
-        try
+        LiveProject live = live();
+        String text = setNull ? "null" : value;
+        ClassEntryModel owner = live.getProject().getClass(className.replace('.', '/'));
+        FieldEntryModel known = owner == null ? null : owner.getFields().stream().filter(each -> each.getName().equals(field)).findFirst().orElse(null);
+        if (known == null)
         {
-            return session().setStatic(className.replace('.', '/'), field, setNull, value);
+            return ask(() -> live.getSession().setStatic(classInJvm(live, className), field, "", text));
         }
-        catch (IOException e)
-        {
-            throw new RuntimeException(e.getMessage(), e);
-        }
+        MemberName inJvm = live.getNames().toJvm().memberAfter(new MemberName(owner.getClassName(), field, known.getDescriptor()));
+        return ask(() -> live.getSession().setStatic(inJvm.getOwner(), inJvm.getName(), inJvm.getDescriptor(), text));
     }
 
     @Override
     public String invokeStatic(String className, String method, String descriptor, List<String> args)
     {
-        try
-        {
-            return session().invokeStatic(className.replace('.', '/'), method, descriptor, args != null ? args : Collections.emptyList());
-        }
-        catch (IOException e)
-        {
-            throw new RuntimeException(e.getMessage(), e);
-        }
+        LiveProject live = live();
+        MemberName inJvm = live.getNames().toJvm().memberAfter(new MemberName(className.replace('.', '/'), method, descriptor));
+        return ask(() -> live.getSession().invokeStatic(inJvm.getOwner(), inJvm.getName(), inJvm.getDescriptor(), args != null ? args : List.of()).await()).describe();
     }
 
     @Override
     public void redefineClass(String className)
     {
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project == null)
-        {
-            throw new IllegalStateException("No project is loaded.");
-        }
-        String internal = className.replace('.', '/');
-        ClassEntryModel entry = project.findClassByName(internal);
+        LiveProject live = live();
+        ClassEntryModel entry = live.getProject().getClass(className.replace('.', '/'));
         if (entry == null)
         {
             throw new IllegalArgumentException("Class not in the loaded project: " + className);
         }
-        try
-        {
-            session().redefineClass(internal, entry.getClassFile().write());
-        }
-        catch (IOException e)
-        {
-            throw new RuntimeException(e.getMessage(), e);
-        }
+        ask(() -> live.redefine(List.of(entry.getClassFile()), Map.of()));
     }
 
-    private static int targetRelease(ProjectModel project)
+    /** The instances that were listed last, for paging through them. */
+    private static final class Found
     {
-        int maxMajor = 0;
-        for (ClassEntryModel entry : project.getAllClasses())
-        {
-            int major = entry.getClassFile().getMajorVersion();
-            if (major > maxMajor)
-            {
-                maxMajor = major;
-            }
-        }
-        return SnippetCompiler.releaseForMajorVersion(maxMajor);
-    }
+        private final LiveProject live;
+        private final String classInJvm;
+        private final InstancePage page;
 
-    private static String defaultContext(ProjectModel project)
-    {
-        for (ClassEntryModel entry : project.getAllClasses())
+        private Found(LiveProject live, String classInJvm, InstancePage page)
         {
-            return entry.getClassName().replace('/', '.');
+            this.live = live;
+            this.classInJvm = classInJvm;
+            this.page = page;
         }
-        return "java.lang.Object";
     }
 }

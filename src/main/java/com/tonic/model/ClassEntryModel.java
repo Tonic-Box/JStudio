@@ -1,23 +1,22 @@
 package com.tonic.model;
 
-import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.FieldEntry;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.yabr.parser.constpool.ClassRefItem;
 import com.tonic.yabr.parser.constpool.Utf8Item;
 import com.tonic.util.AccessFlags;
+import com.tonic.util.Hashes;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.io.IOException;
+import java.lang.ref.SoftReference;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.NavigableMap;
-import java.util.Set;
 
 /** The UI-side model of one class: its parsed class file, member models keyed by name plus descriptor, display data, and the cached decompiled source. */
 @Getter
@@ -25,32 +24,22 @@ public class ClassEntryModel
 {
 
     private ClassFile classFile;
-    private final Map<String, MethodEntryModel> methods = new HashMap<>();
-    private final Map<String, FieldEntryModel> fields = new HashMap<>();
-
-    @Setter
-    private boolean expanded;
-    @Setter
-    private boolean selected;
-    @Setter
-    private boolean dirty;
-    @Setter
-    private boolean analyzed;
+    private volatile Map<String, MethodEntryModel> methods = Map.of();
+    private volatile Map<String, FieldEntryModel> fields = Map.of();
+    @Getter(AccessLevel.NONE)
+    private volatile String contentHash;
 
     private String simpleName;
     private String packageName;
     private String displayName;
     private String iconKey;
 
-    private String decompilationCache;
-    private long decompilationTimestamp;
-    private Map<String, NavigableMap<Integer, Integer>> sourceLineMaps;
-    private Map<String, DecompileResult.MethodSpan> methodSpans;
-    private Map<String, DecompileResult.MemberSpan> fieldSpans;
-    private DecompileResult.MemberSpan classSpan;
+    /** The source written for the class as it is, which may be given up when memory is short. */
+    @Getter(AccessLevel.NONE)
+    private SoftReference<ClassSource> source = new SoftReference<>(null);
 
-    /** Where the cached source shows the classes declared directly inside this one, by internal name. */
-    private Map<String, DecompileResult> nestedDecompilations = Map.of();
+    @Getter(AccessLevel.NONE)
+    private int sourceVersion;
 
     @Setter(AccessLevel.PACKAGE)
     @Getter(AccessLevel.NONE)
@@ -85,7 +74,11 @@ public class ClassEntryModel
         this.displayName = simpleName;
 
         int access = classFile.getAccess();
-        if (AccessFlags.isInterface(access))
+        if (AccessFlags.isAnnotation(access))
+        {
+            this.iconKey = "annotation";
+        }
+        else if (AccessFlags.isInterface(access))
         {
             this.iconKey = "interface";
         }
@@ -93,38 +86,69 @@ public class ClassEntryModel
         {
             this.iconKey = "enum";
         }
-        else if (AccessFlags.isAnnotation(access))
-        {
-            this.iconKey = "annotation";
-        }
         else
         {
             this.iconKey = "class";
         }
     }
 
-    /** Rebuilds the names and icon from the class file, as after a rename, and drops the decompilation cache. */
-    public void refreshDisplayData()
+    /** Rebuilds the members and display data after the class file was changed in place, drops everything cached from its bytecode, and tells the project. */
+    public void bytecodeChanged()
     {
+        rebuild();
+        if (project != null)
+        {
+            project.classChanged(this);
+        }
+    }
+
+    void rebuild()
+    {
+        contentHash = null;
         buildDisplayData();
-        invalidateDecompilationCache();
+        buildMemberModels();
+        invalidateSource();
     }
 
     private void buildMemberModels()
     {
+        Map<String, MethodEntryModel> methodModels = new LinkedHashMap<>();
         for (MethodEntry method : classFile.getMethods())
         {
-            String key = method.getName() + method.getDesc();
-            MethodEntryModel model = new MethodEntryModel(method, this);
-            methods.put(key, model);
+            methodModels.put(method.getName() + method.getDesc(), new MethodEntryModel(method, this));
         }
 
+        Map<String, FieldEntryModel> fieldModels = new LinkedHashMap<>();
         for (FieldEntry field : classFile.getFields())
         {
-            String key = field.getName() + field.getDesc();
-            FieldEntryModel model = new FieldEntryModel(field, this);
-            fields.put(key, model);
+            fieldModels.put(field.getName() + field.getDesc(), new FieldEntryModel(field, this));
         }
+
+        this.methods = methodModels;
+        this.fields = fieldModels;
+    }
+
+    /**
+     * Hashes the class's bytes, remembering the hash until the class is reported changed.
+     *
+     * @return the SHA-256 of the class as it would be written
+     * @throws IOException if the class cannot be written
+     */
+    public String contentHash() throws IOException
+    {
+        String known = contentHash;
+        if (known == null)
+        {
+            known = Hashes.of(classFile.write());
+            contentHash = known;
+        }
+        return known;
+    }
+
+    /** Forgets the remembered hash, so that the next one is taken from the bytecode as it is. */
+    public void forgetContentHash()
+    {
+        contentHash = null;
     }
 
     /**
@@ -263,24 +287,6 @@ public class ClassEntryModel
     }
 
     /**
-     * Lists the declared constructors.
-     *
-     * @return a new list of the constructors, empty if none are declared
-     */
-    public List<MethodEntryModel> getConstructors()
-    {
-        List<MethodEntryModel> constructors = new ArrayList<>();
-        for (MethodEntryModel method : methods.values())
-        {
-            if (method.getName().equals("<init>"))
-            {
-                constructors.add(method);
-            }
-        }
-        return constructors;
-    }
-
-    /**
      * Finds the class's public static main entry point taking a string array.
      *
      * @return the main method, or null if the class has none
@@ -324,69 +330,54 @@ public class ClassEntryModel
     }
 
     /**
-     * Caches decompiled source and stamps the time, clearing the line maps and spans.
+     * Returns the source that was written for the class as it is.
      *
-     * @param decompilationCache the decompiled source
+     * @return the source, or null when it has to be written first
      */
-    public void setDecompilationCache(String decompilationCache)
+    public synchronized ClassSource getSource()
     {
-        clearDecompilationCache();
-        this.decompilationCache = decompilationCache;
-        this.decompilationTimestamp = System.currentTimeMillis();
+        return source.get();
     }
 
     /**
-     * Caches decompiled source with its line maps and member spans, which are invalidated together with it.
+     * Returns the version of what the class's source is written from, which changes with the class and with the classes its source shows or names.
      *
-     * @param result what the decompiler wrote for the class
+     * @return the version
      */
-    public void setDecompilationCache(DecompileResult result)
+    public synchronized int getSourceVersion()
     {
-        setDecompilationCache(result.getSource());
-        this.sourceLineMaps = result.getLineMaps();
-        this.methodSpans = result.getMethodSpans();
-        this.fieldSpans = result.getFieldSpans();
-        this.classSpan = result.getClassSpan();
-        this.nestedDecompilations = result.getNested();
+        return sourceVersion;
     }
 
-    /** Drops the cached source, line maps and spans, and those of the classes whose source shows this one. */
-    public void invalidateDecompilationCache()
+    /**
+     * Keeps the source written for the class, unless what it was written from has changed since.
+     *
+     * @param written the source
+     * @param version the version it was written from
+     * @return true if it is the source of the class as it is
+     */
+    public synchronized boolean keepSource(ClassSource written, int version)
     {
-        clearDecompilationCache();
+        if (version != sourceVersion)
+        {
+            return false;
+        }
+        source = new SoftReference<>(written);
+        return true;
+    }
+
+    /** Gives up the source of the class and of the classes whose source shows this one. */
+    public void invalidateSource()
+    {
+        synchronized (this)
+        {
+            source = new SoftReference<>(null);
+            sourceVersion++;
+        }
         if (project != null)
         {
-            project.invalidateEnclosingDecompilation(this);
+            project.invalidateEnclosingSource(this);
         }
-    }
-
-    private void clearDecompilationCache()
-    {
-        this.decompilationCache = null;
-        this.decompilationTimestamp = 0;
-        this.sourceLineMaps = null;
-        this.methodSpans = null;
-        this.fieldSpans = null;
-        this.classSpan = null;
-        this.nestedDecompilations = Map.of();
-    }
-
-    /**
-     * Names the classes the cached source shows inside this one, at any depth.
-     *
-     * @return their internal names, none while no source is cached
-     */
-    public Set<String> getNestedClassNamesShown()
-    {
-        Set<String> names = new HashSet<>();
-        addNames(nestedDecompilations, names);
-        return names;
-    }
-
-    private static void addNames(Map<String, DecompileResult> nested, Set<String> names)
-    {
-        names.addAll(nested.keySet());
-        nested.values().forEach(result -> addNames(result.getNested(), names));
     }
 
     /**
@@ -400,19 +391,14 @@ public class ClassEntryModel
     }
 
     /**
-     * Swaps in new bytecode for the class, rebuilding members and display data, dropping the decompilation cache and marking the class dirty.
+     * Swaps in new bytecode for the class, in the project's class pool too.
      *
      * @param newClassFile the replacement class file
      */
     public void updateClassFile(ClassFile newClassFile)
     {
         this.classFile = newClassFile;
-        this.methods.clear();
-        this.fields.clear();
-        buildMemberModels();
-        buildDisplayData();
-        invalidateDecompilationCache();
-        setDirty(true);
+        bytecodeChanged();
     }
 
     @Override

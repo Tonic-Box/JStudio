@@ -1,5 +1,9 @@
 package com.tonic.ui.editor.bytecode;
 
+import com.tonic.ui.editor.view.CodeColors;
+import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.theme.SyntaxColors;
+import org.fife.ui.rsyntaxtextarea.SyntaxScheme;
 import org.fife.ui.rsyntaxtextarea.AbstractTokenMaker;
 import org.fife.ui.rsyntaxtextarea.Token;
 import org.fife.ui.rsyntaxtextarea.TokenMap;
@@ -239,5 +243,30 @@ public class BytecodeTokenMaker extends AbstractTokenMaker
         }
 
         return TOKEN_COMMENT;
+    }
+
+    /**
+     * Colors the tokens of bytecode.
+     *
+     * @param scheme the colors of the code area
+     */
+    public static void color(SyntaxScheme scheme)
+    {
+        CodeColors.set(scheme, TOKEN_COMMENT, JStudioTheme.getTextSecondary());
+        CodeColors.set(scheme, TOKEN_DIVIDER, JStudioTheme.getAccentSecondary());
+        CodeColors.set(scheme, TOKEN_HEADER, JStudioTheme.getAccent());
+
+        CodeColors.set(scheme, TOKEN_OFFSET, SyntaxColors.getBcOffset());
+        CodeColors.set(scheme, TOKEN_OPCODE_LOAD, SyntaxColors.getBcLoad());
+        CodeColors.set(scheme, TOKEN_OPCODE_STORE, SyntaxColors.getBcStore());
+        CodeColors.set(scheme, TOKEN_OPCODE_INVOKE, SyntaxColors.getBcInvoke());
+        CodeColors.set(scheme, TOKEN_OPCODE_FIELD, SyntaxColors.getBcField());
+        CodeColors.set(scheme, TOKEN_OPCODE_BRANCH, SyntaxColors.getBcBranch());
+        CodeColors.set(scheme, TOKEN_OPCODE_STACK, SyntaxColors.getBcStack());
+        CodeColors.set(scheme, TOKEN_OPCODE_CONST, SyntaxColors.getBcConst());
+        CodeColors.set(scheme, TOKEN_OPCODE_RETURN, SyntaxColors.getBcReturn());
+        CodeColors.set(scheme, TOKEN_OPCODE_NEW, SyntaxColors.getBcNew());
+        CodeColors.set(scheme, TOKEN_OPCODE_ARITHMETIC, SyntaxColors.getBcArithmetic());
+        CodeColors.set(scheme, TOKEN_OPCODE_TYPE, SyntaxColors.getBcType());
     }
 }

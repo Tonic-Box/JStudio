@@ -7,12 +7,17 @@ import com.tonic.yabr.analysis.source.ast.stmt.Statement;
 import javax.swing.Icon;
 import javax.swing.tree.DefaultMutableTreeNode;
 import java.util.List;
+import lombok.Getter;
 
 /** A tree node wrapping one AST node, optionally labelled with the property of its parent it fills. */
 public abstract class ASTTreeNode extends DefaultMutableTreeNode
 {
 
     protected final ASTNode astNode;
+    /**
+     * @return the parent property name, or null when unlabelled
+     */
+    @Getter
     protected final String propertyName;
 
     /**
@@ -68,18 +73,6 @@ public abstract class ASTTreeNode extends DefaultMutableTreeNode
             return new ExpressionTreeNode((Expression) node, propertyName);
         }
         return new GenericASTTreeNode(node, propertyName);
-    }
-
-    /** @return the wrapped AST node */
-    public ASTNode getAstNode()
-    {
-        return astNode;
-    }
-
-    /** @return the parent property name, or null when unlabelled */
-    public String getPropertyName()
-    {
-        return propertyName;
     }
 
     /**
@@ -146,15 +139,6 @@ public abstract class ASTTreeNode extends DefaultMutableTreeNode
     {
         if (s == null) return "";
         return s.length() <= max ? s : s.substring(0, max - 3) + "...";
-    }
-
-    protected static String escapeHtml(String s)
-    {
-        if (s == null) return "";
-        return s.replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;")
-                .replace("\"", "&quot;");
     }
 
     private static class GenericASTTreeNode extends ASTTreeNode

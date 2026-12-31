@@ -106,7 +106,6 @@ obvious choices, several of them fixes for bugs that are easy to reintroduce, ar
 - order() keeps the front tab in front: a reorder is not about what the reader is reading.
 - movable is read off the header rather than stored separately, so the two cannot fall out of step.
 - Upright headers have no close button or icon (no room; the menu offers closing).
-- Headers restyle themselves on theme change: a header outlives every theme switch made while its tab is open.
 
 ## Edges
 
@@ -189,7 +188,7 @@ obvious choices, several of them fixes for bugs that are easy to reintroduce, ar
 
 - ConfigFile writes beside the file then moves over it: a layout that will not parse is replaced by the defaults, so a half-written file would lose the fact that there was an arrangement at all. Falls back to a non-atomic move where the filesystem cannot promise atomicity — still a smaller window than truncating in place. Failures are swallowed: nothing useful to do, not worth interrupting anyone.
 - Always UTF-8, stated not inherited: the platform charset makes a file that reads back differently elsewhere.
-- JStudioPaths exists because the plugins dir, the close diagnostic and the layout each spelled ~/.jstudio their own way.
+- JStudioPaths is the one place that spells ~/.jstudio, where the plugins, the settings of plugins and the layout are.
 - Shipped stack keys (StackId) are permanent: they are in layout.json the moment anybody rearranges anything. Dragged-out stacks get generated keys (stack-N).
 
 ## Tests

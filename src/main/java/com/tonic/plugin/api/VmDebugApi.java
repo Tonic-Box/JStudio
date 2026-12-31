@@ -5,7 +5,7 @@ import lombok.Getter;
 import java.util.List;
 import java.util.Map;
 
-/** Runs and single-steps methods in JStudio's bytecode interpreter, each session isolated on its own heap over a snapshot of the project; handles belong to the instance that issued them, so keep one instance, and call it off the EDT because stepping can be slow. */
+/** Runs and single-steps methods in JStudio's bytecode interpreter, each session isolated on its own heap with every class the way the project has it when the session first needs it; handles belong to the instance that issued them, so keep one instance, and call it off the EDT because stepping can be slow. */
 public interface VmDebugApi
 {
 
@@ -18,7 +18,8 @@ public interface VmDebugApi
      * @param args the arguments in order, or null for none; a spec that cannot be built throws IllegalArgumentException
      * @param recursive true to interpret called methods so steps can go into them, false to delegate calls
      * @return the initial state, whose handle addresses the session from then on
-     * @throws IllegalArgumentException if the method is not found
+     * @throws IllegalArgumentException if the method is not found or has no code
+     * @throws IllegalStateException if no project is open
      */
     DebugState start(String className, String methodName, String descriptor, List<ArgSpec> args, boolean recursive);
 
@@ -92,7 +93,7 @@ public interface VmDebugApi
          * @param className the current method's class
          * @param methodName the current method's name
          * @param descriptor the current method's descriptor
-         * @param pc the current instruction index, or -1
+         * @param pc the bytecode offset of the current instruction, or -1
          * @param line the current source line, or -1
          * @param operandStack the operand stack, bottom first
          * @param locals the local variables
@@ -184,7 +185,7 @@ public interface VmDebugApi
          * @param className the method's class
          * @param methodName the method's name
          * @param descriptor the method's descriptor
-         * @param pc the instruction index in the frame
+         * @param pc the bytecode offset of the instruction the frame is at
          * @param line the source line, or -1
          * @param current true for the innermost frame
          */

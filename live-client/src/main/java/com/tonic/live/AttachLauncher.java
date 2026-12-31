@@ -58,39 +58,19 @@ public final class AttachLauncher
     }
 
     /**
-     * Attaches to a process, loads the Java agent jar told to listen on a port, and detaches; the agent keeps running.
+     * Loads the agent into a running JVM, where it goes on after this returns.
      *
      * @param pid the target process id
      * @param agentJarPath the agent jar's path
-     * @param port the loopback port the agent should listen on
-     * @throws Exception if the attach or the agent load fails
+     * @param arguments the agent's arguments
+     * @throws Exception if the JVM cannot be reached or refuses the agent
      */
-    public static void loadAgent(String pid, String agentJarPath, int port) throws Exception
+    public static void loadAgent(String pid, String agentJarPath, String arguments) throws Exception
     {
         VirtualMachine vm = VirtualMachine.attach(pid);
         try
         {
-            vm.loadAgent(agentJarPath, "port=" + port);
-        }
-        finally
-        {
-            vm.detach();
-        }
-    }
-
-    /**
-     * Late-loads the JDK's JDWP agent into a process so a JDI debugger can attach over a loopback socket.
-     *
-     * @param pid the target process id
-     * @param port the loopback port JDWP should serve
-     * @throws Exception if the attach or the load fails, as on JVMs that block agent loading
-     */
-    public static void loadJdwp(String pid, int port) throws Exception
-    {
-        VirtualMachine vm = VirtualMachine.attach(pid);
-        try
-        {
-            vm.loadAgentLibrary("jdwp", "transport=dt_socket,server=y,suspend=n,address=127.0.0.1:" + port);
+            vm.loadAgent(agentJarPath, arguments);
         }
         finally
         {

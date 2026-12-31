@@ -1,95 +1,104 @@
 package com.tonic.ui.bottom;
 
 import com.tonic.event.events.ScriptConsoleEvent;
+import com.tonic.service.LogLevel;
+import com.tonic.ui.console.OutputPane;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.component.ThemedJScrollPane;
-import com.tonic.ui.theme.JStudioTheme;
-
+import com.tonic.ui.core.constants.UIConstants;
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
 import javax.swing.JButton;
 import javax.swing.JLabel;
-import javax.swing.JTextPane;
-import javax.swing.JToolBar;
-import javax.swing.text.BadLocationException;
-import javax.swing.text.SimpleAttributeSet;
-import javax.swing.text.StyleConstants;
-import java.awt.BorderLayout;
-import java.awt.Color;
-import java.awt.FlowLayout;
+import javax.swing.SwingUtilities;
 
-/** The Script Console bottom tab: streams a headless script run's output, with a Clear button and a final modification count; updated on the EDT only. */
+/** Shows what a script writes while it runs and how it ended, and can stop it. */
 public final class ScriptConsolePanel extends ThemedJPanel
 {
 
-    private final JTextPane output = new JTextPane();
-    private final JLabel status = new JLabel("Idle.");
+    private final OutputPane output = new OutputPane();
+    private final JLabel status = new JLabel("Ready");
+    private final JButton stopButton = new JButton("Stop");
+    private transient Runnable stop;
 
-    /** Creates an idle, empty console. */
+    /** Creates an empty console. */
     public ScriptConsolePanel()
     {
         super(BackgroundStyle.SECONDARY, new BorderLayout());
 
-        JToolBar toolbar = new JToolBar();
-        toolbar.setFloatable(false);
-        toolbar.setOpaque(false);
         JButton clearButton = new JButton("Clear");
-        clearButton.setFocusable(false);
-        toolbar.add(clearButton);
-        ThemedJPanel topBar = new ThemedJPanel(BackgroundStyle.PRIMARY, new BorderLayout());
-        topBar.add(toolbar, BorderLayout.WEST);
-        ThemedJPanel statusWrap = new ThemedJPanel(BackgroundStyle.PRIMARY, new FlowLayout(FlowLayout.LEFT, 8, 4));
-        status.setForeground(JStudioTheme.getTextSecondary());
-        statusWrap.add(status);
-        topBar.add(statusWrap, BorderLayout.CENTER);
-        add(topBar, BorderLayout.NORTH);
+        clearButton.addActionListener(event -> output.clear());
+        stopButton.setEnabled(false);
+        stopButton.addActionListener(event -> stop());
+        status.setMinimumSize(new Dimension(0, 0));
 
-        output.setEditable(false);
-        output.setBackground(JStudioTheme.getBgTertiary());
-        output.setFont(JStudioTheme.getCodeFont(12));
+        ThemedJPanel buttons = new ThemedJPanel(BackgroundStyle.SECONDARY, new FlowLayout(FlowLayout.LEFT, UIConstants.SPACING_SMALL, UIConstants.SPACING_TINY));
+        buttons.add(stopButton);
+        buttons.add(clearButton);
+        ThemedJPanel top = new ThemedJPanel(BackgroundStyle.SECONDARY, new BorderLayout(UIConstants.SPACING_SMALL, 0));
+        top.add(buttons, BorderLayout.WEST);
+        top.add(status, BorderLayout.CENTER);
+        add(top, BorderLayout.NORTH);
         add(new ThemedJScrollPane(output), BorderLayout.CENTER);
+    }
 
-        clearButton.addActionListener(e -> output.setText(""));
+    private void stop()
+    {
+        stopButton.setEnabled(false);
+        status.setText("Stopping...");
+        stop.run();
     }
 
     /**
-     * Applies one streamed console event: a start clears the output, a line is appended (in the error color if it looks like an error), and done shows the modification count.
+     * Shows one event of a run; may be called from any thread.
      *
-     * @param event the console event, received on the EDT
+     * @param event the event
      */
-    public void handle(ScriptConsoleEvent event)
+    public void show(ScriptConsoleEvent event)
     {
         switch (event.getKind())
         {
-            case START:
-                output.setText("");
-                status.setForeground(JStudioTheme.getTextSecondary());
-                status.setText("Running...");
-                append(event.getText() + "\n", JStudioTheme.getTextSecondary());
+            case STARTED:
+                output.clear();
+                output.appendLine(LogLevel.DEBUG, event.getText());
+                SwingUtilities.invokeLater(() -> showRunning(event.getStop()));
                 break;
-            case LINE:
-                String line = event.getText();
-                append(line, line.startsWith("ERROR") || line.contains("error:") ? JStudioTheme.getError() : JStudioTheme.getTextPrimary());
+            case PROGRESS:
+                SwingUtilities.invokeLater(() -> showProgress(event.getText()));
                 break;
-            case DONE:
-                int mods = event.getModifications();
-                String plural = mods == 1 ? "" : "s";
-                status.setForeground(JStudioTheme.getSuccess());
-                status.setText("Completed: " + mods + " modification" + plural);
-                append("\nCompleted with " + mods + " modification" + plural + ".\n", JStudioTheme.getSuccess());
+            case MESSAGE:
+                output.appendLine(event.getLevel(), event.getText());
+                break;
+            case ENDED:
+                output.appendLine(LogLevel.DEBUG, event.getText());
+                SwingUtilities.invokeLater(() -> showEnded(event.getText(), event.getStop()));
                 break;
         }
     }
 
-    private void append(String text, Color color)
+    private void showRunning(Runnable stopping)
     {
-        SimpleAttributeSet attrs = new SimpleAttributeSet();
-        StyleConstants.setForeground(attrs, color);
-        try
+        stop = stopping;
+        stopButton.setEnabled(true);
+        status.setText("Running...");
+    }
+
+    private void showProgress(String text)
+    {
+        if (stopButton.isEnabled())
         {
-            output.getStyledDocument().insertString(output.getStyledDocument().getLength(), text, attrs);
-            output.setCaretPosition(output.getStyledDocument().getLength());
+            status.setText(text);
         }
-        catch (BadLocationException ignored)
+    }
+
+    private void showEnded(String text, Runnable stopping)
+    {
+        if (stop == stopping)
         {
+            stop = null;
+            stopButton.setEnabled(false);
+            status.setText(text);
         }
     }
 }

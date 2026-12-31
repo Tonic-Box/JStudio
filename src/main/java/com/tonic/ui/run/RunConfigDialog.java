@@ -2,15 +2,15 @@ package com.tonic.ui.run;
 
 import com.tonic.service.run.Jdk;
 import com.tonic.service.run.JdkDetector;
-import com.tonic.ui.core.component.ThemedJDialog;
+import com.tonic.ui.file.FileDialogs;
 import com.tonic.ui.theme.JStudioTheme;
 import com.tonic.util.Settings;
 
+import javax.swing.JDialog;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
-import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
@@ -27,7 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** The modal dialog that gathers a run configuration (JDK, program arguments, VM options, working directory) before launching a main class; last-used values persist in Settings. */
-public final class RunConfigDialog extends ThemedJDialog
+public final class RunConfigDialog extends JDialog
 {
 
     /** A resolved run configuration. */
@@ -86,7 +86,6 @@ public final class RunConfigDialog extends ThemedJDialog
         getRootPane().setDefaultButton(run);
 
         JPanel content = new JPanel(new BorderLayout());
-        content.setBackground(JStudioTheme.getBgPrimary());
         content.add(form, BorderLayout.CENTER);
         content.add(buttons, BorderLayout.SOUTH);
         setContentPane(content);
@@ -142,14 +141,12 @@ public final class RunConfigDialog extends ThemedJDialog
 
     private void chooseJdk()
     {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
-        chooser.setDialogTitle("Select a JDK/JRE home directory");
-        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION)
+        File home = FileDialogs.directory(this, "Select a JDK/JRE home directory", null);
+        if (home == null)
         {
             return;
         }
-        Jdk jdk = JdkDetector.fromHome(chooser.getSelectedFile());
+        Jdk jdk = JdkDetector.fromHome(home);
         if (jdk == null)
         {
             JOptionPane.showMessageDialog(this, "No java executable under that directory's bin folder.", "Not a JDK/JRE", JOptionPane.WARNING_MESSAGE);
@@ -161,15 +158,10 @@ public final class RunConfigDialog extends ThemedJDialog
 
     private void chooseDir()
     {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
-        if (!dirField.getText().isEmpty())
+        File directory = FileDialogs.directory(this, "Select the working directory", dirField.getText().isEmpty() ? null : new File(dirField.getText()));
+        if (directory != null)
         {
-            chooser.setCurrentDirectory(new File(dirField.getText()));
-        }
-        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION)
-        {
-            dirField.setText(chooser.getSelectedFile().getAbsolutePath());
+            dirField.setText(directory.getAbsolutePath());
         }
     }
 

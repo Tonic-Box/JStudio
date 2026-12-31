@@ -37,6 +37,7 @@ public final class RearrangeOverlay extends JComponent
     private final JRootPane root;
     private final transient LayoutController layout;
 
+    private transient Arrangement entered;
     private transient Arrangement before;
     private transient StackId dragging;
     private transient DropTarget target;
@@ -56,6 +57,7 @@ public final class RearrangeOverlay extends JComponent
         this.layout = layout;
         setOpaque(false);
         setFocusable(true);
+        setVisible(false);
 
         addMouseListener(new MouseAdapter()
         {
@@ -122,7 +124,7 @@ public final class RearrangeOverlay extends JComponent
     /** Enters rearrange mode over the window. */
     public void begin()
     {
-        before = layout.arrangement();
+        entered = layout.arrangement();
         dragging = null;
         target = null;
         root.setGlassPane(this);
@@ -150,10 +152,7 @@ public final class RearrangeOverlay extends JComponent
         {
             return;
         }
-        if (before != null)
-        {
-            layout.show(before);
-        }
+        layout.show(entered);
         dragging = null;
         target = null;
         setVisible(false);
@@ -310,7 +309,7 @@ public final class RearrangeOverlay extends JComponent
         graphics.setFont(JStudioTheme.getUIFont(11).deriveFont(Font.BOLD));
         final String name = Stacks.isShipped(pane.stack())
                 ? Stacks.title(pane.stack())
-                : String.join("  ·  ", pane.views().stream().map(Views::title).collect(Collectors.toList()));
+                : pane.views().stream().map(Views::title).collect(Collectors.joining("  ·  "));
         graphics.drawString(name, header.x + 8, header.y + header.height - 7);
 
         final Rectangle close = closeBoxOf(bounds);

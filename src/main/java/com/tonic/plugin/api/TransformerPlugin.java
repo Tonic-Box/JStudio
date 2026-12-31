@@ -4,7 +4,7 @@ import lombok.Getter;
 
 import java.util.List;
 
-/** A plugin that rewrites the project's bytecode; its execute runs transform over everything and discards the result. */
+/** A plugin that rewrites the project's bytecode; a headless run calls transform with the scope given on the command line and fails when the result says so. */
 public interface TransformerPlugin extends Plugin
 {
 
@@ -19,7 +19,11 @@ public interface TransformerPlugin extends Plugin
     @Override
     default void execute()
     {
-        transform(TransformScope.all());
+        TransformResult result = transform(TransformScope.all());
+        if (!result.isSuccess())
+        {
+            throw new IllegalStateException(result.getSummary());
+        }
     }
 
     /** What a transform targets: class and method patterns, where empty lists mean everything, and whether to only plan; the plugin decides how patterns match. */

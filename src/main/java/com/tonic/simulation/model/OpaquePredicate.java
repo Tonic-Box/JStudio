@@ -8,9 +8,9 @@ import lombok.Getter;
 public class OpaquePredicate extends SimulationFinding
 {
 
-    private final BranchInstruction branchInstruction;
+    /** The name of the branch's comparison, or GOTO when it has none. */
+    private final String conditionType;
     private final boolean alwaysTrue;
-    private final int blockId;
 
     /**
      * Creates an opaque-predicate finding.
@@ -20,39 +20,12 @@ public class OpaquePredicate extends SimulationFinding
      * @param methodDesc the method's descriptor
      * @param branchInstruction the branch
      * @param alwaysTrue whether the condition was always true rather than always false
-     * @param blockId the id of the block holding the branch
-     * @param bytecodeOffset the branch's offset
      */
-    public OpaquePredicate(String className, String methodName, String methodDesc, BranchInstruction branchInstruction, boolean alwaysTrue, int blockId, int bytecodeOffset)
+    public OpaquePredicate(String className, String methodName, String methodDesc, BranchInstruction branchInstruction, boolean alwaysTrue)
     {
-        super(className, methodName, methodDesc, FindingType.OPAQUE_PREDICATE, Severity.MEDIUM, bytecodeOffset);
-        this.branchInstruction = branchInstruction;
+        super(className, methodName, methodDesc, FindingType.OPAQUE_PREDICATE, Severity.MEDIUM, offsetOf(branchInstruction), blockIdOf(branchInstruction));
+        this.conditionType = branchInstruction.getCondition() == null ? "GOTO" : branchInstruction.getCondition().name();
         this.alwaysTrue = alwaysTrue;
-        this.blockId = blockId;
-    }
-
-    /**
-     * Reports whether the condition was always false.
-     *
-     * @return true if the condition never evaluated true
-     */
-    public boolean isAlwaysFalse()
-    {
-        return !alwaysTrue;
-    }
-
-    /**
-     * Names the branch's comparison.
-     *
-     * @return the condition's name, or GOTO when there is no branch or condition
-     */
-    public String getConditionType()
-    {
-        if (branchInstruction == null || branchInstruction.getCondition() == null)
-        {
-            return "GOTO";
-        }
-        return branchInstruction.getCondition().name();
     }
 
     @Override
@@ -64,23 +37,16 @@ public class OpaquePredicate extends SimulationFinding
     @Override
     public String getDescription()
     {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Branch condition at block ").append(blockId);
-        sb.append(" always evaluates to ").append(alwaysTrue ? "true" : "false");
-        sb.append(".\n\n");
 
-        if (branchInstruction != null && branchInstruction.getCondition() != null)
-        {
-            sb.append("Condition: ").append(branchInstruction.getCondition().name());
-        }
-
-        sb.append("\n\nThis may indicate:");
-        sb.append("\n• Intentional obfuscation to confuse analysis");
-        sb.append("\n• Anti-tampering or anti-debugging check");
-        sb.append("\n• Dead code from optimization failure");
-        sb.append("\n• Unused conditional compilation artifact");
-
-        return sb.toString();
+        return "Branch condition at block " + blockId +
+                " always evaluates to " + (alwaysTrue ? "true" : "false") +
+                ".\n\n" +
+                "Condition: " + conditionType +
+                "\n\nThis may indicate:" +
+                "\n• Intentional obfuscation to confuse analysis" +
+                "\n• Anti-tampering or anti-debugging check" +
+                "\n• Dead code from optimization failure" +
+                "\n• Unused conditional compilation artifact";
     }
 
     @Override

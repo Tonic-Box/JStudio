@@ -10,6 +10,7 @@ import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.util.AccessBuilder;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -44,7 +45,7 @@ class ProjectRestoreTest
         classes.put("a/One", bytesOf("a/One"));
         classes.put("a/Two", null);
 
-        assertThrows(IllegalStateException.class, () -> project.replaceUserClasses(classes, Map.of()));
+        assertThrows(IllegalStateException.class, () -> project.replaceUserClasses(classes, Map.of(), Set.of(), Renames.NONE));
 
         assertEquals(2, project.getUserClasses().size());
         assertNotNull(project.getClass("a/Two"));
@@ -59,7 +60,7 @@ class ProjectRestoreTest
         classes.put("a/One", bytesOf("a/One"));
         classes.put("a/Two", new byte[]{1, 2, 3});
 
-        assertThrows(IllegalStateException.class, () -> project.replaceUserClasses(classes, Map.of()));
+        assertThrows(IllegalStateException.class, () -> project.replaceUserClasses(classes, Map.of(), Set.of(), Renames.NONE));
 
         assertEquals(2, project.getUserClasses().size());
     }
@@ -70,7 +71,7 @@ class ProjectRestoreTest
     {
         ProjectModel project = projectWith("a/One", "a/Two");
 
-        project.replaceUserClasses(Map.of("a/Three", bytesOf("a/Three")), Map.of());
+        project.replaceUserClasses(Map.of("a/Three", bytesOf("a/Three")), Map.of(), Set.of(), Renames.NONE);
 
         assertEquals(1, project.getUserClasses().size());
         assertNotNull(project.getClass("a/Three"));

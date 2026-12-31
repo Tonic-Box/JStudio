@@ -35,4 +35,13 @@ public enum ViewMode
         this.description = description;
     }
 
+    /**
+     * Tells whether the mode shows the attached JVM and so needs one.
+     *
+     * @return true for the live modes
+     */
+    public boolean isLive()
+    {
+        return this == LIVE_INSTANCES || this == LIVE_STATICS;
+    }
 }

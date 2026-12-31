@@ -2,7 +2,6 @@ package com.tonic.ui.analysis;
 
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.model.ProjectModel;
-import com.tonic.ui.theme.JStudioTheme;
 import lombok.Getter;
 
 import javax.swing.JTabbedPane;
@@ -14,7 +13,7 @@ public class AnalysisPanel extends ThemedJPanel
 
     private final JTabbedPane tabbedPane;
     @Getter
-    private final SearchPanel searchPanel;
+    private final ProjectSearchPanel searchPanel;
     @Getter
     private final StringsPanel stringsPanel;
     @Getter
@@ -33,11 +32,8 @@ public class AnalysisPanel extends ThemedJPanel
         super(BackgroundStyle.SECONDARY, new BorderLayout());
 
         tabbedPane = new JTabbedPane(JTabbedPane.TOP);
-        tabbedPane.setBackground(JStudioTheme.getBgSecondary());
-        tabbedPane.setForeground(JStudioTheme.getTextPrimary());
-        tabbedPane.setBorder(null);
 
-        searchPanel = new SearchPanel(project);
+        searchPanel = new ProjectSearchPanel(project);
         stringsPanel = new StringsPanel(project);
         similarityPanel = new SimilarityPanel(project);
         simulationPanel = new SimulationPanel(project, editorSelection);
@@ -48,15 +44,6 @@ public class AnalysisPanel extends ThemedJPanel
         tabbedPane.addTab("Code Analysis", simulationPanel);
 
         add(tabbedPane, BorderLayout.CENTER);
-    }
-
-    /** Refreshes every tab. */
-    public void refresh()
-    {
-        searchPanel.refresh();
-        stringsPanel.refresh();
-        similarityPanel.refresh();
-        simulationPanel.refresh();
     }
 
     /** Brings the search tab forward. */

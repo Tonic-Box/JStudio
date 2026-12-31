@@ -1,23 +1,25 @@
 package com.tonic.ui.dialog;
 
 import com.tonic.ui.MainFrame;
-import com.tonic.ui.core.component.ThemedJDialog;
 import com.tonic.model.ProjectModel;
-import com.tonic.model.Snapshot;
+import com.tonic.service.MissingClassesException;
 import com.tonic.service.NameDeobfuscator;
 import com.tonic.service.ProjectService;
-import com.tonic.service.history.LocalHistoryService;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.theme.ThemeStyles;
+import com.tonic.util.Failures;
+import com.tonic.yabr.parser.MissingClassPolicy;
 
 import javax.swing.*;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
 
 /** Modal dialog that renames the project's classes, methods and fields to sequential names such as Class1, method1 and field1, logging each rename. */
-public class DeobfuscateNamesDialog extends ThemedJDialog
+public class DeobfuscateNamesDialog extends JDialog
 {
 
     private final JCheckBox renameClassesBox;
@@ -26,25 +28,20 @@ public class DeobfuscateNamesDialog extends ThemedJDialog
     private final JCheckBox skipJdkBox;
     private final JTextArea logArea;
     private final JButton applyButton;
-    private final MainFrame mainFrame;
-
 
     /**
      * Creates the dialog with every option checked.
      *
-     * @param mainFrame the main window, which owns the dialog and has its navigator refreshed after a rename
+     * @param mainFrame the main window, which owns the dialog
      */
     public DeobfuscateNamesDialog(MainFrame mainFrame)
     {
         super(mainFrame, "Deobfuscate Names", ModalityType.APPLICATION_MODAL);
-        this.mainFrame = mainFrame;
 
         JPanel content = new JPanel(new BorderLayout(10, 10));
         content.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
-        content.setBackground(JStudioTheme.getBgPrimary());
 
         JPanel optionsPanel = new JPanel(new GridLayout(0, 1, 5, 5));
-        optionsPanel.setBackground(JStudioTheme.getBgPrimary());
         optionsPanel.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), "Options"));
 
         renameClassesBox = createCheckBox("Rename classes to Class1, Class2, ...", true);
@@ -63,22 +60,20 @@ public class DeobfuscateNamesDialog extends ThemedJDialog
         logArea.setEditable(false);
         logArea.setFont(JStudioTheme.getCodeFont(11));
         logArea.setBackground(JStudioTheme.getBgSecondary());
-        logArea.setForeground(JStudioTheme.getTextPrimary());
 
         JScrollPane scrollPane = new JScrollPane(logArea);
         scrollPane.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), "Log"));
         content.add(scrollPane, BorderLayout.CENTER);
 
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        buttonPanel.setBackground(JStudioTheme.getBgPrimary());
 
         JButton closeButton = new JButton("Close");
-        styleButton(closeButton, false);
+        ThemeStyles.styleButton(closeButton, false);
         closeButton.addActionListener(e -> dispose());
 
         applyButton = new JButton("Apply");
-        styleButton(applyButton, true);
-        applyButton.addActionListener(e -> applyDeobfuscation());
+        ThemeStyles.styleButton(applyButton, true);
+        applyButton.addActionListener(e -> applyDeobfuscation(MissingClassPolicy.FAIL));
 
         buttonPanel.add(closeButton);
         buttonPanel.add(applyButton);
@@ -93,66 +88,38 @@ public class DeobfuscateNamesDialog extends ThemedJDialog
     private JCheckBox createCheckBox(String text, boolean selected)
     {
         JCheckBox box = new JCheckBox(text, selected);
-        box.setBackground(JStudioTheme.getBgPrimary());
-        box.setForeground(JStudioTheme.getTextPrimary());
         return box;
     }
 
-    private void styleButton(JButton button, boolean primary)
-    {
-        if (primary)
-        {
-            button.setBackground(JStudioTheme.getAccent());
-            button.setForeground(Color.WHITE);
-        }
-        else
-        {
-            button.setBackground(JStudioTheme.getBgSecondary());
-            button.setForeground(JStudioTheme.getTextPrimary());
-        }
-        button.setFocusPainted(false);
-        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(6, 16, 6, 16)));
-    }
-
-    private void log(String message)
-    {
-        SwingUtilities.invokeLater(() ->
-        {
-            logArea.append(message + "\n");
-            logArea.setCaretPosition(logArea.getDocument().getLength());
-        });
-    }
-
-    private void applyDeobfuscation()
+    private void applyDeobfuscation(MissingClassPolicy missing)
     {
         ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project == null || project.getClassPool() == null)
+        if (project == null)
         {
-            log("ERROR: No project loaded");
+            log(List.of("ERROR: No project loaded"));
             return;
         }
 
         applyButton.setEnabled(false);
         logArea.setText("");
-        mainFrame.setNavigatorLoading(true);
-        NameDeobfuscator deobfuscator = new NameDeobfuscator(project, renameClassesBox.isSelected(), renameMethodsBox.isSelected(), renameFieldsBox.isSelected(), skipJdkBox.isSelected(), this::log);
+        boolean classes = renameClassesBox.isSelected();
+        boolean methods = renameMethodsBox.isSelected();
+        boolean fields = renameFieldsBox.isSelected();
+        boolean skipLibraryPackages = skipJdkBox.isSelected();
 
-        new SwingWorker<NameDeobfuscator.Result, Void>()
+        new SwingWorker<NameDeobfuscator.Result, String>()
         {
             @Override
             protected NameDeobfuscator.Result doInBackground()
             {
-                log("Starting deobfuscation...");
-                LocalHistoryService.getInstance().snapshot("Deobfuscate names", Snapshot.Trigger.DEOBFUSCATE);
-                NameDeobfuscator.Result result = deobfuscator.apply();
-                log("");
-                log("=== Summary ===");
-                log("Classes renamed: " + result.getClasses());
-                log("Methods renamed: " + result.getMethods());
-                log("Fields renamed: " + result.getFields());
-                log("");
-                log("Done!");
-                return result;
+                publish("Starting deobfuscation...");
+                return new NameDeobfuscator(project, classes, methods, fields, skipLibraryPackages, this::publish).apply(missing);
+            }
+
+            @Override
+            protected void process(List<String> lines)
+            {
+                log(lines);
             }
 
             @Override
@@ -162,15 +129,27 @@ public class DeobfuscateNamesDialog extends ThemedJDialog
                 try
                 {
                     NameDeobfuscator.Result result = get();
-                    mainFrame.refreshAfterBulkRename(result.getOldClassNames(), result.getClasses() + result.getMethods() + result.getFields());
+                    log(List.of("", "=== Summary ===", "Classes renamed: " + result.getClasses(), "Methods renamed: " + result.getMethods(), "Fields renamed: " + result.getFields(), "", "Done!"));
                 }
-                catch (Exception e)
+                catch (ExecutionException e)
                 {
-                    Throwable cause = e.getCause() != null ? e.getCause() : e;
-                    log("ERROR: " + cause.getClass().getSimpleName() + " - " + cause.getMessage());
-                    mainFrame.setNavigatorLoading(false);
+                    log(List.of("ERROR: " + Failures.describe(e.getCause())));
+                    if (e.getCause() instanceof MissingClassesException)
+                    {
+                        MissingClassesPrompt.ask(DeobfuscateNamesDialog.this, project, (MissingClassesException) e.getCause(), DeobfuscateNamesDialog.this::applyDeobfuscation);
+                    }
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
                 }
             }
         }.execute();
+    }
+
+    private void log(List<String> lines)
+    {
+        logArea.append(String.join("\n", lines) + "\n");
+        logArea.setCaretPosition(logArea.getDocument().getLength());
     }
 }

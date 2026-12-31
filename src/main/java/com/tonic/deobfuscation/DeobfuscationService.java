@@ -1,20 +1,16 @@
 package com.tonic.deobfuscation;
 
 import com.tonic.yabr.parser.ClassFile;
-import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.parser.MethodEntry;
-import com.tonic.yabr.parser.constpool.Item;
-import com.tonic.yabr.parser.constpool.StringRefItem;
-import com.tonic.yabr.parser.constpool.Utf8Item;
 import com.tonic.deobfuscation.model.DecryptorCandidate;
 import com.tonic.deobfuscation.model.DeobfuscationResult;
 import com.tonic.model.ProjectModel;
 import com.tonic.service.ProjectService;
-import com.tonic.ui.vm.VmInstance;
-import com.tonic.ui.vm.VmRun;
-import com.tonic.ui.vm.VmValueConverter;
+import com.tonic.service.vm.VmInstance;
+import com.tonic.service.vm.VmLimits;
+import com.tonic.service.vm.VmRun;
+import com.tonic.service.vm.VmValueConverter;
 import com.tonic.util.DescriptorParser;
-import lombok.Getter;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -24,13 +20,8 @@ import java.util.List;
 public class DeobfuscationService
 {
 
+    private static final VmLimits LIMITS = new VmLimits(100, 1_000_000);
     private static final DeobfuscationService INSTANCE = new DeobfuscationService();
-
-    @Getter
-    private ClassPool classPool;
-
-    private final int maxInstructions = 1_000_000;
-    private final int maxCallDepth = 100;
 
     private DeobfuscationService()
     {
@@ -43,48 +34,23 @@ public class DeobfuscationService
     }
 
     /**
-     * Binds the service to the current project's class pool.
-     *
-     * @throws IllegalStateException if no project with a class pool is loaded
-     */
-    public void initialize()
-    {
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project == null || project.getClassPool() == null)
-        {
-            throw new IllegalStateException("No project loaded");
-        }
-
-        this.classPool = project.getClassPool();
-    }
-
-    /**
-     * Tells whether the service is bound to a class pool.
-     *
-     * @return true once initialized
-     */
-    public boolean isInitialized()
-    {
-        return classPool != null;
-    }
-
-    /**
-     * Runs a decryptor in a fresh VM with arguments converted to its parameter types, initializing the service first if needed.
+     * Runs a decryptor in a fresh VM with arguments converted to its parameter types.
      *
      * @param decryptor the static decryptor method
      * @param args the arguments as host values; arrays may be Object arrays of their elements
      * @return the string it returned, a byte or char array return decoded as text, or null when it returned null
-     * @throws IllegalStateException if the service is not initialized and no project is loaded, or the decryptor fails or returns something other than a string or byte or char array
+     * @throws IllegalStateException if no project is loaded, or the decryptor fails or returns something other than a string or byte or char array
      * @throws IllegalArgumentException if an argument cannot be passed as its parameter type
      */
     public String executeDecryptor(MethodEntry decryptor, Object... args)
     {
-        if (!isInitialized())
+        ProjectModel project = ProjectService.getInstance().getCurrentProject();
+        if (project == null)
         {
-            initialize();
+            throw new IllegalStateException("No project loaded");
         }
 
-        VmInstance machine = new VmInstance(classPool, maxCallDepth, maxInstructions, true);
+        VmInstance machine = new VmInstance(project.getClassPool(), LIMITS, true);
         VmValueConverter converter = machine.getConverter();
         VmRun run = machine.execute(decryptor, null, converter.toVmAll(args, DescriptorParser.parameterDescriptors(decryptor.getDesc())));
         if (!run.isSuccess())
@@ -136,7 +102,7 @@ public class DeobfuscationService
      */
     public DeobfuscationResult decrypt(ClassFile classFile, CallSites.CallSite site, DecryptorCandidate decryptor)
     {
-        DeobfuscationResult result = DeobfuscationResult.forCallSite(classFile.getClassName(), site, stringArgumentIndex(classFile, site, decryptor));
+        DeobfuscationResult result = DeobfuscationResult.forCallSite(classFile.getClassName(), site);
         if (!site.isResolved())
         {
             result.setErrorMessage("Arguments are not constants: " + site.getUnresolvedReason());
@@ -161,31 +127,5 @@ public class DeobfuscationService
             result.setErrorMessage(e.getMessage());
         }
         return result;
-    }
-
-    private static int stringArgumentIndex(ClassFile classFile, CallSites.CallSite site, DecryptorCandidate decryptor)
-    {
-        if (!site.isResolved() || !decryptor.getMethod().getDesc().startsWith("(Ljava/lang/String;)"))
-        {
-            return -1;
-        }
-        Object argument = site.getArguments()[0];
-        if (!(argument instanceof String))
-        {
-            return -1;
-        }
-        List<Item<?>> items = classFile.getConstPool().getItems();
-        for (int i = 0; i < items.size(); i++)
-        {
-            if (items.get(i) instanceof StringRefItem)
-            {
-                int utf8 = ((StringRefItem) items.get(i)).getValue();
-                if (utf8 > 0 && utf8 < items.size() && items.get(utf8) instanceof Utf8Item && argument.equals(((Utf8Item) items.get(utf8)).getValue()))
-                {
-                    return i;
-                }
-            }
-        }
-        return -1;
     }
 }

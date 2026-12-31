@@ -131,6 +131,25 @@ public final class BytecodeLineIndex
     }
 
     /**
+     * Finds the line that names a method.
+     *
+     * @param methodName the method's name
+     * @param methodDesc the method's descriptor, or null for the first method with that name
+     * @return the 0-based display line, or -1 when there is no such method
+     */
+    public int headerLine(String methodName, String methodDesc)
+    {
+        for (MethodBlock block : blockByHeaderLine.values())
+        {
+            if (block.name.equals(methodName) && (methodDesc == null || block.desc.equals(methodDesc)))
+            {
+                return block.headerLine;
+            }
+        }
+        return -1;
+    }
+
+    /**
      * Finds the display lines of a method's instructions within an offset range.
      *
      * @param methodKey the method's name followed by its descriptor

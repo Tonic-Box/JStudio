@@ -452,7 +452,7 @@ public final class Arrangement
     public Optional<StackId> stackOf(ViewId view)
     {
         return leaves().stream()
-                .filter(node -> node instanceof Stack && ((Stack) node).views().contains(view))
+                .filter(node -> node instanceof Stack && node.views().contains(view))
                 .map(node -> ((Stack) node).id())
                 .findFirst();
     }
@@ -467,7 +467,7 @@ public final class Arrangement
     {
         return leaves().stream()
                 .filter(node -> node instanceof Stack && ((Stack) node).id().equals(stack))
-                .map(node -> ((Stack) node).views())
+                .map(Node::views)
                 .findFirst()
                 .orElse(List.of());
     }
@@ -742,25 +742,6 @@ public final class Arrangement
      */
     public Arrangement withStrips(List<Strip> newAbove, List<Strip> newBelow)
     {
-        return new Arrangement(working, List.copyOf(newAbove), List.copyOf(newBelow), collapsed);
-    }
-
-    /**
-     * Moves a strip to a place in one of the rows, taking it from wherever it was first.
-     *
-     * @param strip the strip to move
-     * @param putAbove true for the row over the working area, false for the row under it
-     * @param index where in the row, counted after the strip is removed; anything past the end goes last
-     * @return the new arrangement
-     */
-    public Arrangement withStripAt(Strip strip, boolean putAbove, int index)
-    {
-        final List<Strip> newAbove = new ArrayList<>(above);
-        final List<Strip> newBelow = new ArrayList<>(below);
-        newAbove.remove(strip);
-        newBelow.remove(strip);
-        final List<Strip> into = putAbove ? newAbove : newBelow;
-        into.add(Math.max(0, Math.min(index, into.size())), strip);
         return new Arrangement(working, List.copyOf(newAbove), List.copyOf(newBelow), collapsed);
     }
 

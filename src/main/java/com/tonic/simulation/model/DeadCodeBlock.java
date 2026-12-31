@@ -8,7 +8,6 @@ import lombok.Getter;
 public class DeadCodeBlock extends SimulationFinding
 {
 
-    private final int blockId;
     private final int instructionCount;
     private final String blockLabel;
     private final boolean exceptionHandler;
@@ -24,8 +23,7 @@ public class DeadCodeBlock extends SimulationFinding
      */
     public DeadCodeBlock(String className, String methodName, String methodDesc, IRBlock block, boolean isExceptionHandler)
     {
-        super(className, methodName, methodDesc, FindingType.DEAD_CODE, isExceptionHandler ? Severity.LOW : Severity.INFO, -1);
-        this.blockId = block.getId();
+        super(className, methodName, methodDesc, FindingType.DEAD_CODE, isExceptionHandler ? Severity.LOW : Severity.INFO, -1, block.getId());
         this.instructionCount = block.getInstructions().size();
         this.blockLabel = block.getName();
         this.exceptionHandler = isExceptionHandler;

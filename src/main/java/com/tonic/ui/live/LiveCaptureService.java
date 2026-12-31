@@ -1,110 +1,84 @@
 package com.tonic.ui.live;
 
-import com.tonic.live.LiveSession;
 import com.tonic.live.protocol.LiveEvent;
-import com.tonic.service.ProjectService;
+import com.tonic.service.ConsoleLogService;
+import com.tonic.service.live.LiveProject;
+import com.tonic.ui.core.SwingWorkers;
+import com.tonic.util.Failures;
+import java.io.IOException;
+import java.util.function.Consumer;
 import lombok.Getter;
 
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.function.Consumer;
-
-/** Streams classes the target loads at runtime into the live project, so generated classes that never existed on disk show up. */
+/** Adds the classes the target loads from now on to the project, so that generated classes that never were in a file show up; use it on the event thread. */
 public final class LiveCaptureService
 {
 
-    private final LiveSession session;
+    private final LiveProject live;
     private final Consumer<LiveEvent> hook = this::onEvent;
-    private final ExecutorService worker =
-            Executors.newSingleThreadExecutor(r ->
-            {
-                Thread t = new Thread(r, "live-capture");
-                t.setDaemon(true);
-                return t;
-            });
-    private volatile Consumer<String> onCaptured;
     @Getter
-    private volatile boolean armed;
+    private boolean armed;
 
     /**
      * Creates a disarmed capture service.
      *
-     * @param session the session whose class loads are captured
+     * @param live the JVM whose class loads are captured and the project they are added to
      */
-    public LiveCaptureService(LiveSession session)
+    public LiveCaptureService(LiveProject live)
     {
-        this.session = session;
+        this.live = live;
+        live.getSession().addEventListener(hook);
     }
 
     /**
-     * Sets the callback run after a captured class is added to the project.
+     * Turns the capture on or off without waiting for the target.
      *
-     * @param onCaptured receives the captured class's internal name, or null for none
+     * @param on whether to capture class loads
      */
-    public void setOnCaptured(Consumer<String> onCaptured)
+    public void setArmed(boolean on)
     {
-        this.onCaptured = onCaptured;
-    }
-
-    /**
-     * Starts streaming runtime class loads into the project; does nothing if already armed.
-     *
-     * @throws Exception if the target cannot be told to capture loads
-     */
-    public void arm() throws Exception
-    {
-        if (armed)
+        if (armed == on)
         {
             return;
         }
-        session.addEventListener(hook);
-        session.setCaptureLoads(true);
-        armed = true;
+        armed = on;
+        SwingWorkers.run(() ->
+        {
+            live.getSession().setCaptureLoads(on);
+            return on;
+        }, done ->
+        {
+        }, failure -> failed(on, failure));
     }
 
-    /** Stops streaming runtime class loads; does nothing if not armed. */
-    public void disarm()
+    private void failed(boolean on, Throwable failure)
     {
-        if (!armed)
+        armed = !on;
+        if (!live.getSession().isOpen())
         {
             return;
         }
-        armed = false;
-        try
-        {
-            session.setCaptureLoads(false);
-        }
-        catch (Exception ignored)
-        {
-        }
-        session.removeEventListener(hook);
+        ConsoleLogService.getInstance().error("Capturing class loads could not be turned " + (on ? "on" : "off") + ": " + Failures.describe(failure));
     }
 
-    /** Disarms capture and stops the parsing worker. */
+    /** Stops listening, for a session that ends. */
     public void dispose()
     {
-        disarm();
-        worker.shutdownNow();
+        live.getSession().removeEventListener(hook);
     }
 
-    private void onEvent(LiveEvent e)
+    private void onEvent(LiveEvent event)
     {
-        if (e.getKind() != LiveEvent.Kind.CLASS_LOADED)
+        if (event.getKind() != LiveEvent.Kind.CLASS_LOADED)
         {
             return;
         }
-        final String name = e.getClassName();
-        final byte[] bytes = e.getClassBytes();
-        worker.submit(() ->
+        try
         {
-            if (ProjectService.getInstance().addCapturedLiveClass(name, bytes) != null)
-            {
-                Consumer<String> cb = onCaptured;
-                if (cb != null)
-                {
-                    cb.accept(name);
-                }
-            }
-        });
+            live.addCaptured(event.getClassBytes()).ifPresent(name -> ConsoleLogService.getInstance().info("The target loaded " + name.replace('/', '.')));
+        }
+        catch (IOException | RuntimeException e)
+        {
+            ConsoleLogService.getInstance().error("A class the target loaded could not be added", e);
+        }
     }
 }

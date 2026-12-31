@@ -24,6 +24,16 @@ public final class JStudioPaths
     }
 
     /**
+     * Locates the directory of plugin jars and their settings, which may not exist yet.
+     *
+     * @return the path of ~/.jstudio/plugins
+     */
+    public static Path pluginsDir()
+    {
+        return userFile("plugins");
+    }
+
+    /**
      * Locates one file in the per-user directory.
      *
      * @param name the file's name

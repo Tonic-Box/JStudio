@@ -190,13 +190,6 @@ public interface Theme
     Color getJavaMethod();
 
     /**
-     * Java source color for field names.
-     *
-     * @return the color
-     */
-    Color getJavaField();
-
-    /**
      * Java source color for annotations.
      *
      * @return the color
@@ -216,27 +209,6 @@ public interface Theme
      * @return the color
      */
     Color getJavaConstant();
-
-    /**
-     * Java source color for class names.
-     *
-     * @return the color
-     */
-    Color getJavaClassName();
-
-    /**
-     * Java source color for local variables.
-     *
-     * @return the color
-     */
-    Color getJavaLocalVar();
-
-    /**
-     * Java source color for parameters.
-     *
-     * @return the color
-     */
-    Color getJavaParameter();
 
     /**
      * Bytecode color for load instructions.
@@ -337,32 +309,11 @@ public interface Theme
     Color getIrBinaryOp();
 
     /**
-     * IR color for unary operations.
-     *
-     * @return the color
-     */
-    Color getIrUnaryOp();
-
-    /**
      * IR color for constants.
      *
      * @return the color
      */
     Color getIrConstant();
-
-    /**
-     * IR color for local loads.
-     *
-     * @return the color
-     */
-    Color getIrLoadLocal();
-
-    /**
-     * IR color for local stores.
-     *
-     * @return the color
-     */
-    Color getIrStoreLocal();
 
     /**
      * IR color for invocations.
@@ -379,34 +330,6 @@ public interface Theme
     Color getIrGetField();
 
     /**
-     * IR color for field writes.
-     *
-     * @return the color
-     */
-    Color getIrPutField();
-
-    /**
-     * IR color for conditional branches.
-     *
-     * @return the color
-     */
-    Color getIrBranch();
-
-    /**
-     * IR color for gotos.
-     *
-     * @return the color
-     */
-    Color getIrGoto();
-
-    /**
-     * IR color for returns.
-     *
-     * @return the color
-     */
-    Color getIrReturn();
-
-    /**
      * IR color for allocations.
      *
      * @return the color
@@ -414,39 +337,11 @@ public interface Theme
     Color getIrNew();
 
     /**
-     * IR color for array loads.
-     *
-     * @return the color
-     */
-    Color getIrArrayLoad();
-
-    /**
-     * IR color for array stores.
-     *
-     * @return the color
-     */
-    Color getIrArrayStore();
-
-    /**
      * IR color for casts.
      *
      * @return the color
      */
     Color getIrCast();
-
-    /**
-     * IR color for throws.
-     *
-     * @return the color
-     */
-    Color getIrThrow();
-
-    /**
-     * IR color for block names.
-     *
-     * @return the color
-     */
-    Color getIrBlockName();
 
     /**
      * IR color for SSA values.
@@ -503,62 +398,6 @@ public interface Theme
      * @return the color
      */
     Color getGraphNodeStroke();
-
-    /**
-     * Fill of the focused graph node.
-     *
-     * @return the color
-     */
-    Color getGraphFocusFill();
-
-    /**
-     * Outline of the focused graph node.
-     *
-     * @return the color
-     */
-    Color getGraphFocusStroke();
-
-    /**
-     * Fill of a constructor graph node.
-     *
-     * @return the color
-     */
-    Color getGraphConstructorFill();
-
-    /**
-     * Outline of a constructor graph node.
-     *
-     * @return the color
-     */
-    Color getGraphConstructorStroke();
-
-    /**
-     * Fill of a static method graph node.
-     *
-     * @return the color
-     */
-    Color getGraphStaticFill();
-
-    /**
-     * Outline of a static method graph node.
-     *
-     * @return the color
-     */
-    Color getGraphStaticStroke();
-
-    /**
-     * Fill of an external (not loaded) graph node.
-     *
-     * @return the color
-     */
-    Color getGraphExternalFill();
-
-    /**
-     * Outline of an external (not loaded) graph node.
-     *
-     * @return the color
-     */
-    Color getGraphExternalStroke();
 
     /**
      * The monospace font for code views.

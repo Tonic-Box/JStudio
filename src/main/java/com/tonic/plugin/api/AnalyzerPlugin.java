@@ -2,7 +2,7 @@ package com.tonic.plugin.api;
 
 import lombok.Getter;
 
-/** A plugin that analyses the project; its execute runs analyze over the whole project and discards the result. */
+/** A plugin that analyses the project; a headless run calls analyze over the whole project and fails when the result says so. */
 public interface AnalyzerPlugin extends Plugin
 {
 
@@ -17,7 +17,11 @@ public interface AnalyzerPlugin extends Plugin
     @Override
     default void execute()
     {
-        analyze(AnalysisScope.PROJECT);
+        AnalysisResult result = analyze(AnalysisScope.PROJECT);
+        if (!result.isSuccess())
+        {
+            throw new IllegalStateException(result.getSummary());
+        }
     }
 
     /** How much of the project an analysis covers. */

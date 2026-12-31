@@ -1,50 +1,62 @@
 package com.tonic.plugin.context;
 
 import com.tonic.plugin.api.PluginConfig;
+import com.tonic.service.ConsoleLogService;
+import com.tonic.util.Failures;
+import com.tonic.util.JStudioPaths;
 
-import java.util.*;
+import java.io.IOException;
+import java.io.Reader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Properties;
 
-/** A PluginConfig backed by a mutable hash map of strings; not thread-safe. */
-public class MapPluginConfig implements PluginConfig
+/** The settings of a plugin, as text by key. */
+public final class MapPluginConfig implements PluginConfig
 {
 
     private final Map<String, String> properties;
 
-    /** Creates an empty configuration. */
-    public MapPluginConfig()
+    private MapPluginConfig(Map<String, String> properties)
     {
-        this.properties = new HashMap<>();
+        this.properties = Collections.unmodifiableMap(properties);
     }
 
     /**
-     * Creates a configuration holding a copy of the given values.
+     * Reads a plugin's properties file, if there is one.
      *
-     * @param properties the initial keys and values
+     * @param pluginId the plugin's id, which the file is named after
+     * @param overrides settings that stand over those of the file
+     * @return the settings
      */
-    public MapPluginConfig(Map<String, String> properties)
+    public static MapPluginConfig load(String pluginId, Map<String, String> overrides)
     {
-        this.properties = new HashMap<>(properties);
-    }
-
-    /**
-     * Sets one value, replacing any earlier one.
-     *
-     * @param key the configuration key
-     * @param value the value
-     */
-    public void put(String key, String value)
-    {
-        properties.put(key, value);
-    }
-
-    /**
-     * Sets several values, replacing earlier ones with the same keys.
-     *
-     * @param values the keys and values to add
-     */
-    public void putAll(Map<String, String> values)
-    {
-        properties.putAll(values);
+        Map<String, String> values = new HashMap<>();
+        try
+        {
+            Path file = JStudioPaths.pluginsDir().resolve(pluginId + ".properties");
+            if (Files.isRegularFile(file))
+            {
+                Properties read = new Properties();
+                try (Reader reader = Files.newBufferedReader(file))
+                {
+                    read.load(reader);
+                }
+                read.stringPropertyNames().forEach(key -> values.put(key, read.getProperty(key)));
+            }
+        }
+        catch (IOException | IllegalArgumentException e)
+        {
+            ConsoleLogService.getInstance().error("The settings of the plugin " + pluginId + " could not be read: " + Failures.describe(e));
+        }
+        values.putAll(overrides);
+        return new MapPluginConfig(values);
     }
 
     @Override
@@ -126,7 +138,7 @@ public class MapPluginConfig implements PluginConfig
     @Override
     public Map<String, String> getAll()
     {
-        return Collections.unmodifiableMap(properties);
+        return properties;
     }
 
     @Override

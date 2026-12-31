@@ -1,6 +1,7 @@
 package com.tonic.cli;
 
 import java.io.File;
+import java.io.IOException;
 import java.lang.ProcessBuilder.Redirect;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,7 +19,7 @@ public final class Updater
     }
 
     /**
-     * Backs up the target jar, copies the downloaded jar over it with retries until the lock releases, and relaunches the target; on failure the target is left as it was and relaunched.
+     * Copies the downloaded jar beside the target, moves it over the target as soon as the lock releases, and relaunches the target, which is the old one if that never worked.
      *
      * @param args the target jar path, then the downloaded jar path; with fewer than two it does nothing
      */
@@ -28,38 +29,42 @@ public final class Updater
         {
             return;
         }
-        Path target = Path.of(args[0]);
+        Path target = Path.of(args[0]).toAbsolutePath();
         Path source = Path.of(args[1]);
-        Path backup = target.resolveSibling(target.getFileName() + ".bak");
-
+        Path complete = target.resolveSibling(target.getFileName() + ".update");
         try
         {
-            Files.copy(target, backup, StandardCopyOption.REPLACE_EXISTING);
+            Files.copy(source, complete, StandardCopyOption.REPLACE_EXISTING);
+            if (moveOver(complete, target))
+            {
+                deleteQuietly(source);
+            }
         }
-        catch (Exception ignored)
+        catch (IOException ignored)
         {
         }
+        finally
+        {
+            deleteQuietly(complete);
+        }
+        relaunch(target);
+    }
 
-        boolean swapped = false;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS && !swapped; attempt++)
+    private static boolean moveOver(Path complete, Path target)
+    {
+        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++)
         {
             try
             {
-                Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
-                swapped = true;
+                Files.move(complete, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                return true;
             }
-            catch (Exception e)
+            catch (IOException e)
             {
                 sleep(RETRY_DELAY_MS);
             }
         }
-
-        if (swapped)
-        {
-            deleteQuietly(backup);
-            deleteQuietly(source);
-        }
-        relaunch(target);
+        return false;
     }
 
     private static void relaunch(Path jar)
@@ -67,12 +72,12 @@ public final class Updater
         try
         {
             new ProcessBuilder(javaBinary(), "-jar", jar.toString())
-                    .directory(jar.toAbsolutePath().getParent().toFile())
+                    .directory(jar.getParent().toFile())
                     .redirectOutput(Redirect.DISCARD)
                     .redirectError(Redirect.DISCARD)
                     .start();
         }
-        catch (Exception ignored)
+        catch (IOException ignored)
         {
         }
     }
@@ -90,7 +95,7 @@ public final class Updater
         {
             Files.deleteIfExists(path);
         }
-        catch (Exception ignored)
+        catch (IOException ignored)
         {
         }
     }

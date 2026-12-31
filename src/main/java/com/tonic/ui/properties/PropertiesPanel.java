@@ -1,5 +1,8 @@
 package com.tonic.ui.properties;
 
+import com.tonic.util.DescriptorParser;
+import com.tonic.util.VisibleText;
+import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.FieldEntry;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.yabr.parser.attribute.CodeAttribute;
@@ -9,7 +12,11 @@ import com.tonic.model.ClassEntryModel;
 import com.tonic.model.FieldEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.simulation.metrics.ComplexityMetrics;
+import com.tonic.ui.core.component.LatestLoad;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.parser.ConstPool;
+import com.tonic.yabr.type.AccessFlags;
 import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -20,6 +27,11 @@ import java.awt.BorderLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.lang.reflect.Modifier;
+import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import javax.swing.Box;
 
 /** The properties tool window: class, method and field tabs of attributes, over a details area. */
 public class PropertiesPanel extends ThemedJPanel
@@ -30,10 +42,7 @@ public class PropertiesPanel extends ThemedJPanel
     private final JPanel methodPanel;
     private final JPanel fieldPanel;
     private final JTextArea detailsArea;
-
-    private ClassEntryModel currentClass;
-    private MethodEntryModel currentMethod;
-    private FieldEntryModel currentField;
+    private final LatestLoad complexity = new LatestLoad();
 
     /** Builds the tabs and details area in their empty state. */
     public PropertiesPanel()
@@ -41,9 +50,6 @@ public class PropertiesPanel extends ThemedJPanel
         super(BackgroundStyle.SECONDARY, new BorderLayout());
 
         tabbedPane = new JTabbedPane(JTabbedPane.TOP);
-        tabbedPane.setBackground(JStudioTheme.getBgSecondary());
-        tabbedPane.setForeground(JStudioTheme.getTextPrimary());
-        tabbedPane.setBorder(null);
 
         classPanel = createPropertiesGrid();
         tabbedPane.addTab("Class", classPanel);
@@ -58,8 +64,6 @@ public class PropertiesPanel extends ThemedJPanel
 
         detailsArea = new JTextArea(5, 30);
         detailsArea.setEditable(false);
-        detailsArea.setBackground(JStudioTheme.getBgTertiary());
-        detailsArea.setForeground(JStudioTheme.getTextPrimary());
         detailsArea.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_CODE));
         detailsArea.setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SMALL, UIConstants.SPACING_MEDIUM, UIConstants.SPACING_SMALL, UIConstants.SPACING_MEDIUM));
 
@@ -68,21 +72,6 @@ public class PropertiesPanel extends ThemedJPanel
         add(detailsScroll, BorderLayout.SOUTH);
 
         showEmptyState();
-    }
-
-    @Override
-    protected void applyChildThemes()
-    {
-        tabbedPane.setBackground(JStudioTheme.getBgSecondary());
-        tabbedPane.setForeground(JStudioTheme.getTextPrimary());
-
-        classPanel.setBackground(JStudioTheme.getBgSecondary());
-        methodPanel.setBackground(JStudioTheme.getBgSecondary());
-        fieldPanel.setBackground(JStudioTheme.getBgSecondary());
-
-        detailsArea.setBackground(JStudioTheme.getBgTertiary());
-        detailsArea.setForeground(JStudioTheme.getTextPrimary());
-        detailsArea.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_CODE));
     }
 
     private JPanel createPropertiesGrid()
@@ -101,14 +90,10 @@ public class PropertiesPanel extends ThemedJPanel
     /**
      * Shows a class's properties and brings the class tab forward.
      *
-     * @param classEntry the class; null shows the empty state
+     * @param classEntry the class
      */
     public void showClass(ClassEntryModel classEntry)
     {
-        this.currentClass = classEntry;
-        this.currentMethod = null;
-        this.currentField = null;
-
         updateClassPanel(classEntry);
         tabbedPane.setSelectedComponent(classPanel);
     }
@@ -116,13 +101,10 @@ public class PropertiesPanel extends ThemedJPanel
     /**
      * Shows a method's properties and brings the method tab forward.
      *
-     * @param method the method; null shows the empty state
+     * @param method the method
      */
     public void showMethod(MethodEntryModel method)
     {
-        this.currentMethod = method;
-        this.currentField = null;
-
         updateMethodPanel(method);
         tabbedPane.setSelectedComponent(methodPanel);
     }
@@ -130,13 +112,10 @@ public class PropertiesPanel extends ThemedJPanel
     /**
      * Shows a field's properties and brings the field tab forward.
      *
-     * @param field the field; null shows the empty state
+     * @param field the field
      */
     public void showField(FieldEntryModel field)
     {
-        this.currentField = field;
-        this.currentMethod = null;
-
         updateFieldPanel(field);
         tabbedPane.setSelectedComponent(fieldPanel);
     }
@@ -144,55 +123,32 @@ public class PropertiesPanel extends ThemedJPanel
     private void updateClassPanel(ClassEntryModel classEntry)
     {
         classPanel.removeAll();
-
-        if (classEntry == null)
-        {
-            addProperty(classPanel, 0, "No class selected", "");
-            return;
-        }
-
+        ClassFile file = classEntry.getClassFile();
         int row = 0;
         addProperty(classPanel, row++, "Name", classEntry.getClassName());
         addProperty(classPanel, row++, "Super", classEntry.getSuperClassName());
         addProperty(classPanel, row++, "Interfaces", String.join(", ", classEntry.getInterfaceNames()));
-        addProperty(classPanel, row++, "Access", formatAccessFlags(classEntry.getClassFile().getAccess(), AccessContext.CLASS));
-        addProperty(classPanel, row++, "Version", classEntry.getClassFile().getMajorVersion() + "." + classEntry.getClassFile().getMinorVersion());
+        addProperty(classPanel, row++, "Access", describe(file.getAccess(), Modifier.classModifiers() | Modifier.INTERFACE, Map.of(AccessFlags.ACC_SYNTHETIC, "synthetic", AccessFlags.ACC_ANNOTATION, "annotation", AccessFlags.ACC_ENUM, "enum")));
+        addProperty(classPanel, row++, "Version", file.getMajorVersion() + "." + file.getMinorVersion());
         addProperty(classPanel, row++, "Methods", String.valueOf(classEntry.getMethods().size()));
         addProperty(classPanel, row++, "Fields", String.valueOf(classEntry.getFields().size()));
-        addProperty(classPanel, row++, "Const Pool", String.valueOf(classEntry.getClassFile().getConstPool().getItems().size()));
-
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.gridx = 0;
-        gbc.gridy = row;
-        gbc.weighty = 1;
-        classPanel.add(new JPanel()
-        {{
-            setBackground(JStudioTheme.getBgSecondary());
-        }}, gbc);
-
+        addProperty(classPanel, row++, "Const Pool", String.valueOf(file.getConstPool().getItems().size()));
+        addFiller(classPanel, row);
         classPanel.revalidate();
         classPanel.repaint();
-
-        String sb = "Full name: " + classEntry.getClassName().replace('/', '.') + "\n" +
-                "Internal name: " + classEntry.getClassName() + "\n";
-        detailsArea.setText(sb);
+        detailsArea.setText("Full name: " + classEntry.getClassName().replace('/', '.') + "\nInternal name: " + classEntry.getClassName() + "\n");
     }
 
     private void updateMethodPanel(MethodEntryModel method)
     {
+        complexity.cancel();
         methodPanel.removeAll();
-
-        if (method == null)
-        {
-            addProperty(methodPanel, 0, "No method selected", "");
-            return;
-        }
 
         MethodEntry entry = method.getMethodEntry();
         int row = 0;
         addProperty(methodPanel, row++, "Name", entry.getName());
         addProperty(methodPanel, row++, "Descriptor", entry.getDesc());
-        addProperty(methodPanel, row++, "Access", formatAccessFlags(entry.getAccess(), AccessContext.METHOD));
+        addProperty(methodPanel, row++, "Access", describe(entry.getAccess(), Modifier.methodModifiers(), Map.of(AccessFlags.ACC_BRIDGE, "bridge", AccessFlags.ACC_VARARGS, "varargs", AccessFlags.ACC_SYNTHETIC, "synthetic")));
 
         CodeAttribute code = entry.getCodeAttribute();
         if (code != null)
@@ -207,60 +163,53 @@ public class PropertiesPanel extends ThemedJPanel
             addProperty(methodPanel, row++, "Code", "None (abstract/native)");
         }
 
-        ComplexityMetrics metrics = method.getComplexityMetrics();
-        if (metrics != null)
+        int complexityRow = row;
+        addFiller(methodPanel, complexityRow);
+        if (code != null)
         {
-            row = addSeparator(methodPanel, row, "Complexity");
-            addProperty(methodPanel, row++, "Cyclomatic", metrics.getCyclomaticComplexity() + " (" + metrics.getComplexityRating() + ")");
-            addProperty(methodPanel, row++, "Blocks", String.valueOf(metrics.getBlockCount()));
-            addProperty(methodPanel, row++, "Branches", String.valueOf(metrics.getBranchCount()));
-            addProperty(methodPanel, row++, "Loops", String.valueOf(metrics.getLoopCount()));
-            addProperty(methodPanel, row++, "Instructions", String.valueOf(metrics.getInstructionCount()));
+            ConstPool constants = method.getOwner().getClassFile().getConstPool();
+            complexity.run(load -> new ComplexityMetrics(new SSA(constants).lift(entry)), metrics -> addComplexity(metrics, complexityRow));
         }
-
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.gridx = 0;
-        gbc.gridy = row;
-        gbc.weighty = 1;
-        methodPanel.add(new JPanel()
-        {{
-            setBackground(JStudioTheme.getBgSecondary());
-        }}, gbc);
-
         methodPanel.revalidate();
         methodPanel.repaint();
 
-        String sb = "Signature: " + entry.getName() + entry.getDesc() + "\n" +
-                "Return: " + parseReturnType(entry.getDesc()) + "\n" +
-                "Parameters: " + parseParameters(entry.getDesc()) + "\n";
-        detailsArea.setText(sb);
+        detailsArea.setText("Signature: " + entry.getName() + entry.getDesc() + "\nReturn: " + DescriptorParser.formatReturnType(entry.getDesc()) + "\nParameters: " + DescriptorParser.formatMethodParams(entry.getDesc()) + "\n");
+    }
+
+    private void addComplexity(ComplexityMetrics metrics, int firstRow)
+    {
+        methodPanel.remove(methodPanel.getComponentCount() - 1);
+        int row = addSeparator(methodPanel, firstRow, "Complexity");
+        addProperty(methodPanel, row++, "Cyclomatic", metrics.getCyclomaticComplexity() + " (" + metrics.getComplexityRating() + ")");
+        addProperty(methodPanel, row++, "Blocks", String.valueOf(metrics.getBlockCount()));
+        addProperty(methodPanel, row++, "Branches", String.valueOf(metrics.getBranchCount()));
+        addProperty(methodPanel, row++, "Loops", String.valueOf(metrics.getLoopCount()));
+        addProperty(methodPanel, row++, "Instructions", String.valueOf(metrics.getInstructionCount()));
+        addFiller(methodPanel, row);
+        methodPanel.revalidate();
+        methodPanel.repaint();
+    }
+
+    private static void addFiller(JPanel panel, int row)
+    {
+        GridBagConstraints constraints = new GridBagConstraints();
+        constraints.gridy = row;
+        constraints.weighty = 1;
+        panel.add(Box.createGlue(), constraints);
     }
 
     private void updateFieldPanel(FieldEntryModel field)
     {
         fieldPanel.removeAll();
 
-        if (field == null)
-        {
-            addProperty(fieldPanel, 0, "No field selected", "");
-            return;
-        }
-
         FieldEntry entry = field.getFieldEntry();
         int row = 0;
         addProperty(fieldPanel, row++, "Name", entry.getName());
         addProperty(fieldPanel, row++, "Descriptor", entry.getDesc());
-        addProperty(fieldPanel, row++, "Type", parseFieldType(entry.getDesc()));
-        addProperty(fieldPanel, row++, "Access", formatAccessFlags(entry.getAccess(), AccessContext.FIELD));
+        addProperty(fieldPanel, row++, "Type", DescriptorParser.formatFieldDescriptor(entry.getDesc()));
+        addProperty(fieldPanel, row++, "Access", describe(entry.getAccess(), Modifier.fieldModifiers(), Map.of(AccessFlags.ACC_SYNTHETIC, "synthetic", AccessFlags.ACC_ENUM, "enum")));
 
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.gridx = 0;
-        gbc.gridy = row;
-        gbc.weighty = 1;
-        fieldPanel.add(new JPanel()
-        {{
-            setBackground(JStudioTheme.getBgSecondary());
-        }}, gbc);
+        addFiller(fieldPanel, row);
 
         fieldPanel.revalidate();
         fieldPanel.repaint();
@@ -284,8 +233,8 @@ public class PropertiesPanel extends ThemedJPanel
         gbc.gridx = 1;
         gbc.weightx = 1;
         gbc.fill = GridBagConstraints.HORIZONTAL;
-        JLabel valueComp = new JLabel(sanitize(value));
-        valueComp.setForeground(JStudioTheme.getTextPrimary());
+        JLabel valueComp = new JLabel(VisibleText.of(value));
+        valueComp.putClientProperty("html.disable", Boolean.TRUE);
         panel.add(valueComp, gbc);
     }
 
@@ -306,152 +255,9 @@ public class PropertiesPanel extends ThemedJPanel
         return row + 1;
     }
 
-    private String sanitize(String text)
+    private static String describe(int access, int modifiers, Map<Integer, String> others)
     {
-        if (text == null) return "";
-        return text
-                .replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;");
-    }
-
-    private String formatAccessFlags(int flags, AccessContext context)
-    {
-        StringBuilder sb = new StringBuilder();
-        if ((flags & 0x0001) != 0) sb.append("public ");
-        if ((flags & 0x0002) != 0) sb.append("private ");
-        if ((flags & 0x0004) != 0) sb.append("protected ");
-        if ((flags & 0x0008) != 0) sb.append("static ");
-        if ((flags & 0x0010) != 0) sb.append("final ");
-
-        if ((flags & 0x0020) != 0)
-        {
-            if (context == AccessContext.METHOD)
-            {
-                sb.append("synchronized ");
-            }
-        }
-        if ((flags & 0x0040) != 0)
-        {
-            if (context == AccessContext.FIELD)
-            {
-                sb.append("volatile ");
-            }
-            else if (context == AccessContext.METHOD)
-            {
-                sb.append("bridge ");
-            }
-        }
-        if ((flags & 0x0080) != 0)
-        {
-            if (context == AccessContext.FIELD)
-            {
-                sb.append("transient ");
-            }
-            else if (context == AccessContext.METHOD)
-            {
-                sb.append("varargs ");
-            }
-        }
-        if ((flags & 0x0100) != 0) sb.append("native ");
-        if ((flags & 0x0200) != 0) sb.append("interface ");
-        if ((flags & 0x0400) != 0) sb.append("abstract ");
-        if ((flags & 0x0800) != 0) sb.append("strictfp ");
-        if ((flags & 0x1000) != 0) sb.append("synthetic ");
-        if ((flags & 0x2000) != 0) sb.append("annotation ");
-        if ((flags & 0x4000) != 0) sb.append("enum ");
-        return sb.toString().trim();
-    }
-
-    private enum AccessContext
-    {
-        CLASS, METHOD, FIELD
-    }
-
-    private String parseReturnType(String desc)
-    {
-        int parenClose = desc.indexOf(')');
-        if (parenClose >= 0 && parenClose < desc.length() - 1)
-        {
-            return parseType(desc.substring(parenClose + 1));
-        }
-        return "?";
-    }
-
-    private String parseParameters(String desc)
-    {
-        int parenOpen = desc.indexOf('(');
-        int parenClose = desc.indexOf(')');
-        if (parenOpen >= 0 && parenClose > parenOpen)
-        {
-            String params = desc.substring(parenOpen + 1, parenClose);
-            if (params.isEmpty()) return "none";
-            return params;
-        }
-        return "?";
-    }
-
-    private String parseFieldType(String desc)
-    {
-        return parseType(desc);
-    }
-
-    private String parseType(String desc)
-    {
-        if (desc.isEmpty()) return "void";
-        char c = desc.charAt(0);
-        switch (c)
-        {
-            case 'V':
-                return "void";
-            case 'Z':
-                return "boolean";
-            case 'B':
-                return "byte";
-            case 'C':
-                return "char";
-            case 'S':
-                return "short";
-            case 'I':
-                return "int";
-            case 'J':
-                return "long";
-            case 'F':
-                return "float";
-            case 'D':
-                return "double";
-            case '[':
-                return parseType(desc.substring(1)) + "[]";
-            case 'L':
-                int semi = desc.indexOf(';');
-                if (semi > 1)
-                {
-                    String className = desc.substring(1, semi);
-                    int lastSlash = className.lastIndexOf('/');
-                    return lastSlash >= 0 ? className.substring(lastSlash + 1) : className;
-                }
-                return desc;
-            default:
-                return desc;
-        }
-    }
-
-    /**
-     * Refresh the panel.
-     */
-    public void refresh()
-    {
-        if (currentClass != null)
-        {
-            updateClassPanel(currentClass);
-        }
-        if (currentMethod != null)
-        {
-            updateMethodPanel(currentMethod);
-        }
-        if (currentField != null)
-        {
-            updateFieldPanel(currentField);
-        }
+        Stream<String> named = others.entrySet().stream().filter(other -> (access & other.getKey()) != 0).map(Map.Entry::getValue).sorted();
+        return Stream.concat(Stream.of(Modifier.toString(access & modifiers)), named).filter(name -> !name.isEmpty()).collect(Collectors.joining(" "));
     }
 }

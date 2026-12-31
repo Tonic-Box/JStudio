@@ -1,5 +1,6 @@
 package com.tonic.plugin.context;
 
+import com.tonic.util.AccessFlags;
 import com.tonic.yabr.analysis.CodeWriter;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ConstPool;
@@ -311,7 +312,7 @@ public class ProjectApiImpl implements ProjectApi
         @Override
         public boolean isSynthetic()
         {
-            return (entry.getAccessFlags() & 0x1000) != 0;
+            return AccessFlags.isSynthetic(entry.getAccessFlags());
         }
 
         @Override

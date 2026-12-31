@@ -4,9 +4,8 @@ import com.tonic.yabr.parser.FieldEntry;
 import com.tonic.util.AccessFlags;
 import com.tonic.util.DescriptorParser;
 import lombok.Getter;
-import lombok.Setter;
 
-/** The UI-side model of one field: its parsed entry, owning class, formatted type and user notes. */
+/** The UI-side model of one field: its parsed entry, owning class and formatted type. */
 @Getter
 public class FieldEntryModel
 {
@@ -14,16 +13,8 @@ public class FieldEntryModel
     private final FieldEntry fieldEntry;
     private final ClassEntryModel owner;
 
-    @Setter
-    private boolean selected;
-    @Setter
-    private String userNotes;
-
-    private String displayType;
-    private String iconKey;
-
     /**
-     * Wraps a parsed field and formats its type for display.
+     * Wraps a parsed field.
      *
      * @param fieldEntry the parsed field
      * @param owner the model of the declaring class
@@ -32,13 +23,18 @@ public class FieldEntryModel
     {
         this.fieldEntry = fieldEntry;
         this.owner = owner;
-        buildDisplayData();
     }
 
-    private void buildDisplayData()
+    /** @return the readable name of the field's current type */
+    public String getDisplayType()
     {
-        this.displayType = DescriptorParser.formatFieldDescriptor(fieldEntry.getDesc());
-        this.iconKey = "field";
+        return DescriptorParser.formatFieldDescriptor(fieldEntry.getDesc());
+    }
+
+    /** @return the name of the icon for fields */
+    public String getIconKey()
+    {
+        return "field";
     }
 
     /**
@@ -144,6 +140,6 @@ public class FieldEntryModel
     @Override
     public String toString()
     {
-        return displayType + " " + fieldEntry.getName();
+        return getDisplayType() + " " + fieldEntry.getName();
     }
 }

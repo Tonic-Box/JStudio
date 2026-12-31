@@ -1,20 +1,19 @@
 package com.tonic.plugin.context;
 
-import com.tonic.event.EventBus;
-import com.tonic.event.events.ProjectRenamedEvent;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.FieldEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.plugin.api.RefactorApi;
-import com.tonic.yabr.renamer.Renamer;
+import com.tonic.service.ProjectRenames;
+import com.tonic.yabr.parser.MissingClassPolicy;
 import com.tonic.yabr.renamer.exception.RenameException;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
-/** The RefactorApi over YABR's Renamer, working on the project its plugin context supplies and invalidating the renamed class's decompile cache. */
+/** The RefactorApi over YABR's Renamer, working on the project its plugin context supplies. */
 public class RefactorApiImpl implements RefactorApi
 {
 
@@ -58,19 +57,12 @@ public class RefactorApiImpl implements RefactorApi
         }
         try
         {
-            new Renamer(project.getClassPool()).mapClass(oldInternal, newInternal).apply();
+            ProjectRenames.renameClass(this, project, oldInternal, newInternal, MissingClassPolicy.FAIL);
         }
         catch (RenameException e)
         {
             return fail("Rename failed: " + e.getMessage());
         }
-        project.notifyClassRenamed(oldInternal, newInternal);
-        ClassEntryModel renamed = project.getClass(newInternal);
-        if (renamed != null)
-        {
-            renamed.invalidateDecompilationCache();
-        }
-        EventBus.getInstance().post(new ProjectRenamedEvent(this, ProjectRenamedEvent.Kind.CLASS, oldInternal, newInternal, null));
         return ok("Renamed class " + dotted(oldInternal) + " -> " + dotted(newInternal) + " (all references updated).");
     }
 
@@ -85,6 +77,10 @@ public class RefactorApiImpl implements RefactorApi
         if (isBlank(className) || isBlank(name) || isBlank(newName))
         {
             return fail("Provide the class, the method name and the new name.");
+        }
+        if (name.equals(newName))
+        {
+            return fail("The new name is the same as the old name.");
         }
         String internal = normalize(className);
         ClassEntryModel cls = project.getClass(internal);
@@ -117,17 +113,16 @@ public class RefactorApiImpl implements RefactorApi
         {
             return fail("No method " + name + desc + " in " + dotted(internal) + ".");
         }
+        int renamed;
         try
         {
-            new Renamer(project.getClassPool()).mapMethod(internal, name, desc, newName).apply();
+            renamed = ProjectRenames.renameMethod(this, project, cls.getMethod(name, desc), newName, MissingClassPolicy.FAIL);
         }
         catch (RenameException e)
         {
             return fail("Rename failed: " + e.getMessage());
         }
-        cls.invalidateDecompilationCache();
-        EventBus.getInstance().post(new ProjectRenamedEvent(this, ProjectRenamedEvent.Kind.METHOD, internal, internal, name));
-        return ok("Renamed method " + name + desc + " -> " + newName + " in " + dotted(internal) + " (all call sites updated).");
+        return ok("Renamed method " + name + desc + " -> " + newName + " in " + dotted(internal) + (renamed > 1 ? " and " + (renamed - 1) + " methods it overrides or is overridden by" : "") + " (all call sites updated).");
     }
 
     @Override
@@ -141,6 +136,10 @@ public class RefactorApiImpl implements RefactorApi
         if (isBlank(className) || isBlank(name) || isBlank(newName))
         {
             return fail("Provide the class, the field name and the new name.");
+        }
+        if (name.equals(newName))
+        {
+            return fail("The new name is the same as the old name.");
         }
         String internal = normalize(className);
         ClassEntryModel cls = project.getClass(internal);
@@ -171,14 +170,12 @@ public class RefactorApiImpl implements RefactorApi
         }
         try
         {
-            new Renamer(project.getClassPool()).mapField(internal, name, desc, newName).apply();
+            ProjectRenames.renameField(this, project, cls.getField(name, desc), newName, MissingClassPolicy.FAIL);
         }
         catch (RenameException e)
         {
             return fail("Rename failed: " + e.getMessage());
         }
-        cls.invalidateDecompilationCache();
-        EventBus.getInstance().post(new ProjectRenamedEvent(this, ProjectRenamedEvent.Kind.FIELD, internal, internal, name));
         return ok("Renamed field " + name + " -> " + newName + " in " + dotted(internal) + " (all accesses updated).");
     }
 

@@ -13,7 +13,6 @@ public class TaintFlow extends SimulationFinding
     private final String sourceDescription;
     private final String sinkDescription;
     private final List<String> flowPath;
-    private final int blockId;
     private final TaintCategory category;
 
     /** The kind of sink a taint flow reaches. */
@@ -42,14 +41,12 @@ public class TaintFlow extends SimulationFinding
      */
     public TaintFlow(String className, String methodName, String methodDesc, IRInstruction sinkInstr, String sourceDescription, String sinkDescription, List<String> flowPath, TaintCategory category)
     {
-        super(className, methodName, methodDesc, FindingType.TAINTED_VALUE, getSeverityForCategory(category), offsetOf(sinkInstr));
+        super(className, methodName, methodDesc, FindingType.TAINTED_VALUE, getSeverityForCategory(category), offsetOf(sinkInstr), blockIdOf(sinkInstr));
         this.sourceDescription = sourceDescription;
         this.sinkDescription = sinkDescription;
         this.flowPath = flowPath != null
                 ? List.copyOf(flowPath)
                 : Collections.emptyList();
-        this.blockId = sinkInstr != null && sinkInstr.getBlock() != null
-                ? sinkInstr.getBlock().getId() : -1;
         this.category = category;
     }
 

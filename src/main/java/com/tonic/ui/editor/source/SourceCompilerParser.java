@@ -1,9 +1,10 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.yabr.parser.ClassFile;
-import com.tonic.yabr.parser.ClassPool;
+import com.tonic.ui.core.SwingWorkers;
+import com.tonic.util.Failures;
 import lombok.Getter;
 import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.parser.AbstractParser;
 import org.fife.ui.rsyntaxtextarea.parser.DefaultParseResult;
 import org.fife.ui.rsyntaxtextarea.parser.DefaultParserNotice;
@@ -12,35 +13,28 @@ import org.fife.ui.rsyntaxtextarea.parser.ParserNotice;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
-/** An editor parser that flags syntax errors in the edited source as the user types, and compiles it against the original class on request. */
+/** An editor parser that flags syntax errors in the edited source as the user types, checking it in the background. */
 public class SourceCompilerParser extends AbstractParser
 {
 
-    private final SourceCompiler compiler;
-    private ClassFile originalClass;
+    private final SourceCompiler compiler = new SourceCompiler();
+    private final RSyntaxTextArea textArea;
+    private String checkedSource;
+    private String sourceBeingChecked;
     @Getter
     private List<CompilationError> lastErrors = Collections.emptyList();
     @Getter
     private boolean enabled;
 
-    /** Creates the parser, disabled until enabled. */
-    public SourceCompilerParser()
-    {
-        this.compiler = new SourceCompiler();
-        this.enabled = false;
-    }
-
     /**
-     * Sets the class that edits compile against; parsing is skipped while none is set.
+     * Creates the parser, disabled until enabled.
      *
-     * @param originalClass the class being edited
+     * @param textArea the editor whose source is checked
      */
-    public void setOriginalClass(ClassFile originalClass)
+    public SourceCompilerParser(RSyntaxTextArea textArea)
     {
-        this.originalClass = originalClass;
+        this.textArea = textArea;
     }
 
     /**
@@ -87,70 +81,41 @@ public class SourceCompilerParser extends AbstractParser
     public ParseResult parse(RSyntaxDocument doc, String style)
     {
         DefaultParseResult result = new DefaultParseResult(this);
-
-        if (!enabled || originalClass == null)
+        if (!enabled)
         {
             lastErrors = Collections.emptyList();
+            checkedSource = null;
             return result;
         }
 
-        try
+        String source = textArea.getText();
+        if (source.equals(checkedSource))
         {
-            String source = doc.getText(0, doc.getLength());
-            List<CompilationError> errors = compiler.parseOnly(source);
-            lastErrors = errors;
-
-            for (CompilationError error : errors)
-            {
-                int line = Math.max(0, error.getLine() - 1);
-                DefaultParserNotice notice = new DefaultParserNotice(this, error.getMessage(), line, error.getOffset(), error.getLength());
-
-                if (error.isError())
-                {
-                    notice.setLevel(ParserNotice.Level.ERROR);
-                }
-                else
-                {
-                    notice.setLevel(ParserNotice.Level.WARNING);
-                }
-
-                result.addNotice(notice);
-            }
+            lastErrors.forEach(error -> result.addNotice(noticeOf(error)));
         }
-        catch (Exception e)
+        else if (!source.equals(sourceBeingChecked))
         {
-            lastErrors = Collections.emptyList();
+            sourceBeingChecked = source;
+            SwingWorkers.run(() -> compiler.parseOnly(source), errors -> checked(source, errors), failure -> checked(source, List.of(CompilationError.error(1, 1, 0, 1, "Parse error: " + Failures.describe(failure)))));
         }
-
         return result;
     }
 
-    /**
-     * Compiles the whole source against the original class.
-     *
-     * @param source the edited source
-     * @param classPool the pool used to resolve types
-     * @return the result; a failure when no original class is set
-     */
-    public CompilationResult compile(String source, ClassPool classPool)
+    private void checked(String source, List<CompilationError> errors)
     {
-        return compile(source, classPool, null);
+        if (source.equals(sourceBeingChecked))
+        {
+            sourceBeingChecked = null;
+            checkedSource = source;
+            lastErrors = errors;
+            textArea.forceReparsing(this);
+        }
     }
 
-    /**
-     * Compiles the source against the original class, re-lowering only the changed methods.
-     *
-     * @param source the edited source
-     * @param classPool the pool used to resolve types
-     * @param changedMethods the name plus descriptor keys of the methods to re-lower by the internal name of their class, or null for all
-     * @return the result; a failure when no original class is set
-     */
-    public CompilationResult compile(String source, ClassPool classPool, Map<String, Set<String>> changedMethods)
+    private DefaultParserNotice noticeOf(CompilationError error)
     {
-        if (originalClass == null)
-        {
-            return CompilationResult.failure(Collections.singletonList(CompilationError.error(1, 1, 0, 1, "No class file to compile against")), source, 0);
-        }
-        return compiler.compile(source, originalClass, classPool, changedMethods);
+        DefaultParserNotice notice = new DefaultParserNotice(this, error.getMessage(), Math.max(0, error.getLine() - 1), error.getOffset(), error.getLength());
+        notice.setLevel(error.isError() ? ParserNotice.Level.ERROR : ParserNotice.Level.WARNING);
+        return notice;
     }
 }

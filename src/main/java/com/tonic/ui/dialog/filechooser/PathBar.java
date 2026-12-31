@@ -1,16 +1,17 @@
 package com.tonic.ui.dialog.filechooser;
 
 import com.tonic.ui.theme.JStudioTheme;
-import lombok.Getter;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.Timer;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -23,46 +24,56 @@ import java.awt.event.MouseEvent;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** The file chooser's navigation bar: back, forward and up buttons plus clickable breadcrumbs that switch to an editable path field. */
-public class PathBar extends JPanel
+final class PathBar extends JPanel
 {
 
-    /** A callback for navigation requests. */
-    public interface NavigationListener
+    /** Hears where the user wants to go. */
+    interface NavigationListener
     {
         /**
-         * Called when the user asks to go to a directory.
+         * Called when the user picks a directory.
          *
          * @param directory the directory
+         * @param arrived is run once it could be opened, before it is shown
          */
-        void onNavigate(File directory);
+        void onNavigate(File directory, Runnable arrived);
+
+        /**
+         * Called when the user enters a path.
+         *
+         * @param path what was typed, not empty
+         */
+        void onPathTyped(String path);
     }
+
+    private static final String CRUMBS = "breadcrumb";
+    private static final String EDIT = "edit";
+    private static final int REJECTED_MILLIS = 500;
 
     private final NavigationListener listener;
 
     private final List<File> history = new ArrayList<>();
     private int historyIndex = -1;
 
-    private final JButton backButton;
-    private final JButton forwardButton;
-    private final JButton upButton;
-    private final JPanel pathContainer;
-    private final CardLayout pathCardLayout;
-    private final JPanel breadcrumbPanel;
-    private final JTextField pathTextField;
+    private final JButton backButton = createNavButton("<", "Go back", () -> goTo(historyIndex - 1));
+    private final JButton forwardButton = createNavButton(">", "Go forward", () -> goTo(historyIndex + 1));
+    private final JButton upButton = createNavButton("^", "Go up", this::goUp);
+    private final CardLayout cards = new CardLayout();
+    private final JPanel path = new JPanel(cards);
+    private final Breadcrumbs breadcrumbs = new Breadcrumbs();
+    private final JTextField pathField = new JTextField();
 
-    /** The directory shown, or null before one is set. */
-    @Getter
-    private File currentDirectory;
-    private boolean inEditMode = false;
+    private File directory;
 
     /**
      * Creates the bar with no directory shown.
      *
      * @param listener told about every navigation request
      */
-    public PathBar(NavigationListener listener)
+    PathBar(NavigationListener listener)
     {
         this.listener = listener;
 
@@ -73,78 +84,54 @@ public class PathBar extends JPanel
 
         JPanel navButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
         navButtons.setOpaque(false);
-
-        backButton = createNavButton("<", "Go back");
-        forwardButton = createNavButton(">", "Go forward");
-        upButton = createNavButton("^", "Go up");
-
-        backButton.addActionListener(e -> goBack());
-        forwardButton.addActionListener(e -> goForward());
-        upButton.addActionListener(e -> goUp());
-
         navButtons.add(backButton);
         navButtons.add(forwardButton);
         navButtons.add(upButton);
-
         add(navButtons, BorderLayout.WEST);
 
-        pathCardLayout = new CardLayout();
-        pathContainer = new JPanel(pathCardLayout);
-        pathContainer.setOpaque(false);
-
-        breadcrumbPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        breadcrumbPanel.setOpaque(false);
-        breadcrumbPanel.setCursor(Cursor.getPredefinedCursor(Cursor.TEXT_CURSOR));
-        breadcrumbPanel.addMouseListener(new MouseAdapter()
-        {
-            @Override
-            public void mouseClicked(MouseEvent e)
-            {
-                enterEditMode();
-            }
-        });
-
-        pathTextField = new JTextField();
-        pathTextField.setFont(JStudioTheme.getUIFont(12));
-        pathTextField.setBackground(JStudioTheme.getBgTertiary());
-        pathTextField.setForeground(JStudioTheme.getTextPrimary());
-        pathTextField.setCaretColor(JStudioTheme.getTextPrimary());
-        pathTextField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getAccent()), BorderFactory.createEmptyBorder(2, 6, 2, 6)));
-
-        pathTextField.addKeyListener(new KeyAdapter()
-        {
-            @Override
-            public void keyPressed(KeyEvent e)
-            {
-                if (e.getKeyCode() == KeyEvent.VK_ENTER)
-                {
-                    applyEditedPath();
-                }
-                else if (e.getKeyCode() == KeyEvent.VK_ESCAPE)
-                {
-                    exitEditMode();
-                }
-            }
-        });
-
-        pathTextField.addFocusListener(new FocusAdapter()
-        {
-            @Override
-            public void focusLost(FocusEvent e)
-            {
-                exitEditMode();
-            }
-        });
-
-        pathContainer.add(breadcrumbPanel, "breadcrumb");
-        pathContainer.add(pathTextField, "edit");
-
-        add(pathContainer, BorderLayout.CENTER);
+        setUpPathField();
+        path.setOpaque(false);
+        path.add(breadcrumbs, CRUMBS);
+        path.add(pathField, EDIT);
+        add(path, BorderLayout.CENTER);
 
         updateNavigationButtons();
     }
 
-    private JButton createNavButton(String text, String tooltip)
+    private void setUpPathField()
+    {
+        pathField.setFont(JStudioTheme.getUIFont(12));
+        pathField.setBackground(JStudioTheme.getBgTertiary());
+        pathField.setForeground(JStudioTheme.getTextPrimary());
+        pathField.setCaretColor(JStudioTheme.getTextPrimary());
+        pathField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getAccent()), BorderFactory.createEmptyBorder(2, 6, 2, 6)));
+        pathField.addActionListener(e -> enterPath());
+        pathField.addKeyListener(new KeyAdapter()
+        {
+            @Override
+            public void keyPressed(KeyEvent e)
+            {
+                if (e.getKeyCode() == KeyEvent.VK_ESCAPE)
+                {
+                    e.consume();
+                    cards.show(path, CRUMBS);
+                }
+            }
+        });
+        pathField.addFocusListener(new FocusAdapter()
+        {
+            @Override
+            public void focusLost(FocusEvent e)
+            {
+                if (!e.isTemporary())
+                {
+                    cards.show(path, CRUMBS);
+                }
+            }
+        });
+    }
+
+    private static JButton createNavButton(String text, String tooltip, Runnable action)
     {
         JButton button = new JButton(text);
         button.setToolTipText(tooltip);
@@ -155,7 +142,7 @@ public class PathBar extends JPanel
         button.setFocusPainted(false);
         button.setBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()));
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-
+        button.addActionListener(e -> action.run());
         button.addMouseListener(new MouseAdapter()
         {
             @Override
@@ -173,192 +160,57 @@ public class PathBar extends JPanel
                 button.setBackground(JStudioTheme.getBgTertiary());
             }
         });
-
         return button;
     }
 
     /**
-     * Shows a directory, adding it to the history after the current point unless it is already the current entry; ignores null and missing paths.
+     * Shows where the user is, adding it to the history after the current point unless it is there already.
      *
-     * @param directory the directory
+     * @param folder the directory
      */
-    public void setCurrentDirectory(File directory)
+    void show(Folder folder)
     {
-        if (directory == null || !directory.exists())
-        {
-            return;
-        }
-
-        this.currentDirectory = directory;
-
+        directory = folder.getDirectory();
         if (historyIndex < 0 || !directory.equals(history.get(historyIndex)))
         {
-            while (history.size() > historyIndex + 1)
-            {
-                history.remove(history.size() - 1);
-            }
+            historyIndex++;
+            history.subList(historyIndex, history.size()).clear();
             history.add(directory);
-            historyIndex = history.size() - 1;
         }
-
-        updateBreadcrumbs();
+        breadcrumbs.show(folder.getPath());
         updateNavigationButtons();
+        cards.show(path, CRUMBS);
     }
 
-    private void updateBreadcrumbs()
+    /** Swaps the breadcrumbs for a field with the path, focused and selected. */
+    void edit()
     {
-        breadcrumbPanel.removeAll();
-
-        if (currentDirectory == null)
-        {
-            breadcrumbPanel.revalidate();
-            breadcrumbPanel.repaint();
-            return;
-        }
-
-        List<File> segments = new ArrayList<>();
-        File current = currentDirectory;
-        while (current != null)
-        {
-            segments.add(0, current);
-            current = current.getParentFile();
-        }
-
-        for (int i = 0; i < segments.size(); i++)
-        {
-            File segment = segments.get(i);
-
-            if (i > 0)
-            {
-                JButton separator = createSeparator();
-                breadcrumbPanel.add(separator);
-            }
-
-            JButton crumb = createBreadcrumb(segment);
-            breadcrumbPanel.add(crumb);
-        }
-
-        breadcrumbPanel.revalidate();
-        breadcrumbPanel.repaint();
+        pathField.setText(directory != null ? directory.getPath() : "");
+        cards.show(path, EDIT);
+        pathField.requestFocusInWindow();
+        pathField.selectAll();
     }
 
-    private JButton createBreadcrumb(File segment)
+    /** Marks the typed path as one that leads nowhere, and leaves it to be corrected. */
+    void reject()
     {
-        String name = FileSystemWorker.getDisplayName(segment);
-        if (name.isEmpty())
-        {
-            name = segment.getAbsolutePath();
-        }
-
-        JButton button = new JButton(name);
-        button.setFont(JStudioTheme.getUIFont(12));
-        button.setForeground(JStudioTheme.getTextPrimary());
-        button.setBackground(JStudioTheme.getBgSecondary());
-        button.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
-        button.setFocusPainted(false);
-        button.setContentAreaFilled(false);
-        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-
-        button.addMouseListener(new MouseAdapter()
-        {
-            @Override
-            public void mouseEntered(MouseEvent e)
-            {
-                button.setForeground(JStudioTheme.getAccent());
-            }
-
-            @Override
-            public void mouseExited(MouseEvent e)
-            {
-                button.setForeground(JStudioTheme.getTextPrimary());
-            }
-        });
-
-        button.addActionListener(e ->
-        {
-            if (listener != null)
-            {
-                listener.onNavigate(segment);
-            }
-        });
-
-        return button;
+        Color error = JStudioTheme.getError();
+        pathField.setBackground(new Color(error.getRed() / 3, error.getGreen() / 6, error.getBlue() / 6));
+        Timer timer = new Timer(REJECTED_MILLIS, e -> pathField.setBackground(JStudioTheme.getBgTertiary()));
+        timer.setRepeats(false);
+        timer.start();
     }
 
-    private JButton createSeparator()
+    private void enterPath()
     {
-        JButton sep = new JButton(">");
-        sep.setFont(JStudioTheme.getUIFont(10));
-        sep.setForeground(JStudioTheme.getTextSecondary());
-        sep.setBackground(JStudioTheme.getBgSecondary());
-        sep.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
-        sep.setFocusPainted(false);
-        sep.setContentAreaFilled(false);
-        sep.setEnabled(false);
-        return sep;
-    }
-
-    /** Swaps the breadcrumbs for a path field holding the current path, focused and selected. */
-    public void enterEditMode()
-    {
-        if (inEditMode)
+        String typed = pathField.getText().trim();
+        if (typed.isEmpty())
         {
-            return;
-        }
-
-        inEditMode = true;
-        pathTextField.setText(currentDirectory != null ? currentDirectory.getAbsolutePath() : "");
-        pathCardLayout.show(pathContainer, "edit");
-        pathTextField.requestFocusInWindow();
-        pathTextField.selectAll();
-    }
-
-    private void exitEditMode()
-    {
-        if (!inEditMode)
-        {
-            return;
-        }
-
-        inEditMode = false;
-        pathCardLayout.show(pathContainer, "breadcrumb");
-    }
-
-    private void applyEditedPath()
-    {
-        String path = pathTextField.getText().trim();
-        exitEditMode();
-
-        if (path.isEmpty())
-        {
-            return;
-        }
-
-        File dir = new File(path);
-        if (dir.exists() && dir.isDirectory())
-        {
-            if (listener != null)
-            {
-                listener.onNavigate(dir);
-            }
-        }
-        else if (dir.exists() && dir.isFile())
-        {
-            File parent = dir.getParentFile();
-            if (parent != null && listener != null)
-            {
-                listener.onNavigate(parent);
-            }
+            cards.show(path, CRUMBS);
         }
         else
         {
-            Color original = pathTextField.getBackground();
-            Color errorBg = new Color(JStudioTheme.getError().getRed() / 3, JStudioTheme.getError().getGreen() / 6, JStudioTheme.getError().getBlue() / 6);
-            pathTextField.setBackground(errorBg);
-            Timer timer = new Timer(500, e -> pathTextField.setBackground(original));
-            timer.setRepeats(false);
-            timer.start();
-            enterEditMode();
+            listener.onPathTyped(typed);
         }
     }
 
@@ -366,59 +218,141 @@ public class PathBar extends JPanel
     {
         backButton.setEnabled(historyIndex > 0);
         forwardButton.setEnabled(historyIndex < history.size() - 1);
-        upButton.setEnabled(currentDirectory != null && currentDirectory.getParentFile() != null);
+        upButton.setEnabled(directory != null && directory.getParentFile() != null);
     }
 
-    /** Moves back one step in the history and asks the listener to go there; does nothing at the start. */
-    public void goBack()
+    private void goTo(int index)
     {
-        if (historyIndex > 0)
+        listener.onNavigate(history.get(index), () -> historyIndex = index);
+    }
+
+    /** Asks for the parent of the directory shown, if it has one. */
+    void goUp()
+    {
+        if (directory != null && directory.getParentFile() != null)
         {
-            historyIndex--;
-            File dir = history.get(historyIndex);
-            currentDirectory = dir;
-            updateBreadcrumbs();
-            updateNavigationButtons();
-            if (listener != null)
-            {
-                listener.onNavigate(dir);
-            }
+            goInto(directory.getParentFile());
         }
     }
 
-    /** Moves forward one step in the history and asks the listener to go there; does nothing at the end. */
-    public void goForward()
+    private void goInto(File target)
     {
-        if (historyIndex < history.size() - 1)
+        listener.onNavigate(target, () ->
         {
-            historyIndex++;
-            File dir = history.get(historyIndex);
-            currentDirectory = dir;
-            updateBreadcrumbs();
-            updateNavigationButtons();
-            if (listener != null)
-            {
-                listener.onNavigate(dir);
-            }
-        }
+        });
     }
 
-    /** Asks the listener to go to the parent of the current directory; does nothing at a root. */
-    public void goUp()
+    /** The directories on the way to the one shown. When they do not fit, the first ones give way to a button that leads to them. */
+    private final class Breadcrumbs extends JPanel
     {
-        if (currentDirectory != null)
+
+        private static final long serialVersionUID = 1L;
+        private final List<File> steps = new ArrayList<>();
+        private final JButton hidden = crumb("...", () -> goInto(steps.get(lastHidden())));
+        private int firstShown = 1;
+
+        private Breadcrumbs()
         {
-            File parent = currentDirectory.getParentFile();
-            if (parent != null && listener != null)
+            super(null);
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.TEXT_CURSOR));
+            addMouseListener(new MouseAdapter()
             {
-                listener.onNavigate(parent);
+                @Override
+                public void mouseClicked(MouseEvent e)
+                {
+                    edit();
+                }
+            });
+        }
+
+        private int lastHidden()
+        {
+            return (firstShown - 1) / 2 - 1;
+        }
+
+        private void show(Map<File, String> path)
+        {
+            removeAll();
+            steps.clear();
+            add(hidden);
+            path.forEach((step, name) ->
+            {
+                if (!steps.isEmpty())
+                {
+                    add(separator());
+                }
+                steps.add(step);
+                add(crumb(name, () -> goInto(step)));
+            });
+            revalidate();
+            repaint();
+        }
+
+        private JButton crumb(String name, Runnable action)
+        {
+            JButton button = new JButton(name);
+            button.setFont(JStudioTheme.getUIFont(12));
+            button.setForeground(JStudioTheme.getTextPrimary());
+            button.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
+            button.setFocusable(false);
+            button.setContentAreaFilled(false);
+            button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            button.addActionListener(e -> action.run());
+            button.addMouseListener(new MouseAdapter()
+            {
+                @Override
+                public void mouseEntered(MouseEvent e)
+                {
+                    button.setForeground(JStudioTheme.getAccent());
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e)
+                {
+                    button.setForeground(JStudioTheme.getTextPrimary());
+                }
+            });
+            return button;
+        }
+
+        private JLabel separator()
+        {
+            JLabel separator = new JLabel(">");
+            separator.setFont(JStudioTheme.getUIFont(10));
+            separator.setForeground(JStudioTheme.getTextSecondary());
+            separator.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+            return separator;
+        }
+
+        @Override
+        public void doLayout()
+        {
+            int count = getComponentCount();
+            firstShown = 1;
+            while (firstShown + 2 < count && widthFrom(firstShown) > getWidth())
+            {
+                firstShown += 2;
+            }
+            int x = 0;
+            for (int i = 0; i < count; i++)
+            {
+                Component component = getComponent(i);
+                boolean shown = i == 0 ? firstShown > 1 : i >= firstShown - 1;
+                int width = shown ? Math.min(component.getPreferredSize().width, Math.max(0, getWidth() - x)) : 0;
+                component.setBounds(x, 0, width, getHeight());
+                x += width;
             }
         }
-    }
 
-    /** Switches to the editable path field, as the Ctrl+L shortcut does. */
-    public void focusPathBar()
-    {
-        enterEditMode();
+        private int widthFrom(int first)
+        {
+            int width = first > 1 ? getComponent(0).getPreferredSize().width : 0;
+            for (int i = Math.max(1, first - 1); i < getComponentCount(); i++)
+            {
+                width += getComponent(i).getPreferredSize().width;
+            }
+            return width;
+        }
     }
 }

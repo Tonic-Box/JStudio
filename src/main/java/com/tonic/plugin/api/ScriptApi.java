@@ -4,20 +4,28 @@ import lombok.Getter;
 
 import java.util.List;
 
-/** Writes, lists, reads and runs JStudio Script Editor scripts from the user scripts directory; only run changes the project, and failures to run come back as results. */
+/** Writes, lists, reads and runs the user's scripts of the Script Editor; only run changes the project, and what goes wrong in a run comes back as its result. */
 public interface ScriptApi
 {
 
     /**
-     * Saves a user script, overwriting one with the same name, and posts a ScriptWrittenEvent so the Script Editor opens it.
+     * Describes the script languages and everything scripts can use, as the help of the Script Editor does.
      *
-     * @param name the script name, or null or blank for "AI Script"; characters outside letters, digits, underscore and dash become underscores in the file name
-     * @param mode ast, ir or both, or null or blank to read the script's // @mode: header, which defaults to ast
+     * @return the text, in Markdown
+     */
+    String getReference();
+
+    /**
+     * Saves a user script in place of the one with the same name, and has the Script Editor open it.
+     *
+     * @param name the script name, or null or blank for "Plugin Script"
+     * @param language jstudio or groovy, or null or blank to go by the script's // @language: comment, without which it is jstudio
      * @param content the script source, or null for an empty script
      * @return the name saved under, trimmed
+     * @throws IllegalArgumentException if there is no such language
      * @throws IllegalStateException if the script file cannot be written
      */
-    String write(String name, String mode, String content);
+    String write(String name, String language, String content);
 
     /**
      * Lists the saved user scripts.
@@ -35,43 +43,43 @@ public interface ScriptApi
     String read(String name);
 
     /**
-     * Runs a saved script, or else inline content, over part of the current project, applying its transforms; runs on the calling thread and streams each output line to the Script Console as a ScriptConsoleEvent.
+     * Runs a saved script, or else inline content, and applies the changes of its handlers to a part of the open project. The call waits for the end of the script, so it must not be made on the event dispatch thread. The output is also shown in the Script Console, where the user can stop the script. Groovy scripts can do anything a program can, so the user is shown each one and asked first.
      *
      * @param name a saved script's name, or null or blank to run content instead
      * @param content inline source, used only when name is null or blank
-     * @param mode ast, ir or both for inline content, or null to read its header; ignored for a saved script
-     * @param scope all, class or method, ignoring case; null, blank or anything else means all
+     * @param language the language of inline content, as for write; ignored for a saved script
+     * @param scope all, class or method, ignoring case; null or blank means all
      * @param className the target class for class and method scope, internal or dotted
      * @param methodName the target method's name for method scope
      * @param methodDescriptor the target method's descriptor, or null or blank to take the first method with the name
-     * @return the modification count, the captured output and whether an error was reported; an error result with no changes when there is no script, no project, or the target is not found
+     * @return how many changes were made, the output and whether an error was reported; an error result with no changes when the script could not be run
      */
-    RunResult run(String name, String content, String mode, String scope, String className, String methodName, String methodDescriptor);
+    RunResult run(String name, String content, String language, String scope, String className, String methodName, String methodDescriptor);
 
-    /** A saved script's name, mode and description. */
+    /** A saved script's name, language and description. */
     @Getter
     final class ScriptInfo
     {
         private final String name;
-        private final String mode;
+        private final String language;
         private final String description;
 
         /**
          * Creates the metadata.
          *
          * @param name the script name
-         * @param mode ast, ir or both, lowercase
+         * @param language jstudio or groovy
          * @param description the script's description
          */
-        public ScriptInfo(String name, String mode, String description)
+        public ScriptInfo(String name, String language, String description)
         {
             this.name = name;
-            this.mode = mode;
+            this.language = language;
             this.description = description;
         }
     }
 
-    /** The outcome of a script run: how many modifications it applied, its captured console output, and whether it reported an error. */
+    /** The outcome of a script run. */
     @Getter
     final class RunResult
     {
@@ -83,8 +91,8 @@ public interface ScriptApi
          * Creates a result.
          *
          * @param modifications how many changes the run applied
-         * @param output the captured console output, or the failure message
-         * @param error whether the run failed or printed an error line
+         * @param output what the script wrote, cut after a million characters, or why it could not be run
+         * @param error whether the script failed, was stopped or wrote an error
          */
         public RunResult(int modifications, String output, boolean error)
         {

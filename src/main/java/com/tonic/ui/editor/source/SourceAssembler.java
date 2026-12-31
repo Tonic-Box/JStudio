@@ -1,7 +1,7 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.yabr.analysis.source.decompile.DecompileResult;
-import com.tonic.model.ClassEntryModel;
+import com.tonic.model.ClassSource;
+import com.tonic.model.LineSpan;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -19,54 +19,46 @@ public final class SourceAssembler
     /**
      * Returns the region before the first method: package, imports, class declaration and fields.
      *
-     * @param classEntry the class whose method spans locate the first method
-     * @param source the class's decompiled source
-     * @return the header text, or the whole source when the class has no method spans
+     * @param source the class's source
+     * @return the header text, or the whole source when no method's lines are known
      */
-    public static String headerSource(ClassEntryModel classEntry, String source)
+    public static String headerSource(ClassSource source)
     {
-        String[] lines = source.split("\n", -1);
-        int firstStart = firstMethodStart(classEntry, lines.length + 1);
+        String[] lines = source.getText().split("\n", -1);
+        int firstStart = firstMethodStart(source, lines.length + 1);
         return join(lines, 1, firstStart - 1);
     }
 
     /**
      * Returns one method's source, from declaration through closing brace.
      *
-     * @param classEntry the class whose method spans locate the method
-     * @param source the class's decompiled source
+     * @param source the class's source
      * @param name the method name
      * @param desc the method descriptor
-     * @return the method's slice, or null when it has no span
+     * @return the method's slice, or null when its lines are not known
      */
-    public static String methodSource(ClassEntryModel classEntry, String source, String name, String desc)
+    public static String methodSource(ClassSource source, String name, String desc)
     {
-        Map<String, DecompileResult.MethodSpan> spans = classEntry.getMethodSpans();
-        if (spans == null)
-        {
-            return null;
-        }
-        DecompileResult.MethodSpan span = spans.get(name + desc);
+        LineSpan span = source.getLines().getMethods().get(name + desc);
         if (span == null)
         {
             return null;
         }
-        return join(source.split("\n", -1), span.getStartLine(), span.getEndLine());
+        return join(source.getText().split("\n", -1), span.getStartLine(), span.getEndLine());
     }
 
     /**
      * Reassembles the class from cleaned pieces, keeping the original lines for any missing piece and for text between members.
      *
-     * @param classEntry the class whose method spans locate each method
-     * @param source the class's decompiled source
+     * @param source the class's source
      * @param cleanedShell the replacement header region, or null to keep the original
      * @param cleanedBodiesByKey replacement method slices keyed by name plus descriptor; may be null
      * @return the reassembled source
      */
-    public static String assemble(ClassEntryModel classEntry, String source, String cleanedShell, Map<String, String> cleanedBodiesByKey)
+    public static String assemble(ClassSource source, String cleanedShell, Map<String, String> cleanedBodiesByKey)
     {
-        String[] lines = source.split("\n", -1);
-        List<Span> ordered = orderedSpans(classEntry);
+        String[] lines = source.getText().split("\n", -1);
+        List<Span> ordered = orderedSpans(source);
         int firstStart = ordered.isEmpty() ? lines.length + 1 : ordered.get(0).start;
 
         List<String> segments = new ArrayList<>();
@@ -93,34 +85,17 @@ public final class SourceAssembler
         return String.join("\n", segments);
     }
 
-    private static List<Span> orderedSpans(ClassEntryModel classEntry)
+    private static List<Span> orderedSpans(ClassSource source)
     {
         List<Span> ordered = new ArrayList<>();
-        Map<String, DecompileResult.MethodSpan> spans = classEntry.getMethodSpans();
-        if (spans != null)
-        {
-            for (Map.Entry<String, DecompileResult.MethodSpan> e : spans.entrySet())
-            {
-                ordered.add(new Span(e.getKey(), e.getValue().getStartLine(), e.getValue().getEndLine()));
-            }
-            ordered.sort(Comparator.comparingInt(a -> a.start));
-        }
+        source.getLines().getMethods().forEach((key, span) -> ordered.add(new Span(key, span.getStartLine(), span.getEndLine())));
+        ordered.sort(Comparator.comparingInt(a -> a.start));
         return ordered;
     }
 
-    private static int firstMethodStart(ClassEntryModel classEntry, int fallback)
+    private static int firstMethodStart(ClassSource source, int fallback)
     {
-        Map<String, DecompileResult.MethodSpan> spans = classEntry.getMethodSpans();
-        if (spans == null || spans.isEmpty())
-        {
-            return fallback;
-        }
-        int min = Integer.MAX_VALUE;
-        for (DecompileResult.MethodSpan span : spans.values())
-        {
-            min = Math.min(min, span.getStartLine());
-        }
-        return min;
+        return source.getLines().getMethods().values().stream().mapToInt(LineSpan::getStartLine).min().orElse(fallback);
     }
 
     private static String join(String[] lines, int from, int to)

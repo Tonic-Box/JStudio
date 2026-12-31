@@ -11,54 +11,28 @@ import java.util.List;
 public class ASTTreeModel extends DefaultTreeModel
 {
 
-    private final DefaultMutableTreeNode rootNode;
-
-    /** Creates an empty model with a root labelled AST. */
-    public ASTTreeModel()
-    {
-        super(new DefaultMutableTreeNode("AST"));
-        this.rootNode = (DefaultMutableTreeNode) getRoot();
-    }
-
     /**
-     * Replaces the tree with one node per method and reloads it.
+     * Creates the tree with one node per method.
      *
      * @param className the label for the root
      * @param methods the methods to show, in order
      */
-    public void loadClass(String className, List<MethodASTEntry> methods)
+    public ASTTreeModel(String className, List<MethodASTEntry> methods)
     {
-        rootNode.removeAllChildren();
-        rootNode.setUserObject(className);
+        super(createRoot(className, methods));
+    }
 
+    private static DefaultMutableTreeNode createRoot(String className, List<MethodASTEntry> methods)
+    {
+        DefaultMutableTreeNode root = new DefaultMutableTreeNode(className);
         for (MethodASTEntry entry : methods)
         {
-            MethodRootNode methodNode = new MethodRootNode(entry.method(), entry.body());
-            rootNode.add(methodNode);
+            root.add(new MethodRootNode(entry.method(), entry.body()));
         }
-
-        reload();
+        return root;
     }
 
-    /** Removes every method and resets the root label to AST. */
-    public void clear()
-    {
-        rootNode.removeAllChildren();
-        rootNode.setUserObject("AST");
-        reload();
-    }
-
-    /**
-     * Counts the method nodes under the root.
-     *
-     * @return the number of methods loaded
-     */
-    public int getMethodCount()
-    {
-        return rootNode.getChildCount();
-    }
-
-    /** A method paired with its recovered body, the input to loadClass. */
+    /** A method paired with its recovered body, the input to the tree. */
     public static class MethodASTEntry
     {
         private final MethodEntry method;

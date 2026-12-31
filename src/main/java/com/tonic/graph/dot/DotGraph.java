@@ -90,14 +90,12 @@ public final class DotGraph
         }
     }
 
-    private final boolean directed;
     private final Rankdir rankdir;
     private final List<Node> nodes;
     private final List<Edge> edges;
 
-    DotGraph(boolean directed, Rankdir rankdir, List<Node> nodes, List<Edge> edges)
+    DotGraph(Rankdir rankdir, List<Node> nodes, List<Edge> edges)
     {
-        this.directed = directed;
         this.rankdir = rankdir;
         this.nodes = nodes;
         this.edges = edges;

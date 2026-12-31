@@ -7,14 +7,18 @@ import com.tonic.yabr.analysis.instruction.PutFieldInstruction;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.yabr.parser.ClassFile;
+import com.tonic.yabr.parser.ClassPool;
+import com.tonic.yabr.parser.FieldEntry;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.yabr.parser.attribute.CodeAttribute;
 import lombok.AccessLevel;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /** Removes selected dead classes, methods and fields from a project, first patching stores to write-only fields into same-size pops. */
 public final class DeadCodeRemover
@@ -30,38 +34,22 @@ public final class DeadCodeRemover
     {
     }
 
-    /** Outcome of an apply: counts plus the classes mutated (caches to invalidate) and fully removed. */
+    /** How many classes, methods and fields were removed. */
     @Getter
+    @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
     public static final class Result
     {
         private final int classesRemoved;
         private final int methodsRemoved;
         private final int fieldsRemoved;
-        @Getter(AccessLevel.NONE)
-        private final Set<String> touchedClasses;
-        /**
-         * -- GETTER --
-         * Internal names of classes removed entirely.
-         */
-        private final Set<String> removedClasses;
-
-        Result(int classesRemoved, int methodsRemoved, int fieldsRemoved, Set<String> touchedClasses, Set<String> removedClasses)
-        {
-            this.classesRemoved = classesRemoved;
-            this.methodsRemoved = methodsRemoved;
-            this.fieldsRemoved = fieldsRemoved;
-            this.touchedClasses = touchedClasses;
-            this.removedClasses = removedClasses;
-        }
-
     }
 
     /**
-     * Removes the given items: patches writers of write-only fields, drops methods and fields, then whole classes, and invalidates decompilation of touched classes.
+     * Removes the given items: patches writers of write-only fields, drops methods and fields, then whole classes. To be run inside a project edit.
      *
      * @param project the project to modify
      * @param items the dead items to remove
-     * @return the removal counts and the touched and removed classes
+     * @return the removal counts
      */
     public static Result apply(ProjectModel project, List<DeadItem> items)
     {
@@ -74,7 +62,7 @@ public final class DeadCodeRemover
                 for (MethodReference writer : item.getWriters())
                 {
                     ClassFile cf = classFile(project, writer.getOwner());
-                    if (cf != null && patchWriter(cf, writer, item.getOwner(), item.getName(), item.getDesc()))
+                    if (cf != null && patchWriter(project.getClassPool(), cf, writer, item))
                     {
                         touched.add(writer.getOwner());
                     }
@@ -103,30 +91,14 @@ public final class DeadCodeRemover
             }
         }
 
-        int classes = 0;
-        Set<String> removed = new LinkedHashSet<>();
-        for (DeadItem item : items)
-        {
-            if (item.getKind() == DeadItem.Kind.CLASS && project.removeClass(item.getOwner()))
-            {
-                classes++;
-                removed.add(item.getOwner());
-            }
-        }
-
+        List<String> gone = items.stream().filter(item -> item.getKind() == DeadItem.Kind.CLASS).map(DeadItem::getOwner).collect(Collectors.toList());
+        Set<String> removed = project.removeClasses(gone);
         touched.removeAll(removed);
-        for (String owner : touched)
-        {
-            ClassEntryModel entry = project.getClass(owner);
-            if (entry != null)
-            {
-                entry.invalidateDecompilationCache();
-            }
-        }
-        return new Result(classes, methods, fields, touched, removed);
+        touched.forEach(owner -> project.getClass(owner).bytecodeChanged());
+        return new Result(removed.size(), methods, fields);
     }
 
-    private static boolean patchWriter(ClassFile cf, MethodReference writer, String fOwner, String fName, String fDesc)
+    private static boolean patchWriter(ClassPool pool, ClassFile cf, MethodReference writer, DeadItem field)
     {
         MethodEntry method = findMethod(cf, writer.getName(), writer.getDescriptor());
         if (method == null || method.getCodeAttribute() == null)
@@ -136,7 +108,7 @@ public final class DeadCodeRemover
         CodeAttribute code = method.getCodeAttribute();
         byte[] bytes = code.getCode();
         List<Instruction> instructions = InstructionFactory.parse(bytes, cf.getConstPool());
-        boolean cat2 = fDesc.equals("J") || fDesc.equals("D");
+        boolean cat2 = field.getDesc().equals("J") || field.getDesc().equals("D");
         boolean changed = false;
         for (Instruction ins : instructions)
         {
@@ -145,8 +117,8 @@ public final class DeadCodeRemover
                 continue;
             }
             PutFieldInstruction put = (PutFieldInstruction) ins;
-            if (!fOwner.equals(put.getOwnerClass()) || !fName.equals(put.getFieldName())
-                    || !fDesc.equals(put.getFieldDescriptor()) || ins.getLength() != 3)
+            FieldEntry stored = field.getName().equals(put.getFieldName()) ? pool.findField(put.getOwnerClass(), put.getFieldName(), put.getFieldDescriptor()) : null;
+            if (stored == null || !stored.getOwnerName().equals(field.getOwner()) || !stored.getDesc().equals(field.getDesc()))
             {
                 continue;
             }

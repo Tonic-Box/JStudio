@@ -1,134 +1,48 @@
 package com.tonic.ui.bottom;
 
+import com.tonic.ui.command.Command;
+import com.tonic.ui.command.CommandList;
+import com.tonic.ui.command.KeyNames;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.JStudioTheme;
-import com.tonic.ui.theme.Theme;
+import com.tonic.ui.theme.ThemeStyles;
 
-import javax.swing.*;
-import java.awt.*;
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import java.awt.FlowLayout;
 
-/** The strip of buttons along the bottom of the main window that open the console, history, bookmarks and comments views. */
+/** The strip of buttons along the bottom of the main window that open the tabs of the bottom dock. */
 public class BottomToolbar extends ThemedJPanel
 {
 
-    private final JButton consoleButton;
-    private final JButton bookmarksButton;
-    private final JButton commentsButton;
-    private final JButton historyButton;
+    private static final int ICON_SIZE = 12;
 
-    private Runnable onConsoleClicked;
-    private Runnable onBookmarksClicked;
-    private Runnable onCommentsClicked;
-    private Runnable onLocalHistoryClicked;
-
-    /** Creates the toolbar with its four buttons; each does nothing until its callback is set. */
+    /** Creates the strip without buttons. */
     public BottomToolbar()
     {
         super(BackgroundStyle.SECONDARY, new FlowLayout(FlowLayout.RIGHT, 4, 2));
         setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, JStudioTheme.getBorder()));
-
-        consoleButton = createButton("Console", "console");
-        consoleButton.addActionListener(e ->
-        {
-            if (onConsoleClicked != null) onConsoleClicked.run();
-        });
-        add(consoleButton);
-
-        historyButton = createButton("History", "undo");
-        historyButton.addActionListener(e ->
-        {
-            if (onLocalHistoryClicked != null) onLocalHistoryClicked.run();
-        });
-        add(historyButton);
-
-        bookmarksButton = createButton("Bookmarks", "bookmark");
-        bookmarksButton.addActionListener(e ->
-        {
-            if (onBookmarksClicked != null) onBookmarksClicked.run();
-        });
-        add(bookmarksButton);
-
-        commentsButton = createButton("Comments", "comment");
-        commentsButton.addActionListener(e ->
-        {
-            if (onCommentsClicked != null) onCommentsClicked.run();
-        });
-        add(commentsButton);
-    }
-
-    private JButton createButton(String text, String iconName)
-    {
-        JButton button = new JButton(text, Icons.getIcon(iconName, 12));
-        button.setBackground(JStudioTheme.getBgTertiary());
-        button.setForeground(JStudioTheme.getTextPrimary());
-        button.setFocusable(false);
-        button.setFont(JStudioTheme.getUIFont(11));
-        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(2, 6, 2, 6)));
-        return button;
     }
 
     /**
-     * Sets what the Console button runs.
+     * Adds buttons for commands to the right of the others.
      *
-     * @param callback the action to run on click, or null for none
+     * @param commands runs them
+     * @param several the commands
      */
-    public void setOnConsoleClicked(Runnable callback)
+    public void addButtons(CommandList commands, Command... several)
     {
-        this.onConsoleClicked = callback;
-    }
-
-    /**
-     * Sets what the Bookmarks button runs.
-     *
-     * @param callback the action to run on click, or null for none
-     */
-    public void setOnBookmarksClicked(Runnable callback)
-    {
-        this.onBookmarksClicked = callback;
-    }
-
-    /**
-     * Sets what the Comments button runs.
-     *
-     * @param callback the action to run on click, or null for none
-     */
-    public void setOnCommentsClicked(Runnable callback)
-    {
-        this.onCommentsClicked = callback;
-    }
-
-    /**
-     * Sets what the History button runs.
-     *
-     * @param callback the action to run on click, or null for none
-     */
-    public void setOnLocalHistoryClicked(Runnable callback)
-    {
-        this.onLocalHistoryClicked = callback;
-    }
-
-    @Override
-    public void onThemeChanged(Theme newTheme)
-    {
-        SwingUtilities.invokeLater(this::applyThemeToComponents);
-    }
-
-    private void applyThemeToComponents()
-    {
-        setBackground(JStudioTheme.getBgSecondary());
-        setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, JStudioTheme.getBorder()));
-
-        applyButtonTheme(consoleButton);
-        applyButtonTheme(bookmarksButton);
-        applyButtonTheme(commentsButton);
-        applyButtonTheme(historyButton);
-    }
-
-    private void applyButtonTheme(JButton button)
-    {
-        button.setBackground(JStudioTheme.getBgTertiary());
-        button.setForeground(JStudioTheme.getTextPrimary());
-        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(2, 6, 2, 6)));
+        for (Command command : several)
+        {
+            JButton button = new JButton(command.getName(), Icons.getIcon(command.getIcon(), ICON_SIZE));
+            button.setToolTipText(command.getKey() == null ? null : KeyNames.of(command.getKey()));
+            button.setFocusable(false);
+            button.setFont(JStudioTheme.getUIFont(11));
+            button.addActionListener(event -> commands.run(command));
+            button.setBackground(JStudioTheme.getBgTertiary());
+            button.setBorder(ThemeStyles.themedInputBorder(2, 6, 2, 6));
+            add(button);
+        }
     }
 }

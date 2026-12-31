@@ -1,6 +1,6 @@
 package com.tonic.plugin.api;
 
-/** A JStudio plugin: the CLI calls init, then execute, then dispose, while the GUI calls init and dispose and runs only plugins that also implement UiPlugin. */
+/** A JStudio plugin: a headless run calls init, then execute, or what stands for it in analyzers and transformers, then dispose, while the GUI calls init and dispose and runs only plugins that also implement UiPlugin. */
 public interface Plugin
 {
 
@@ -20,7 +20,7 @@ public interface Plugin
     {
     }
 
-    /** Runs the plugin's work; called by the CLI after init, never by the GUI. */
+    /** Runs the plugin's work; called in a headless run after init, never by the GUI. A throw marks the run as failed. */
     void execute();
 
     /** Releases the plugin's resources; called last, and in the GUI also when the plugin is disabled or reloaded. Does nothing by default. */

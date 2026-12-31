@@ -3,6 +3,8 @@ package com.tonic.ui.analysis;
 import com.tonic.yabr.analysis.xref.Xref;
 import com.tonic.yabr.analysis.xref.XrefType;
 import com.tonic.service.XrefQueryService;
+import com.tonic.ui.core.component.BigTree;
+import com.tonic.ui.core.component.LatestLoad;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.editor.EditorPanel;
 import com.tonic.event.EventBus;
@@ -12,9 +14,7 @@ import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.ui.theme.JStudioTheme;
-import com.tonic.ui.theme.Theme;
-import com.tonic.ui.theme.ThemeChangeListener;
-import lombok.Getter;
+import com.tonic.util.Failures;
 import lombok.Setter;
 
 import javax.swing.*;
@@ -29,7 +29,7 @@ import java.util.*;
 import java.util.List;
 
 /** The find-usages results tree, grouped by reference type; double-clicking a usage navigates to it. */
-public class FindUsagesResultsPanel extends ThemedJPanel implements ThemeChangeListener
+public class FindUsagesResultsPanel extends ThemedJPanel
 {
 
     @Setter
@@ -38,14 +38,11 @@ public class FindUsagesResultsPanel extends ThemedJPanel implements ThemeChangeL
     @Setter
     private EditorPanel editorPanel;
 
-    private final JTree resultsTree;
+    private final BigTree resultsTree;
     private final DefaultMutableTreeNode rootNode;
     private final DefaultTreeModel treeModel;
     private final JLabel statusLabel;
-    private final JScrollPane scrollPane;
-
-    @Getter
-    private String tabTitle = "Find Usages";
+    private final LatestLoad search = new LatestLoad();
 
     /** Builds the empty results tree and status line. */
     public FindUsagesResultsPanel()
@@ -54,9 +51,8 @@ public class FindUsagesResultsPanel extends ThemedJPanel implements ThemeChangeL
 
         rootNode = new DefaultMutableTreeNode("Usages");
         treeModel = new DefaultTreeModel(rootNode);
-        resultsTree = new JTree(treeModel);
+        resultsTree = new BigTree(treeModel);
         resultsTree.setBackground(JStudioTheme.getBgTertiary());
-        resultsTree.setForeground(JStudioTheme.getTextPrimary());
         resultsTree.setFont(JStudioTheme.getCodeFont(11));
         resultsTree.setRootVisible(false);
         resultsTree.setShowsRootHandles(true);
@@ -74,9 +70,8 @@ public class FindUsagesResultsPanel extends ThemedJPanel implements ThemeChangeL
             }
         });
 
-        scrollPane = new JScrollPane(resultsTree);
-        scrollPane.setBorder(null);
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgTertiary());
+        JScrollPane scrollPane = new JScrollPane(resultsTree);
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
         add(scrollPane, BorderLayout.CENTER);
 
         JPanel statusPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
@@ -92,14 +87,12 @@ public class FindUsagesResultsPanel extends ThemedJPanel implements ThemeChangeL
     }
 
     /**
-     * Retitles the panel and queries the xref database in the background for usages of the event's target.
+     * Queries the xref database in the background for usages of the event's target.
      *
      * @param event the find-usages request naming the target
      */
     public void showUsages(FindUsagesEvent event)
     {
-        this.tabTitle = event.getTargetDisplay();
-
         if (project == null || project.getClassPool() == null)
         {
             statusLabel.setText("No project loaded.");
@@ -112,48 +105,15 @@ public class FindUsagesResultsPanel extends ThemedJPanel implements ThemeChangeL
         rootNode.removeAllChildren();
         treeModel.reload();
 
-        SwingWorker<Map<XrefType, List<Xref>>, String> worker = new SwingWorker<>()
+        ProjectModel searched = project;
+        search.run(load -> groupByType(XrefQueryService.getUsages(searched, searched.xrefDatabase(), event.getTargetType(), event.getClassName(), event.getMemberName(), event.getMemberDescriptor())), grouped ->
         {
-            @Override
-            protected Map<XrefType, List<Xref>> doInBackground()
-            {
-                XrefQueryService.ensureDatabase(project);
-                publish("Querying database...");
-                List<Xref> results = XrefQueryService.getUsages(project, event.getTargetType(), event.getClassName(), event.getMemberName(), event.getMemberDescriptor());
-                return groupByType(results);
-            }
-
-            @Override
-            protected void process(List<String> chunks)
-            {
-                if (!chunks.isEmpty())
-                {
-                    statusLabel.setText(chunks.get(chunks.size() - 1));
-                }
-            }
-
-            @Override
-            protected void done()
-            {
-                try
-                {
-                    Map<XrefType, List<Xref>> grouped = get();
-                    buildResultsTree(grouped);
-                    treeModel.reload();
-                    expandAll();
-
-                    int totalUsages = grouped.values().stream().mapToInt(List::size).sum();
-                    int typeCount = grouped.size();
-                    statusLabel.setText("Found " + totalUsages + " usages in " + typeCount + " categories. Double-click to navigate.");
-                }
-                catch (Exception e)
-                {
-                    statusLabel.setText("Error: " + e.getMessage());
-                }
-            }
-        };
-
-        worker.execute();
+            buildResultsTree(grouped);
+            treeModel.reload();
+            resultsTree.expandAll();
+            int usages = grouped.values().stream().mapToInt(List::size).sum();
+            statusLabel.setText(String.format("Found %,d usages in %d categories. Double-click to navigate.", usages, grouped.size()));
+        }, failure -> statusLabel.setText("Error: " + Failures.describe(failure)));
         setVisible(true);
     }
 
@@ -176,12 +136,12 @@ public class FindUsagesResultsPanel extends ThemedJPanel implements ThemeChangeL
             XrefType type = entry.getKey();
             List<Xref> xrefs = entry.getValue();
 
-            DefaultMutableTreeNode typeNode = new DefaultMutableTreeNode(new UsageNode(type.getDisplayName() + " (" + xrefs.size() + ")", null, type));
+            DefaultMutableTreeNode typeNode = new DefaultMutableTreeNode(new UsageNode(type.getDisplayName() + " (" + xrefs.size() + ")", null));
 
             for (Xref xref : xrefs)
             {
                 String label = xref.getSourceDisplay();
-                typeNode.add(new DefaultMutableTreeNode(new UsageNode(label, xref, type)));
+                typeNode.add(new DefaultMutableTreeNode(new UsageNode(label, xref)));
             }
 
             rootNode.add(typeNode);
@@ -198,14 +158,6 @@ public class FindUsagesResultsPanel extends ThemedJPanel implements ThemeChangeL
         String simple = sep >= 0 ? className.substring(sep + 1) : className;
         int dollar = simple.lastIndexOf('$');
         return dollar >= 0 ? simple.substring(dollar + 1) : simple;
-    }
-
-    private void expandAll()
-    {
-        for (int i = 0; i < resultsTree.getRowCount(); i++)
-        {
-            resultsTree.expandRow(i);
-        }
     }
 
     private void navigateToSelection()
@@ -255,31 +207,15 @@ public class FindUsagesResultsPanel extends ThemedJPanel implements ThemeChangeL
         }
     }
 
-    @Override
-    public void onThemeChanged(Theme newTheme)
-    {
-        SwingUtilities.invokeLater(this::applyThemeToComponents);
-    }
-
-    private void applyThemeToComponents()
-    {
-        resultsTree.setBackground(JStudioTheme.getBgTertiary());
-        resultsTree.setForeground(JStudioTheme.getTextPrimary());
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgTertiary());
-        statusLabel.setForeground(JStudioTheme.getTextSecondary());
-    }
-
     private static class UsageNode
     {
         final String label;
         final Xref xref;
-        final XrefType type;
 
-        UsageNode(String label, Xref xref, XrefType type)
+        UsageNode(String label, Xref xref)
         {
             this.label = label;
             this.xref = xref;
-            this.type = type;
         }
 
         @Override

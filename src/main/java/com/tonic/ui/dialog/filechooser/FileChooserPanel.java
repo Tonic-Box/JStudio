@@ -1,10 +1,13 @@
 package com.tonic.ui.dialog.filechooser;
 
+import com.tonic.ui.core.component.Load;
+import com.tonic.ui.core.component.LoadingOverlay;
 import com.tonic.ui.core.component.ThemedJPanel;
+import com.tonic.ui.core.component.Typing;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.ui.theme.JStudioTheme;
 import com.tonic.ui.util.QuickAccessManager;
-import lombok.Getter;
+import com.tonic.util.Failures;
 
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
@@ -15,222 +18,157 @@ import javax.swing.JPanel;
 import javax.swing.JSplitPane;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
-import javax.swing.SwingUtilities;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.event.ActionEvent;
-import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
-/** The body of the file chooser: path bar, quick access list, file list, file name field, filter combo and action buttons. */
-public class FileChooserPanel extends ThemedJPanel
+/** The body of the file chooser: path bar, quick access list, file list, file name field, filter combo and action buttons. The disk is only touched off the event thread. */
+final class FileChooserPanel extends ThemedJPanel
 {
 
-    /** A callback for the chooser being approved or cancelled. */
-    public interface FileChooserListener
+    private static final long serialVersionUID = 1L;
+
+    private final transient FileChooserRequest request;
+    private final FileChooserMode mode;
+    private final transient Consumer<List<File>> chosen;
+    private final transient Runnable cancelled;
+
+    private final PathBar pathBar = new PathBar(new PathBar.NavigationListener()
     {
-        /**
-         * Called when the user approves a selection.
-         *
-         * @param files the chosen files, never empty
-         */
-        void onFilesSelected(List<File> files);
+        @Override
+        public void onNavigate(File directory, Runnable arrived)
+        {
+            goTo(directory, arrived);
+        }
 
-        /** Called when the user cancels. */
-        void onCancelled();
-    }
-
-    private FileChooserMode mode = FileChooserMode.OPEN_FILE;
-    private FileChooserListener listener;
-    /** The directory being shown, or null before the first navigation. */
-    @Getter
-    private File currentDirectory;
-
-    private final PathBar pathBar;
-    private final QuickAccessPanel quickAccessPanel;
-    private final FileListPanel fileListPanel;
-    private final FileFilterComboBox filterComboBox;
-
-    private final JTextField fileNameField;
+        @Override
+        public void onPathTyped(String path)
+        {
+            goToTyped(path);
+        }
+    });
+    private final FileListPanel fileList;
+    private final LoadingOverlay overlay = new LoadingOverlay();
+    private final FileFilterComboBox filterCombo;
+    private final JTextField nameField = new JTextField();
     private final JButton actionButton;
-    private final JButton cancelButton;
 
-    private int navigation;
-    private ExtensionFileFilter currentFilter;
+    private transient Folder folder;
 
-    /** Creates the panel in open-file mode with no directory shown. */
-    public FileChooserPanel()
+    /**
+     * Creates the panel with no directory shown.
+     *
+     * @param request what is asked for
+     * @param chosen receives the answer, never empty
+     * @param cancelled is run when the user cancels
+     */
+    FileChooserPanel(FileChooserRequest request, Consumer<List<File>> chosen, Runnable cancelled)
     {
         super(BackgroundStyle.PRIMARY, new BorderLayout());
+        this.request = request;
+        this.mode = request.getMode();
+        this.chosen = chosen;
+        this.cancelled = cancelled;
+
+        fileList = new FileListPanel(request.isSeveral(), isWriting(), new ListActions());
+        filterCombo = new FileFilterComboBox(request.getFilter());
+        filterCombo.addActionListener(e -> showEntries());
+        filterCombo.setVisible(mode != FileChooserMode.SELECT_DIRECTORY);
+        actionButton = createButton(mode == FileChooserMode.SAVE_FILE ? "Save" : mode == FileChooserMode.SELECT_DIRECTORY ? "Select" : "Open", JStudioTheme.getAccent(), JStudioTheme.getAccent().brighter());
+        actionButton.addActionListener(e -> choose());
+
         setPreferredSize(new Dimension(800, 500));
-
-        pathBar = new PathBar(this::navigateTo);
-        quickAccessPanel = new QuickAccessPanel(this::navigateTo);
-        fileListPanel = new FileListPanel();
-        filterComboBox = new FileFilterComboBox();
-
-        fileListPanel.setFileListListener(new FileListPanel.FileListListener()
-        {
-            @Override
-            public void onFileDoubleClicked(File file)
-            {
-                handleFileDoubleClicked(file);
-            }
-
-            @Override
-            public void onSelectionChanged(List<File> selectedFiles)
-            {
-                handleSelectionChanged(selectedFiles);
-            }
-
-            @Override
-            public void onDirectoryEntered(File directory)
-            {
-                navigateTo(directory);
-            }
-
-            @Override
-            public void onNewFolderRequested()
-            {
-                createNewFolder();
-            }
-        });
-
-        filterComboBox.setFilterChangeListener(filter ->
-        {
-            currentFilter = filter;
-            refreshFileList();
-        });
-
-        fileNameField = new JTextField();
-        actionButton = createStyledButton("Open");
-        cancelButton = createStyledButton("Cancel");
-
-        setupLayout();
-        setupKeyboardShortcuts();
-    }
-
-    private void setupLayout()
-    {
         add(pathBar, BorderLayout.NORTH);
+        add(createCenter(), BorderLayout.CENTER);
+        add(createBottom(), BorderLayout.SOUTH);
+        addShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_L, KeyEvent.CTRL_DOWN_MASK), pathBar::edit);
+        addShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), cancelled);
+        if (isWriting())
+        {
+            addShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_N, KeyEvent.CTRL_DOWN_MASK), this::createFolder);
+        }
 
-        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
-        splitPane.setLeftComponent(quickAccessPanel);
-        splitPane.setRightComponent(fileListPanel);
-        splitPane.setDividerLocation(180);
-        splitPane.setDividerSize(4);
-        splitPane.setBorder(null);
-        splitPane.setBackground(JStudioTheme.getBorder());
-
-        add(splitPane, BorderLayout.CENTER);
-
-        JPanel bottomPanel = createBottomPanel();
-        add(bottomPanel, BorderLayout.SOUTH);
+        nameField.setText(request.getFileName());
+        updateAction();
     }
 
-    private JPanel createBottomPanel()
+    private boolean isWriting()
     {
-        JPanel panel = new JPanel(new BorderLayout(8, 8));
-        panel.setBackground(JStudioTheme.getBgSecondary());
-        panel.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(12, 12, 12, 12)));
+        return mode == FileChooserMode.SAVE_FILE || mode == FileChooserMode.SELECT_DIRECTORY;
+    }
 
-        JPanel nameRow = new JPanel(new BorderLayout(8, 0));
-        nameRow.setOpaque(false);
+    private JSplitPane createCenter()
+    {
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new QuickAccessPanel(this::goTo), overlay.over(fileList));
+        split.setDividerLocation(180);
+        split.setDividerSize(4);
+        split.setBorder(null);
+        split.setBackground(JStudioTheme.getBorder());
+        return split;
+    }
 
-        JLabel nameLabel = new JLabel("File name:");
+    private JPanel createBottom()
+    {
+        JLabel nameLabel = new JLabel(mode == FileChooserMode.SELECT_DIRECTORY ? "Folder:" : "File name:");
         nameLabel.setForeground(JStudioTheme.getTextPrimary());
         nameLabel.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_NORMAL));
         nameLabel.setPreferredSize(new Dimension(70, 24));
 
-        fileNameField.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_NORMAL));
-        fileNameField.setBackground(JStudioTheme.getBgTertiary());
-        fileNameField.setForeground(JStudioTheme.getTextPrimary());
-        fileNameField.setCaretColor(JStudioTheme.getTextPrimary());
-        fileNameField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(4, 8, 4, 8)));
+        nameField.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_NORMAL));
+        nameField.setBackground(JStudioTheme.getBgTertiary());
+        nameField.setForeground(JStudioTheme.getTextPrimary());
+        nameField.setCaretColor(JStudioTheme.getTextPrimary());
+        nameField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(4, 8, 4, 8)));
+        nameField.addActionListener(e -> choose());
+        Typing.onTyped(nameField, this::updateAction);
 
-        fileNameField.getDocument().addDocumentListener(new DocumentListener()
-        {
-            @Override
-            public void insertUpdate(DocumentEvent e)
-            {
-                validateFileName();
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent e)
-            {
-                validateFileName();
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent e)
-            {
-                validateFileName();
-            }
-        });
-
-        fileNameField.addKeyListener(new KeyAdapter()
-        {
-            @Override
-            public void keyPressed(KeyEvent e)
-            {
-                if (e.getKeyCode() == KeyEvent.VK_ENTER)
-                {
-                    handleActionButton();
-                }
-            }
-        });
-
+        JPanel nameRow = new JPanel(new BorderLayout(8, 0));
+        nameRow.setOpaque(false);
         nameRow.add(nameLabel, BorderLayout.WEST);
-        nameRow.add(fileNameField, BorderLayout.CENTER);
-        nameRow.add(filterComboBox, BorderLayout.EAST);
+        nameRow.add(nameField, BorderLayout.CENTER);
+        nameRow.add(filterCombo, BorderLayout.EAST);
 
-        panel.add(nameRow, BorderLayout.CENTER);
+        JButton cancelButton = createButton("Cancel", JStudioTheme.getBgTertiary(), JStudioTheme.getHover());
+        cancelButton.setBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()));
+        cancelButton.addActionListener(e -> cancelled.run());
 
         JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         buttonRow.setOpaque(false);
-
-        actionButton.addActionListener(e -> handleActionButton());
-        cancelButton.addActionListener(e -> handleCancelButton());
-
         buttonRow.add(actionButton);
         buttonRow.add(cancelButton);
 
+        JPanel panel = new JPanel(new BorderLayout(8, 8));
+        panel.setBackground(JStudioTheme.getBgSecondary());
+        panel.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(12, 12, 12, 12)));
+        panel.add(nameRow, BorderLayout.CENTER);
         panel.add(buttonRow, BorderLayout.SOUTH);
-
         return panel;
     }
 
-    private JButton createStyledButton(String text)
+    private static JButton createButton(String text, Color color, Color hovered)
     {
         JButton button = new JButton(text);
         button.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_NORMAL));
         button.setPreferredSize(new Dimension(90, 28));
         button.setFocusPainted(false);
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-
-        if (text.equals("Cancel"))
-        {
-            button.setBackground(JStudioTheme.getBgTertiary());
-            button.setForeground(JStudioTheme.getTextPrimary());
-            button.setBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()));
-        }
-        else
-        {
-            button.setBackground(JStudioTheme.getAccent());
-            button.setForeground(JStudioTheme.getTextPrimary());
-            button.setBorder(BorderFactory.createEmptyBorder(4, 12, 4, 12));
-        }
-
+        button.setBackground(color);
+        button.setForeground(JStudioTheme.getTextPrimary());
+        button.setBorder(BorderFactory.createEmptyBorder(4, 12, 4, 12));
         button.addMouseListener(new MouseAdapter()
         {
             @Override
@@ -238,496 +176,312 @@ public class FileChooserPanel extends ThemedJPanel
             {
                 if (button.isEnabled())
                 {
-                    button.setBackground(text.equals("Cancel") ? JStudioTheme.getHover() : JStudioTheme.getAccent().brighter());
+                    button.setBackground(hovered);
                 }
             }
 
             @Override
             public void mouseExited(MouseEvent e)
             {
-                button.setBackground(text.equals("Cancel") ? JStudioTheme.getBgTertiary() : JStudioTheme.getAccent());
+                button.setBackground(color);
             }
         });
-
         return button;
     }
 
-    private void setupKeyboardShortcuts()
+    private void addShortcut(KeyStroke key, Runnable action)
     {
-        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_L, KeyEvent.CTRL_DOWN_MASK), "focusPathBar");
-        getActionMap().put("focusPathBar", new AbstractAction()
+        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(key, key);
+        getActionMap().put(key, new AbstractAction()
         {
-            @Override
-            public void actionPerformed(ActionEvent e)
-            {
-                pathBar.focusPathBar();
-            }
-        });
+            private static final long serialVersionUID = 1L;
 
-        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "cancel");
-        getActionMap().put("cancel", new AbstractAction()
-        {
             @Override
             public void actionPerformed(ActionEvent e)
             {
-                handleCancelButton();
+                action.run();
             }
         });
+    }
 
-        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_N, KeyEvent.CTRL_DOWN_MASK), "newFolder");
-        getActionMap().put("newFolder", new AbstractAction()
+    /** Works off the event thread and then does what came of it, unless the user went on to something else. */
+    private void run(String message, Load.Work<Runnable> work)
+    {
+        overlay.load(message, load ->
         {
-            @Override
-            public void actionPerformed(ActionEvent e)
+            try
             {
-                if (mode == FileChooserMode.SAVE_FILE)
-                {
-                    createNewFolder();
-                }
+                return work.run(load);
             }
-        });
+            catch (IOException | InvalidPathException e)
+            {
+                return () -> tell(Failures.describe(e));
+            }
+        }, Runnable::run);
     }
 
     /**
-     * Lists a directory in the background and shows it, recording it as a recent location; a later navigation supersedes one still loading, and a directory that does not exist is ignored.
+     * Shows a directory, or the nearest one around it that exists.
      *
      * @param directory the directory
      */
-    public void navigateTo(File directory)
+    void start(File directory)
     {
-        navigateTo(directory, null);
-    }
-
-    private void navigateTo(File directory, String selectName)
-    {
-        if (directory == null || !directory.exists() || !directory.isDirectory())
+        run("Opening " + directory, load ->
         {
-            return;
-        }
-
-        int request = ++navigation;
-        currentDirectory = directory;
-        pathBar.setCurrentDirectory(directory);
-
-        FileSystemWorker.listDirectory(directory, currentFilter, new FileSystemWorker.DirectoryListingListener()
-        {
-            @Override
-            public void onListingComplete(File dir, List<File> files)
+            Folder read = FileSystemWorker.read(FileSystemWorker.nearestExisting(directory), load);
+            return () ->
             {
-                SwingUtilities.invokeLater(() ->
+                show(read, null);
+                if (mode == FileChooserMode.SAVE_FILE)
                 {
-                    if (request != navigation)
-                    {
-                        return;
-                    }
-                    fileListPanel.setFiles(filterFilesByMode(files), directory);
-                    QuickAccessManager.getInstance().addRecent(directory);
-                    if (selectName != null)
-                    {
-                        fileListPanel.selectFile(selectName);
-                    }
-                    fileListPanel.focusTable();
-                });
-            }
-
-            @Override
-            public void onListingError(File dir, Exception e)
-            {
-                SwingUtilities.invokeLater(() ->
-                {
-                    if (request != navigation)
-                    {
-                        return;
-                    }
-                    fileListPanel.setFiles(new ArrayList<>(), directory);
-                    JOptionPane.showMessageDialog(FileChooserPanel.this, "Cannot list " + dir.getAbsolutePath() + ": " + e.getMessage(), "Cannot Open Folder", JOptionPane.ERROR_MESSAGE);
-                });
-            }
+                    nameField.requestFocusInWindow();
+                    int dot = nameField.getText().lastIndexOf('.');
+                    nameField.select(0, dot > 0 ? dot : nameField.getText().length());
+                }
+            };
         });
     }
 
-    private List<File> filterFilesByMode(List<File> files)
+    /** Drops what is still being read. */
+    void stop()
     {
+        overlay.cancel();
+    }
+
+    private void goTo(File directory)
+    {
+        goTo(directory, () ->
+        {
+        });
+    }
+
+    private void goTo(File directory, Runnable arrived)
+    {
+        run("Opening " + directory, load ->
+        {
+            Folder read = FileSystemWorker.read(directory, load);
+            return () ->
+            {
+                arrived.run();
+                show(read, null);
+            };
+        });
+    }
+
+    private void goToTyped(String path)
+    {
+        File base = folder != null ? folder.getDirectory() : new File(System.getProperty("user.home"));
+        run("Opening " + path, load ->
+        {
+            FileChoice choice = FileChoice.of(new FileChooserRequest(FileChooserMode.OPEN_FILE, ""), base, path);
+            if (choice.getOutcome() == FileChoice.Outcome.PROBLEM)
+            {
+                return pathBar::reject;
+            }
+            File file = choice.getFiles().get(0);
+            boolean directory = choice.getOutcome() == FileChoice.Outcome.GO_TO;
+            Folder read = FileSystemWorker.read(directory ? file : file.getParentFile(), load);
+            return () -> show(read, directory ? null : file.getName());
+        });
+    }
+
+    private void show(Folder read, String selected)
+    {
+        folder = read;
+        pathBar.show(read);
+        showEntries();
         if (mode == FileChooserMode.SELECT_DIRECTORY)
         {
-            List<File> result = new ArrayList<>();
-            for (File file : files)
-            {
-                if (file.isDirectory())
-                {
-                    result.add(file);
-                }
-            }
-            return result;
+            nameField.setText(read.getDirectory().getPath());
         }
-
-        return files;
+        else if (mode != FileChooserMode.SAVE_FILE)
+        {
+            nameField.setText("");
+        }
+        if (selected != null)
+        {
+            fileList.select(selected);
+        }
+        updateAction();
+        fileList.focusTable();
+        QuickAccessManager.getInstance().addRecent(read.getDirectory());
     }
 
-    /** Drops the cached listing of the current directory and lists it again. */
-    public void refreshFileList()
+    private void showEntries()
     {
-        if (currentDirectory != null)
+        if (folder != null)
         {
-            FileSystemWorker.invalidateCache(currentDirectory);
-            navigateTo(currentDirectory);
-        }
-    }
-
-    private void handleFileDoubleClicked(File file)
-    {
-        if (file.isDirectory())
-        {
-            navigateTo(file);
-        }
-        else
-        {
-            fileNameField.setText(file.getName());
-            handleActionButton();
+            ExtensionFileFilter filter = filterCombo.getFilter();
+            fileList.setEntries(folder.getEntries().stream().filter(entry -> entry.isDirectory() || mode != FileChooserMode.SELECT_DIRECTORY && filter.accepts(entry.getName())).collect(Collectors.toList()));
         }
     }
 
-    private void handleSelectionChanged(List<File> selectedFiles)
+    private List<File> pickedInList()
     {
-        if (selectedFiles.isEmpty())
+        return fileList.getSelected().stream().filter(entry -> mode == FileChooserMode.OPEN_FILE_OR_DIRECTORY || entry.isDirectory() == (mode == FileChooserMode.SELECT_DIRECTORY)).map(FileEntry::getFile).collect(Collectors.toList());
+    }
+
+    private static String namesOf(List<File> files)
+    {
+        return files.size() == 1 ? files.get(0).getName() : files.stream().map(file -> '"' + file.getName() + '"').collect(Collectors.joining("; "));
+    }
+
+    private void updateAction()
+    {
+        actionButton.setEnabled(folder != null && !nameField.getText().isBlank());
+    }
+
+    private void choose()
+    {
+        String text = nameField.getText().trim();
+        if (folder == null || text.isEmpty())
         {
             return;
         }
+        List<File> picked = pickedInList();
+        if (mode != FileChooserMode.SAVE_FILE && !picked.isEmpty() && text.equals(namesOf(picked)))
+        {
+            chosen.accept(picked);
+            return;
+        }
+        File directory = folder.getDirectory();
+        run("Looking for " + text, load ->
+        {
+            FileChoice choice = FileChoice.of(request, directory, text);
+            return () -> act(choice);
+        });
+    }
 
-        if (mode == FileChooserMode.SELECT_DIRECTORY)
+    private void act(FileChoice choice)
+    {
+        switch (choice.getOutcome())
         {
-            for (File file : selectedFiles)
-            {
-                if (file.isDirectory())
+            case GO_TO:
+                goTo(choice.getFiles().get(0));
+                break;
+            case PROBLEM:
+                tell(choice.getProblem());
+                break;
+            case REPLACE:
+                if (confirms(choice.getFiles().get(0).getName() + " already exists. Replace it?"))
                 {
-                    fileNameField.setText(file.getName());
-                    break;
+                    chosen.accept(choice.getFiles());
                 }
-            }
-        }
-        else if (selectedFiles.size() == 1)
-        {
-            File file = selectedFiles.get(0);
-            if (!file.isDirectory())
-            {
-                fileNameField.setText(file.getName());
-            }
-        }
-        else
-        {
-            StringBuilder sb = new StringBuilder();
-            int count = 0;
-            for (File file : selectedFiles)
-            {
-                if (!file.isDirectory())
-                {
-                    if (sb.length() > 0)
-                    {
-                        sb.append("; ");
-                    }
-                    sb.append("\"").append(file.getName()).append("\"");
-                    count++;
-                }
-            }
-            if (count > 0)
-            {
-                fileNameField.setText(sb.toString());
-            }
+                break;
+            default:
+                chosen.accept(choice.getFiles());
         }
     }
 
-    private void validateFileName()
+    private void tell(String problem)
     {
-        String text = fileNameField.getText().trim();
-
-        if (mode == FileChooserMode.SAVE_FILE)
-        {
-            actionButton.setEnabled(!text.isEmpty());
-        }
-        else
-        {
-            actionButton.setEnabled(!text.isEmpty());
-        }
+        JOptionPane.showMessageDialog(this, problem, request.getTitle(), JOptionPane.ERROR_MESSAGE);
     }
 
-    private void handleActionButton()
+    private boolean confirms(String question)
     {
-        String text = fileNameField.getText().trim();
-        if (text.isEmpty())
+        return JOptionPane.showConfirmDialog(this, question, request.getTitle(), JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION;
+    }
+
+    private void createFolder()
+    {
+        String name = folder == null ? null : JOptionPane.showInputDialog(this, "Folder name:", "New Folder", JOptionPane.PLAIN_MESSAGE);
+        if (name == null || name.isBlank())
         {
             return;
         }
-
-        File asAbsolute = new File(text);
-        if (asAbsolute.isAbsolute())
+        File directory = folder.getDirectory();
+        run("Creating " + name.trim(), load ->
         {
-            if (asAbsolute.exists())
+            Files.createDirectory(directory.toPath().resolve(name.trim()));
+            Folder read = FileSystemWorker.read(directory, load);
+            return () -> show(read, name.trim());
+        });
+    }
+
+    private void delete(List<FileEntry> entries)
+    {
+        if (!confirms(entries.size() == 1 ? "Delete '" + entries.get(0).getName() + "'?" : "Delete " + entries.size() + " items?"))
+        {
+            return;
+        }
+        File directory = folder.getDirectory();
+        run("Deleting", load ->
+        {
+            List<String> problems = new ArrayList<>();
+            for (FileEntry entry : entries)
             {
-                if (asAbsolute.isDirectory())
+                try
                 {
-                    if (mode == FileChooserMode.SELECT_DIRECTORY)
-                    {
-                        if (listener != null)
-                        {
-                            List<File> selected = new ArrayList<>();
-                            selected.add(asAbsolute);
-                            listener.onFilesSelected(selected);
-                        }
-                    }
-                    else
-                    {
-                        navigateTo(asAbsolute);
-                        fileNameField.setText("");
-                    }
-                    return;
+                    Files.delete(entry.getFile().toPath());
                 }
-                else
+                catch (IOException e)
                 {
-                    if (listener != null)
-                    {
-                        List<File> selected = new ArrayList<>();
-                        selected.add(asAbsolute);
-                        listener.onFilesSelected(selected);
-                    }
-                    return;
+                    problems.add(Failures.describe(e));
                 }
+            }
+            Folder read = FileSystemWorker.read(directory, load);
+            return () ->
+            {
+                show(read, null);
+                if (!problems.isEmpty())
+                {
+                    tell(String.join("\n", problems));
+                }
+            };
+        });
+    }
+
+    private final class ListActions implements FileListPanel.FileListListener
+    {
+
+        @Override
+        public void onOpened(FileEntry entry)
+        {
+            if (entry.isDirectory())
+            {
+                goTo(entry.getFile());
             }
             else
             {
-                if (mode == FileChooserMode.SAVE_FILE)
-                {
-                    if (listener != null)
-                    {
-                        List<File> selected = new ArrayList<>();
-                        selected.add(asAbsolute);
-                        listener.onFilesSelected(selected);
-                    }
-                    return;
-                }
+                nameField.setText(entry.getName());
+                choose();
             }
         }
 
-        List<File> selectedFiles = new ArrayList<>();
-
-        if (mode == FileChooserMode.SAVE_FILE)
+        @Override
+        public void onSelectionEntered()
         {
-            File file = new File(currentDirectory, text);
-            selectedFiles.add(file);
+            choose();
         }
-        else if (text.contains(";"))
+
+        @Override
+        public void onSelectionChanged()
         {
-            String[] parts = text.split(";");
-            for (String part : parts)
+            List<File> picked = pickedInList();
+            if (!picked.isEmpty())
             {
-                String name = part.trim();
-                if (name.startsWith("\"") && name.endsWith("\""))
-                {
-                    name = name.substring(1, name.length() - 1);
-                }
-                if (!name.isEmpty())
-                {
-                    File file = new File(currentDirectory, name);
-                    if (file.exists())
-                    {
-                        selectedFiles.add(file);
-                    }
-                }
-            }
-        }
-        else
-        {
-            File file = new File(currentDirectory, text);
-            if (file.exists())
-            {
-                if (file.isDirectory() && mode != FileChooserMode.SELECT_DIRECTORY)
-                {
-                    navigateTo(file);
-                    return;
-                }
-                selectedFiles.add(file);
-            }
-            else if (mode == FileChooserMode.SELECT_DIRECTORY)
-            {
-                selectedFiles.add(currentDirectory);
+                nameField.setText(namesOf(picked));
             }
         }
 
-        if (!selectedFiles.isEmpty() && listener != null)
+        @Override
+        public void onUp()
         {
-            listener.onFilesSelected(selectedFiles);
-        }
-    }
-
-    private void handleCancelButton()
-    {
-        if (listener != null)
-        {
-            listener.onCancelled();
-        }
-    }
-
-    private void createNewFolder()
-    {
-        String name = JOptionPane.showInputDialog(this, "Folder name:", "New Folder", JOptionPane.PLAIN_MESSAGE);
-        if (name == null || name.trim().isEmpty())
-        {
-            return;
+            pathBar.goUp();
         }
 
-        File newFolder = new File(currentDirectory, name.trim());
-        if (newFolder.exists())
+        @Override
+        public void onNewFolder()
         {
-            JOptionPane.showMessageDialog(this, "A folder with this name already exists.", "Error", JOptionPane.ERROR_MESSAGE);
-            return;
+            createFolder();
         }
 
-        if (newFolder.mkdir())
+        @Override
+        public void onDelete(List<FileEntry> entries)
         {
-            FileSystemWorker.invalidateCache(currentDirectory);
-            navigateTo(currentDirectory, newFolder.getName());
+            delete(entries);
         }
-        else
-        {
-            JOptionPane.showMessageDialog(this, "Failed to create folder.", "Error", JOptionPane.ERROR_MESSAGE);
-        }
-    }
-
-    /**
-     * Sets what the chooser selects, relabels the action button and relists the directory.
-     *
-     * @param mode the mode
-     */
-    public void setMode(FileChooserMode mode)
-    {
-        this.mode = mode;
-        fileListPanel.setMode(mode);
-
-        switch (mode)
-        {
-            case OPEN_FILE:
-                actionButton.setText("Open");
-                break;
-            case SAVE_FILE:
-                actionButton.setText("Save");
-                break;
-            case SELECT_DIRECTORY:
-                actionButton.setText("Select");
-                break;
-        }
-
-        refreshFileList();
-    }
-
-    /**
-     * Sets the listener told about approval and cancellation, replacing any previous one.
-     *
-     * @param listener the listener
-     */
-    public void setFileChooserListener(FileChooserListener listener)
-    {
-        this.listener = listener;
-    }
-
-    /**
-     * Shows a directory, as navigateTo does.
-     *
-     * @param directory the directory
-     */
-    public void setCurrentDirectory(File directory)
-    {
-        navigateTo(directory);
-    }
-
-    /**
-     * Fills the file name field.
-     *
-     * @param name the file name
-     */
-    public void setSelectedFileName(String name)
-    {
-        fileNameField.setText(name);
-    }
-
-    /**
-     * The file name as currently typed.
-     *
-     * @return the field's text, trimmed
-     */
-    public String getSelectedFileName()
-    {
-        return fileNameField.getText().trim();
-    }
-
-    /**
-     * Sets the filters offered, selecting the first.
-     *
-     * @param filters the filters, in order; All Files is always added
-     */
-    public void setFileFilters(ExtensionFileFilter... filters)
-    {
-        filterComboBox.setFilters(filters);
-        if (filters != null && filters.length > 0)
-        {
-            currentFilter = filters[0];
-        }
-    }
-
-    /**
-     * The selected filter.
-     *
-     * @return the filter, or null if none is selected
-     */
-    public ExtensionFileFilter getSelectedFilter()
-    {
-        return filterComboBox.getSelectedFilter();
-    }
-
-    /**
-     * The files selected in the list.
-     *
-     * @return the selected files, empty if none
-     */
-    public List<File> getSelectedFiles()
-    {
-        return fileListPanel.getSelectedFiles();
-    }
-
-    /**
-     * The file named in the file name field, resolved against the current directory; for a list of quoted names, the first one.
-     *
-     * @return the file, or null if the field is empty
-     */
-    public File getSelectedFile()
-    {
-        String text = fileNameField.getText().trim();
-        if (text.isEmpty())
-        {
-            return null;
-        }
-
-        if (text.contains(";"))
-        {
-            String first = text.split(";")[0].trim();
-            if (first.startsWith("\"") && first.endsWith("\""))
-            {
-                first = first.substring(1, first.length() - 1);
-            }
-            return new File(currentDirectory, first);
-        }
-
-        return new File(currentDirectory, text);
-    }
-
-    /** Focuses the file name field and selects its text. */
-    public void focusFileNameField()
-    {
-        fileNameField.requestFocusInWindow();
-        fileNameField.selectAll();
-    }
-
-    /** Focuses the file list. */
-    public void focusFileList()
-    {
-        fileListPanel.focusTable();
     }
 }

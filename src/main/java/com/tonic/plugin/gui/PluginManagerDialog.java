@@ -1,15 +1,16 @@
 package com.tonic.plugin.gui;
 
 import com.tonic.plugin.api.PluginInfo;
-import com.tonic.ui.core.component.ThemedJDialog;
 import com.tonic.ui.theme.JStudioTheme;
 
+import javax.swing.JDialog;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JList;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
@@ -19,11 +20,14 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Desktop;
 import java.awt.Frame;
+import java.io.File;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.util.function.Consumer;
 
 /** The modal dialog listing the GUI plugins, where the user enables, disables or reloads them and reads load errors. */
-public final class PluginManagerDialog extends ThemedJDialog
+public final class PluginManagerDialog extends JDialog
 {
 
     private final DefaultListModel<LoadedPlugin> model = new DefaultListModel<>();
@@ -51,12 +55,9 @@ public final class PluginManagerDialog extends ThemedJDialog
     {
         JPanel content = new JPanel(new BorderLayout(8, 8));
         content.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-        content.setBackground(JStudioTheme.getBgPrimary());
 
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(new PluginCellRenderer());
-        list.setBackground(JStudioTheme.getBgSecondary());
-        list.setForeground(JStudioTheme.getTextPrimary());
         list.addListSelectionListener(e ->
         {
             if (!e.getValueIsAdjusting())
@@ -69,12 +70,9 @@ public final class PluginManagerDialog extends ThemedJDialog
         details.setLineWrap(true);
         details.setWrapStyleWord(true);
         details.setFont(JStudioTheme.getCodeFont(12));
-        details.setBackground(JStudioTheme.getBgTertiary());
-        details.setForeground(JStudioTheme.getTextPrimary());
 
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new JScrollPane(list), new JScrollPane(details));
         split.setResizeWeight(0.45);
-        split.setBorder(null);
         content.add(split, BorderLayout.CENTER);
 
         JPanel buttons = new JPanel(new BorderLayout());
@@ -84,7 +82,7 @@ public final class PluginManagerDialog extends ThemedJDialog
         left.setOpaque(false);
         enableButton.addActionListener(e -> withSelection(GuiPluginManager.getInstance()::enable));
         disableButton.addActionListener(e -> withSelection(GuiPluginManager.getInstance()::disable));
-        reloadButton.addActionListener(e -> withSelection(GuiPluginManager.getInstance()::reload));
+        reloadButton.addActionListener(e -> withSelection(selected -> GuiPluginManager.getInstance().reload(selected, this::refresh)));
         left.add(enableButton);
         left.add(disableButton);
         left.add(reloadButton);
@@ -94,11 +92,11 @@ public final class PluginManagerDialog extends ThemedJDialog
         JButton reloadAll = new JButton("Reload All");
         reloadAll.addActionListener(e ->
         {
-            GuiPluginManager.getInstance().reloadAll();
+            GuiPluginManager.getInstance().reloadAll(this::refresh);
             refresh();
         });
         JButton openFolder = new JButton("Open Folder");
-        openFolder.addActionListener(e -> openPluginsFolder());
+        openFolder.addActionListener(e -> openPluginsFolder(this));
         JButton close = new JButton("Close");
         close.addActionListener(e -> dispose());
         right.add(reloadAll);
@@ -113,7 +111,7 @@ public final class PluginManagerDialog extends ThemedJDialog
         setContentPane(content);
     }
 
-    private void withSelection(java.util.function.Consumer<LoadedPlugin> action)
+    private void withSelection(Consumer<LoadedPlugin> action)
     {
         LoadedPlugin selected = list.getSelectedValue();
         if (selected == null)
@@ -174,7 +172,7 @@ public final class PluginManagerDialog extends ThemedJDialog
         details.setCaretPosition(0);
         enableButton.setEnabled(selected.isUi() && selected.state != LoadedPlugin.State.ENABLED);
         disableButton.setEnabled(selected.state == LoadedPlugin.State.ENABLED);
-        reloadButton.setEnabled(selected.plugin != null);
+        reloadButton.setEnabled(true);
     }
 
     private static String describe(LoadedPlugin lp)
@@ -183,16 +181,24 @@ public final class PluginManagerDialog extends ThemedJDialog
         StringBuilder sb = new StringBuilder();
         sb.append("Name:    ").append(info.getName()).append('\n');
         sb.append("Id:      ").append(info.getId()).append('\n');
-        sb.append("Version: ").append(info.getVersion()).append('\n');
+        if (!info.getVersion().isEmpty())
+        {
+            sb.append("Version: ").append(info.getVersion()).append('\n');
+        }
         if (info.getAuthor() != null && !info.getAuthor().isEmpty())
         {
             sb.append("Author:  ").append(info.getAuthor()).append('\n');
         }
-        sb.append("State:   ").append(lp.state).append('\n');
+        sb.append("State:   ").append(lp.state.getLabel()).append('\n');
         sb.append("Jar:     ").append(lp.jar.getName()).append('\n');
         if (info.getDescription() != null && !info.getDescription().isEmpty())
         {
             sb.append('\n').append(info.getDescription()).append('\n');
+        }
+        if (lp.state == LoadedPlugin.State.NOT_UI)
+        {
+            sb.append("\nThis plugin has no part in the window. Run it on a target from the command line:\n");
+            sb.append("java -jar JStudio.jar --cli run <target> -p \"").append(lp.jar.getPath()).append("\"\n");
         }
         if (lp.error != null)
         {
@@ -208,14 +214,21 @@ public final class PluginManagerDialog extends ThemedJDialog
         return writer.toString();
     }
 
-    private void openPluginsFolder()
+    /**
+     * Opens the folder of the plugins in the file manager of the system.
+     *
+     * @param parent what a failure is shown over
+     */
+    public static void openPluginsFolder(Component parent)
     {
+        File folder = GuiPluginManager.getInstance().pluginsDir();
         try
         {
-            Desktop.getDesktop().open(GuiPluginManager.getInstance().pluginsDir());
+            Desktop.getDesktop().open(folder);
         }
-        catch (Exception ignored)
+        catch (IOException | UnsupportedOperationException failure)
         {
+            JOptionPane.showMessageDialog(parent, "The folder cannot be opened here. It is " + folder, "Plugins Folder", JOptionPane.WARNING_MESSAGE);
         }
     }
 
@@ -226,7 +239,8 @@ public final class PluginManagerDialog extends ThemedJDialog
         {
             super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
             LoadedPlugin lp = (LoadedPlugin) value;
-            setText(lp.info.getName() + "  v" + lp.info.getVersion() + "   [" + lp.state + "]");
+            String version = lp.info.getVersion().isEmpty() ? "" : "  v" + lp.info.getVersion();
+            setText(lp.info.getName() + version + "   [" + lp.state.getLabel() + "]");
             setBorder(BorderFactory.createEmptyBorder(3, 6, 3, 6));
             if (!isSelected)
             {

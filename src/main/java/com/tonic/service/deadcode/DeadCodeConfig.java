@@ -16,7 +16,7 @@ public final class DeadCodeConfig
      *
      * @param publicAsEntryPoints whether every public member counts as an entry point
      * @param keepEntries members forced live, as com.foo.Bar#name for all overloads or com.foo.Bar#name(descriptor) for one
-     * @param skipClasses dotted class names excluded from analysis and removal
+     * @param skipClasses dotted class names that stay as they are, with all they use
      */
     public DeadCodeConfig(boolean publicAsEntryPoints, Set<String> keepEntries, Set<String> skipClasses)
     {

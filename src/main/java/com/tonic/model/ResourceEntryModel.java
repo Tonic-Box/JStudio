@@ -1,5 +1,6 @@
 package com.tonic.model;
 
+import com.tonic.util.Hashes;
 import lombok.Getter;
 
 /** A non-class file in the project: its path, bytes and detected type. */
@@ -13,6 +14,10 @@ public class ResourceEntryModel
     private final byte[] data;
     private final ResourceType resourceType;
     private final long size;
+
+    /** The hash of the resource's bytes. */
+    @Getter(lazy = true)
+    private final String contentHash = Hashes.of(data);
 
     /**
      * Wraps a resource and detects its type.

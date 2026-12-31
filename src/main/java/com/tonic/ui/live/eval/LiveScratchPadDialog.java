@@ -1,11 +1,10 @@
 package com.tonic.ui.live.eval;
 
-import com.tonic.live.LiveSession;
-import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
-import com.tonic.ui.core.SwingWorkers;
+import com.tonic.service.live.LiveProject;
+import com.tonic.service.live.SnippetRunner;
 import com.tonic.ui.editor.source.JavaEditorFactory;
-import com.tonic.ui.live.LiveAttachService;
+import com.tonic.ui.live.RemoteRuns;
 import com.tonic.ui.theme.JStudioTheme;
 import org.fife.ui.autocomplete.AutoCompletion;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
@@ -33,8 +32,6 @@ import java.awt.Frame;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
-import java.util.ArrayList;
-import java.util.List;
 
 /** A non-modal scratch pad that compiles Java snippets against the target's classes and runs them inside the attached JVM, asking for confirmation on the first run. */
 public final class LiveScratchPadDialog extends JDialog
@@ -48,27 +45,27 @@ public final class LiveScratchPadDialog extends JDialog
     private final RSyntaxTextArea editor;
     private final RTextScrollPane editorScroll;
     private final JTextArea console = new JTextArea();
-    private final JButton runButton = new JButton("Run");
-
-    private ProjectModel project;
-    private SnippetCompiler compiler;
-    private AutoCompletion autoCompletion;
+    private final SnippetRunner snippets;
+    private final RemoteRuns runs = new RemoteRuns(this::appendln);
 
     /**
      * Creates the dialog with the default snippet in its editor.
      *
      * @param owner the frame that owns the dialog
+     * @param live the JVM the code runs in and its project
      */
-    public LiveScratchPadDialog(Frame owner)
+    public LiveScratchPadDialog(Frame owner, LiveProject live)
     {
         super(owner, "Java Scratch Pad", false);
+        snippets = new SnippetRunner(live);
         editor = JavaEditorFactory.createEditor(true);
         editor.setText(DEFAULT_SNIPPET);
         editorScroll = JavaEditorFactory.createScrollPane(editor);
-        JavaEditorFactory.applyTheme(editor, editorScroll);
 
         buildUi();
         installRunShortcut();
+        installCompletion(live.getProject());
+        live.getProject().getUserClassNames().stream().sorted().forEach(contextSelector::addItem);
 
         setSize(760, 620);
         setLocationRelativeTo(owner);
@@ -94,23 +91,22 @@ public final class LiveScratchPadDialog extends JDialog
         console.setWrapStyleWord(false);
         console.setFont(JStudioTheme.getCodeFont(13));
         console.setBackground(JStudioTheme.getBgSecondary());
-        console.setForeground(JStudioTheme.getTextPrimary());
-        console.setCaretColor(JStudioTheme.getTextPrimary());
         console.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
         JScrollPane consoleScroll = new JScrollPane(console);
         consoleScroll.setBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()));
 
         JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, editorScroll, consoleScroll);
         split.setResizeWeight(0.65);
-        split.setBorder(null);
 
         JPanel bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         bottom.setOpaque(false);
         JButton clearButton = new JButton("Clear");
         clearButton.addActionListener(e -> console.setText(""));
+        JButton runButton = new JButton("Run");
         runButton.setToolTipText("Compile and run in the attached JVM (Ctrl+Enter)");
         runButton.addActionListener(e -> runSnippet());
         bottom.add(clearButton);
+        bottom.add(runs.getStopButton());
         bottom.add(runButton);
 
         content.add(top, BorderLayout.NORTH);
@@ -133,38 +129,18 @@ public final class LiveScratchPadDialog extends JDialog
         });
     }
 
-    /**
-     * Binds the dialog to a project and rebuilds the compiler, completion and context class list.
-     *
-     * @param project the live project snippets compile against
-     */
-    public void setProject(ProjectModel project)
+    private void installCompletion(ProjectModel project)
     {
-        this.project = project;
-        this.compiler = new SnippetCompiler(new ProjectClasspath(project), targetRelease(project));
-
-        if (autoCompletion != null)
-        {
-            autoCompletion.uninstall();
-        }
         ScratchCompletionProvider provider = new ScratchCompletionProvider(project);
         provider.setAutoActivationRules(true, ".");
-        autoCompletion = new AutoCompletion(provider);
-        autoCompletion.setAutoCompleteEnabled(true);
-        autoCompletion.setAutoCompleteSingleChoices(false);
-        autoCompletion.setAutoActivationEnabled(true);
-        autoCompletion.setAutoActivationDelay(250);
-        autoCompletion.setShowDescWindow(false);
-        autoCompletion.setTriggerKey(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, InputEvent.CTRL_DOWN_MASK));
-        autoCompletion.install(editor);
-
-        List<String> names = new ArrayList<>(project.getUserClassNames());
-        names.sort(String::compareTo);
-        contextSelector.removeAllItems();
-        for (String name : names)
-        {
-            contextSelector.addItem(name);
-        }
+        AutoCompletion completion = new AutoCompletion(provider);
+        completion.setAutoCompleteEnabled(true);
+        completion.setAutoCompleteSingleChoices(false);
+        completion.setAutoActivationEnabled(true);
+        completion.setAutoActivationDelay(250);
+        completion.setShowDescWindow(false);
+        completion.setTriggerKey(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, InputEvent.CTRL_DOWN_MASK));
+        completion.install(editor);
     }
 
     /**
@@ -180,28 +156,8 @@ public final class LiveScratchPadDialog extends JDialog
         }
     }
 
-    private static int targetRelease(ProjectModel project)
-    {
-        int maxMajor = 0;
-        for (ClassEntryModel entry : project.getAllClasses())
-        {
-            int major = entry.getClassFile().getMajorVersion();
-            if (major > maxMajor)
-            {
-                maxMajor = major;
-            }
-        }
-        return SnippetCompiler.releaseForMajorVersion(maxMajor);
-    }
-
     private void runSnippet()
     {
-        LiveAttachService service = LiveAttachService.getInstance();
-        if (!service.isAttached() || project == null || compiler == null)
-        {
-            appendln("Not attached to a live JVM.");
-            return;
-        }
         String contextClass = (String) contextSelector.getSelectedItem();
         if (contextClass == null)
         {
@@ -213,42 +169,18 @@ public final class LiveScratchPadDialog extends JDialog
             return;
         }
         String snippet = editor.getText();
-        LiveSession session = service.getSession();
-
-        runButton.setEnabled(false);
         appendln("> running...");
-        SwingWorkers.run(() ->
-        {
-            SnippetCompiler.Result result = compiler.compile(snippet);
-            if (!result.isSuccess())
-            {
-                return "compile failed:\n" + String.join("\n", result.getMessages());
-            }
-            return session.eval(result.getClasses(), result.getMainBinaryName(), contextClass);
-        }, output ->
-        {
-            appendln(output);
-            runButton.setEnabled(true);
-        }, error ->
-        {
-            appendln("eval error: " + error.getMessage());
-            runButton.setEnabled(true);
-        });
+        runs.start(() -> snippets.run(snippet, contextClass));
     }
 
     private boolean confirmFirstRun()
     {
-        if (accepted)
+        if (!accepted)
         {
-            return true;
+            int choice = JOptionPane.showConfirmDialog(this, "The code runs inside the attached JVM with all the rights of that program, on a thread of its own.\nStop interrupts it, which ends code that waits, but not code that only computes. Continue?", "Run code in attached JVM?", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+            accepted = choice == JOptionPane.OK_OPTION;
         }
-        int choice = JOptionPane.showConfirmDialog(this, "This runs arbitrary Java inside the attached JVM - as powerful and risky as live class\n" + "redefinition. It executes on the live connection thread, so a blocking or looping\n" + "snippet stalls the connection until it returns. Continue?", "Run code in attached JVM?", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
-        if (choice == JOptionPane.OK_OPTION)
-        {
-            accepted = true;
-            return true;
-        }
-        return false;
+        return accepted;
     }
 
     private void appendln(String text)

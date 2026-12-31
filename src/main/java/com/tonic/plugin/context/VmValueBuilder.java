@@ -7,9 +7,9 @@ import com.tonic.model.FieldEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.plugin.api.VmDebugApi.ArgSpec;
 import com.tonic.service.ProjectService;
-import com.tonic.ui.vm.VmInstance;
-import com.tonic.ui.vm.VmRun;
-import com.tonic.ui.vm.VmValueConverter;
+import com.tonic.service.vm.VmInstance;
+import com.tonic.service.vm.VmRun;
+import com.tonic.service.vm.VmValueConverter;
 import com.tonic.util.DescriptorParser;
 
 import java.util.Collections;

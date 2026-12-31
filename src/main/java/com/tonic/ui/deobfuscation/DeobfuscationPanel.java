@@ -4,18 +4,23 @@ import com.tonic.deobfuscation.CallSites;
 import com.tonic.deobfuscation.DeobfuscationService;
 
 import com.tonic.yabr.parser.ClassFile;
-import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.deobfuscation.detection.DecryptorDetector;
 import com.tonic.deobfuscation.detection.EncryptedStringDetector;
 import com.tonic.deobfuscation.model.DecryptorCandidate;
 import com.tonic.deobfuscation.model.DeobfuscationResult;
-import com.tonic.deobfuscation.model.SuspiciousString;
-import com.tonic.deobfuscation.patch.ConstantPoolPatcher;
+import com.tonic.deobfuscation.patch.CallSitePatcher;
+import com.tonic.ui.core.component.LatestLoad;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
+import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
+import com.tonic.model.Snapshot;
+import com.tonic.ui.core.component.FilterableComboBox;
+import com.tonic.ui.core.task.BackgroundEdit;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.theme.ThemeStyles;
+import com.tonic.util.Failures;
 
 import javax.swing.*;
 import javax.swing.border.TitledBorder;
@@ -23,24 +28,27 @@ import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutionException;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /** The string deobfuscation tool: scans a class for encrypted strings, finds decryptor methods, decrypts and patches the constant pool. */
 public class DeobfuscationPanel extends ThemedJPanel
 {
 
+    private static final int EVERY_ROW = -1;
+
     private final EncryptedStringDetector stringDetector;
     private final DecryptorDetector decryptorDetector;
     private final DeobfuscationService deobfuscationService;
-    private final ConstantPoolPatcher patcher;
 
-    private ProjectModel projectModel;
-    private JComboBox<ClassFile> classSelector;
+    private final ProjectModel projectModel;
+    private final FilterableComboBox<ClassFile> classSelector = new FilterableComboBox<>(file -> file.getClassName().replace('/', '.'));
+    private ClassFile shownClass;
     private JComboBox<DecryptorCandidate> decryptorSelector;
     private JCheckBox autoDetectCheckbox;
     private JTable resultsTable;
@@ -52,7 +60,8 @@ public class DeobfuscationPanel extends ThemedJPanel
     private JLabel statusLabel;
     private JTextArea previewArea;
 
-    private List<SuspiciousString> suspiciousStrings = new ArrayList<>();
+    private final LatestLoad candidates = new LatestLoad();
+    private final LatestLoad work = new LatestLoad();
     private List<DecryptorCandidate> decryptorCandidates = new ArrayList<>();
     private final List<DeobfuscationResult> results = new ArrayList<>();
 
@@ -68,20 +77,8 @@ public class DeobfuscationPanel extends ThemedJPanel
         this.stringDetector = new EncryptedStringDetector();
         this.decryptorDetector = new DecryptorDetector();
         this.deobfuscationService = DeobfuscationService.getInstance();
-        this.patcher = new ConstantPoolPatcher();
 
         initializeUI();
-        refreshClassList();
-    }
-
-    /**
-     * Switches to another project and relists its classes.
-     *
-     * @param project the project; may be null
-     */
-    public void setProject(ProjectModel project)
-    {
-        this.projectModel = project;
         refreshClassList();
     }
 
@@ -101,18 +98,18 @@ public class DeobfuscationPanel extends ThemedJPanel
         toolbar.setBackground(JStudioTheme.getBgSecondary());
         toolbar.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(4, 4, 4, 4)));
 
-        scanButton = createButton("Scan", JStudioTheme.getAccent());
+        scanButton = createButton("Scan", true);
         scanButton.addActionListener(e -> performScan());
 
-        decryptSelectedButton = createButton("Decrypt Selected", JStudioTheme.getBgTertiary());
+        decryptSelectedButton = createButton("Decrypt Selected", false);
         decryptSelectedButton.addActionListener(e -> decryptSelected());
         decryptSelectedButton.setEnabled(false);
 
-        decryptAllButton = createButton("Decrypt All", JStudioTheme.getBgTertiary());
+        decryptAllButton = createButton("Decrypt All", false);
         decryptAllButton.addActionListener(e -> decryptAll());
         decryptAllButton.setEnabled(false);
 
-        applyButton = createButton("Apply Changes", JStudioTheme.getSuccess());
+        applyButton = createButton("Apply Changes", true);
         applyButton.addActionListener(e -> applyChanges());
         applyButton.setEnabled(false);
 
@@ -125,13 +122,10 @@ public class DeobfuscationPanel extends ThemedJPanel
         return toolbar;
     }
 
-    private JButton createButton(String text, Color bgColor)
+    private static JButton createButton(String text, boolean primary)
     {
         JButton button = new JButton(text);
-        button.setBackground(bgColor);
-        button.setForeground(JStudioTheme.getTextPrimary());
-        button.setFocusPainted(false);
-        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(bgColor.darker()), BorderFactory.createEmptyBorder(5, 12, 5, 12)));
+        ThemeStyles.styleButton(button, primary);
         return button;
     }
 
@@ -143,7 +137,6 @@ public class DeobfuscationPanel extends ThemedJPanel
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftPanel, rightPanel);
         splitPane.setDividerLocation(350);
         splitPane.setResizeWeight(0.3);
-        splitPane.setBackground(JStudioTheme.getBgPrimary());
 
         return splitPane;
     }
@@ -151,10 +144,8 @@ public class DeobfuscationPanel extends ThemedJPanel
     private JPanel createConfigPanel()
     {
         JPanel panel = new JPanel(new BorderLayout(5, 5));
-        panel.setBackground(JStudioTheme.getBgPrimary());
 
         JPanel selectionPanel = new JPanel(new GridBagLayout());
-        selectionPanel.setBackground(JStudioTheme.getBgPrimary());
         selectionPanel.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), "Configuration", TitledBorder.LEFT, TitledBorder.TOP, null, JStudioTheme.getTextPrimary()));
 
         GridBagConstraints gbc = new GridBagConstraints();
@@ -166,15 +157,17 @@ public class DeobfuscationPanel extends ThemedJPanel
         gbc.gridy = 0;
         gbc.weightx = 0;
         JLabel classLabel = new JLabel("Target Class:");
-        classLabel.setForeground(JStudioTheme.getTextPrimary());
         selectionPanel.add(classLabel, gbc);
 
         gbc.gridx = 1;
         gbc.weightx = 1;
-        classSelector = new JComboBox<>();
-        classSelector.setBackground(JStudioTheme.getBgSecondary());
-        classSelector.setForeground(JStudioTheme.getTextPrimary());
-        classSelector.addActionListener(e -> onClassSelected());
+        classSelector.addActionListener(e ->
+        {
+            if (!classSelector.isFiltering() && classSelector.getChosen() != shownClass)
+            {
+                onClassSelected();
+            }
+        });
         selectionPanel.add(classSelector, gbc);
 
         gbc.gridx = 0;
@@ -182,8 +175,6 @@ public class DeobfuscationPanel extends ThemedJPanel
         gbc.weightx = 0;
         autoDetectCheckbox = new JCheckBox("Auto-detect decryptor");
         autoDetectCheckbox.setSelected(true);
-        autoDetectCheckbox.setBackground(JStudioTheme.getBgPrimary());
-        autoDetectCheckbox.setForeground(JStudioTheme.getTextPrimary());
         autoDetectCheckbox.addActionListener(e -> decryptorSelector.setEnabled(!autoDetectCheckbox.isSelected()));
         selectionPanel.add(autoDetectCheckbox, gbc);
 
@@ -191,14 +182,11 @@ public class DeobfuscationPanel extends ThemedJPanel
         gbc.gridy = 2;
         gbc.weightx = 0;
         JLabel decryptorLabel = new JLabel("Decryptor:");
-        decryptorLabel.setForeground(JStudioTheme.getTextPrimary());
         selectionPanel.add(decryptorLabel, gbc);
 
         gbc.gridx = 1;
         gbc.weightx = 1;
         decryptorSelector = new JComboBox<>();
-        decryptorSelector.setBackground(JStudioTheme.getBgSecondary());
-        decryptorSelector.setForeground(JStudioTheme.getTextPrimary());
         decryptorSelector.setEnabled(false);
         selectionPanel.add(decryptorSelector, gbc);
 
@@ -213,7 +201,6 @@ public class DeobfuscationPanel extends ThemedJPanel
         previewArea = new JTextArea();
         previewArea.setEditable(false);
         previewArea.setBackground(JStudioTheme.getBgSecondary());
-        previewArea.setForeground(JStudioTheme.getTextPrimary());
         previewArea.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_NORMAL));
         previewArea.setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL));
 
@@ -228,19 +215,11 @@ public class DeobfuscationPanel extends ThemedJPanel
     private JPanel createResultsPanel()
     {
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(JStudioTheme.getBgPrimary());
         panel.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), "Results", TitledBorder.LEFT, TitledBorder.TOP, null, JStudioTheme.getTextPrimary()));
 
         tableModel = new ResultsTableModel();
         resultsTable = new JTable(tableModel);
-        resultsTable.setBackground(JStudioTheme.getBgSecondary());
-        resultsTable.setForeground(JStudioTheme.getTextPrimary());
-        resultsTable.setGridColor(JStudioTheme.getBorder());
-        resultsTable.setSelectionBackground(JStudioTheme.getAccent());
-        resultsTable.setSelectionForeground(JStudioTheme.getTextPrimary());
         resultsTable.setRowHeight(UIConstants.TABLE_ROW_HEIGHT + 4);
-        resultsTable.getTableHeader().setBackground(JStudioTheme.getBgTertiary());
-        resultsTable.getTableHeader().setForeground(JStudioTheme.getTextPrimary());
 
         resultsTable.getColumnModel().getColumn(0).setPreferredWidth(30);
         resultsTable.getColumnModel().getColumn(0).setMaxWidth(40);
@@ -261,7 +240,6 @@ public class DeobfuscationPanel extends ThemedJPanel
         });
 
         JScrollPane scrollPane = new JScrollPane(resultsTable);
-        scrollPane.setBackground(JStudioTheme.getBgPrimary());
         panel.add(scrollPane, BorderLayout.CENTER);
 
         return panel;
@@ -280,42 +258,40 @@ public class DeobfuscationPanel extends ThemedJPanel
         return statusBar;
     }
 
-    /** Refills the class picker from the project's class pool; leaves it empty without a project. */
-    public void refreshClassList()
+    private void refreshClassList()
     {
-        classSelector.removeAllItems();
-
-        if (projectModel == null || projectModel.getClassPool() == null)
-        {
-            return;
-        }
-
-        ClassPool pool = projectModel.getClassPool();
-        for (ClassFile cf : pool.getClasses())
-        {
-            classSelector.addItem(cf);
-        }
+        List<ClassFile> classes = projectModel == null ? List.of() : projectModel.getUserClasses().stream().map(ClassEntryModel::getClassFile).sorted(Comparator.comparing(ClassFile::getClassName)).collect(Collectors.toList());
+        classSelector.setAllItems(classes);
+        onClassSelected();
     }
 
     private void onClassSelected()
     {
-        ClassFile selected = (ClassFile) classSelector.getSelectedItem();
-        if (selected == null) return;
-
+        work.cancel();
+        candidates.cancel();
+        scanButton.setEnabled(true);
+        show(List.of());
         decryptorSelector.removeAllItems();
-        decryptorCandidates = decryptorDetector.scan(selected);
-
-        for (DecryptorCandidate candidate : decryptorCandidates)
+        decryptorCandidates = List.of();
+        ClassFile selected = classSelector.getChosen();
+        shownClass = selected;
+        if (selected == null)
         {
-            decryptorSelector.addItem(candidate);
+            return;
         }
 
-        statusLabel.setText("Found " + decryptorCandidates.size() + " potential decryptors");
+        statusLabel.setText("Looking for decryptors...");
+        candidates.run(load -> decryptorDetector.scan(selected), found ->
+        {
+            decryptorCandidates = found;
+            found.forEach(decryptorSelector::addItem);
+            statusLabel.setText("Found " + found.size() + " potential decryptors");
+        }, failure -> statusLabel.setText("Could not look for decryptors: " + Failures.describe(failure)));
     }
 
     private void performScan()
     {
-        ClassFile selected = (ClassFile) classSelector.getSelectedItem();
+        ClassFile selected = classSelector.getChosen();
         if (selected == null)
         {
             JOptionPane.showMessageDialog(this, "Please select a class first", "No Class Selected", JOptionPane.WARNING_MESSAGE);
@@ -325,44 +301,16 @@ public class DeobfuscationPanel extends ThemedJPanel
         scanButton.setEnabled(false);
         statusLabel.setText("Scanning...");
 
-        SwingWorker<List<SuspiciousString>, Void> worker = new SwingWorker<>()
+        work.run(load -> stringDetector.scan(selected), found ->
         {
-            @Override
-            protected List<SuspiciousString> doInBackground()
-            {
-                return stringDetector.scan(selected);
-            }
-
-            @Override
-            protected void done()
-            {
-                try
-                {
-                    suspiciousStrings = get();
-                    results.clear();
-
-                    for (SuspiciousString ss : suspiciousStrings)
-                    {
-                        results.add(new DeobfuscationResult(ss.getClassName(), ss.getConstantPoolIndex(), ss.getValue()));
-                    }
-
-                    tableModel.fireTableDataChanged();
-                    statusLabel.setText("Found " + suspiciousStrings.size() + " suspicious strings");
-                    updateButtonStates();
-
-                }
-                catch (InterruptedException | ExecutionException e)
-                {
-                    statusLabel.setText("Scan failed: " + e.getMessage());
-                }
-                finally
-                {
-                    scanButton.setEnabled(true);
-                }
-            }
-        };
-
-        worker.execute();
+            scanButton.setEnabled(true);
+            show(found.stream().map(suspicious -> new DeobfuscationResult(selected.getClassName(), suspicious.getConstantPoolIndex(), suspicious.getValue())).collect(Collectors.toList()));
+            statusLabel.setText("Found " + found.size() + " suspicious strings");
+        }, failure ->
+        {
+            scanButton.setEnabled(true);
+            statusLabel.setText("Scan failed: " + Failures.describe(failure));
+        });
     }
 
     private void decryptSelected()
@@ -375,7 +323,7 @@ public class DeobfuscationPanel extends ThemedJPanel
 
     private void decryptAll()
     {
-        ClassFile selected = (ClassFile) classSelector.getSelectedItem();
+        ClassFile selected = classSelector.getChosen();
         DecryptorCandidate decryptor = getSelectedDecryptor();
         if (selected == null || decryptor == null)
         {
@@ -383,12 +331,12 @@ public class DeobfuscationPanel extends ThemedJPanel
             return;
         }
 
-        runDecryption(() -> Map.of(-1, deobfuscationService.decryptCallSites(selected, decryptor)));
+        runDecryption(() -> Map.of(EVERY_ROW, deobfuscationService.decryptCallSites(selected, decryptor)));
     }
 
     private void decryptRows(int[] rows)
     {
-        ClassFile selected = (ClassFile) classSelector.getSelectedItem();
+        ClassFile selected = classSelector.getChosen();
         DecryptorCandidate decryptor = getSelectedDecryptor();
         if (selected == null || decryptor == null)
         {
@@ -436,59 +384,40 @@ public class DeobfuscationPanel extends ThemedJPanel
         return decrypted;
     }
 
-    private void runDecryption(Supplier<Map<Integer, List<DeobfuscationResult>>> work)
+    private void runDecryption(Supplier<Map<Integer, List<DeobfuscationResult>>> decryption)
     {
         decryptSelectedButton.setEnabled(false);
         decryptAllButton.setEnabled(false);
         statusLabel.setText("Decrypting...");
 
-        SwingWorker<Map<Integer, List<DeobfuscationResult>>, Void> worker = new SwingWorker<>()
+        work.run(load -> decryption.get(), replacements ->
         {
-            @Override
-            protected Map<Integer, List<DeobfuscationResult>> doInBackground()
+            List<DeobfuscationResult> updated = new ArrayList<>(replacements.getOrDefault(EVERY_ROW, List.of()));
+            for (int row = 0; row < results.size() && !replacements.containsKey(EVERY_ROW); row++)
             {
-                deobfuscationService.initialize();
-                return work.get();
+                updated.addAll(replacements.getOrDefault(row, List.of(results.get(row))));
             }
+            show(updated);
+            statusLabel.setText("Decrypted " + updated.stream().filter(DeobfuscationResult::isSuccess).count() + "/" + updated.size() + " rows");
+        }, failure ->
+        {
+            statusLabel.setText("Decryption failed: " + Failures.describe(failure));
+            updateButtonStates();
+        });
+    }
 
-            @Override
-            protected void done()
-            {
-                try
-                {
-                    Map<Integer, List<DeobfuscationResult>> replacements = get();
-                    List<DeobfuscationResult> updated = new ArrayList<>();
-                    if (replacements.containsKey(-1))
-                    {
-                        updated.addAll(replacements.get(-1));
-                    }
-                    else
-                    {
-                        for (int row = 0; row < results.size(); row++)
-                        {
-                            updated.addAll(replacements.getOrDefault(row, List.of(results.get(row))));
-                        }
-                    }
-                    results.clear();
-                    results.addAll(updated);
-                    tableModel.fireTableDataChanged();
-                    long successCount = results.stream().filter(DeobfuscationResult::isSuccess).count();
-                    statusLabel.setText("Decrypted " + successCount + "/" + results.size() + " rows");
-                }
-                catch (InterruptedException | ExecutionException e)
-                {
-                    statusLabel.setText("Decryption failed: " + e.getMessage());
-                }
-                updateButtonStates();
-            }
-        };
-
-        worker.execute();
+    private void show(List<DeobfuscationResult> rows)
+    {
+        results.clear();
+        results.addAll(rows);
+        tableModel.fireTableDataChanged();
+        updatePreview();
+        updateButtonStates();
     }
 
     private void applyChanges()
     {
-        ClassFile selected = (ClassFile) classSelector.getSelectedItem();
+        ClassFile selected = classSelector.getChosen();
         if (selected == null) return;
 
         List<DeobfuscationResult> toApply = new ArrayList<>();
@@ -502,21 +431,36 @@ public class DeobfuscationPanel extends ThemedJPanel
 
         if (toApply.isEmpty())
         {
-            JOptionPane.showMessageDialog(this, "No decrypted string constants to apply; only calls whose single argument is a string constant can be patched", "Nothing to Apply", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "There are no decrypted strings to apply. Only a decryptor call that returns the string itself can be replaced by it.", "Nothing to Apply", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
 
-        int confirm = JOptionPane.showConfirmDialog(this, "Apply " + toApply.size() + " decrypted strings to bytecode?\n" + "This will modify the class file.", "Confirm Apply", JOptionPane.YES_NO_OPTION);
+        int confirm = JOptionPane.showConfirmDialog(this, "Replace " + toApply.size() + " decryptor calls by the strings they return?", "Confirm Apply", JOptionPane.YES_NO_OPTION);
 
         if (confirm != JOptionPane.YES_OPTION) return;
 
-        int applied = patcher.applyResults(selected, toApply);
-        tableModel.fireTableDataChanged();
+        ClassEntryModel entry = projectModel.getClass(selected.getClassName());
+        if (entry == null || entry.getClassFile() != selected)
+        {
+            JOptionPane.showMessageDialog(this, "The class was changed since its strings were decrypted. Scan it again first.", "Class Has Changed", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
 
-        statusLabel.setText("Applied " + applied + " changes to bytecode");
-        updateButtonStates();
-
-        JOptionPane.showMessageDialog(this, "Applied " + applied + " changes.\n" + "Use File > Export to save the modified class.", "Changes Applied", JOptionPane.INFORMATION_MESSAGE);
+        applyButton.setEnabled(false);
+        BackgroundEdit.start(this, projectModel, "Apply decrypted strings", Snapshot.Trigger.DECRYPT, edited ->
+        {
+            int applied = CallSitePatcher.apply(toApply);
+            if (applied > 0)
+            {
+                entry.bytecodeChanged();
+            }
+            return applied;
+        }, applied ->
+        {
+            tableModel.fireTableDataChanged();
+            statusLabel.setText("Replaced " + applied + " calls by their strings");
+            updateButtonStates();
+        }, this::updateButtonStates);
     }
 
     private DecryptorCandidate getSelectedDecryptor()
@@ -563,7 +507,7 @@ public class DeobfuscationPanel extends ThemedJPanel
         boolean hasSuccessful = results.stream().anyMatch(r -> r.isApplicable() && !r.isApplied());
 
         decryptSelectedButton.setEnabled(hasSelection);
-        decryptAllButton.setEnabled(classSelector.getSelectedItem() != null);
+        decryptAllButton.setEnabled(classSelector.getChosen() != null);
         applyButton.setEnabled(hasSuccessful);
     }
 
@@ -594,12 +538,6 @@ public class DeobfuscationPanel extends ThemedJPanel
         {
             if (columnIndex == 0) return Boolean.class;
             return String.class;
-        }
-
-        @Override
-        public boolean isCellEditable(int rowIndex, int columnIndex)
-        {
-            return columnIndex == 0;
         }
 
         @Override

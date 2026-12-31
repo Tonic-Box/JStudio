@@ -1,92 +1,67 @@
 package com.tonic.ui.live.heap;
 
-import com.tonic.event.EventBus;
-import com.tonic.event.events.ScanSeedEvent;
 import com.tonic.live.LiveSession;
+import com.tonic.live.protocol.FieldPage;
+import com.tonic.live.protocol.InstancePage;
 import com.tonic.live.protocol.LiveField;
 import com.tonic.live.protocol.LiveInstance;
-import com.tonic.live.protocol.LiveProtocol;
+import com.tonic.live.value.TypeNames;
 import com.tonic.model.ClassEntryModel;
-import com.tonic.ui.core.SwingWorkers;
+import com.tonic.model.MemberName;
+import com.tonic.ui.core.component.LatestLoad;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.component.ThemedJScrollPane;
-import com.tonic.ui.core.component.ThemedJTable;
-import com.tonic.ui.editor.view.AbstractEditorView;
-import com.tonic.ui.debug.JdiReachService;
-import com.tonic.ui.live.LiveAttachService;
+import com.tonic.service.debug.ObjectReach;
+import com.tonic.ui.live.AbstractLiveView;
+import com.tonic.ui.live.LiveFieldTable;
 import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.util.Failures;
 
 import javax.swing.BorderFactory;
-import javax.swing.DefaultCellEditor;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
-import javax.swing.JComboBox;
-import javax.swing.JComponent;
+import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.JList;
-import javax.swing.JMenuItem;
-import javax.swing.JPopupMenu;
 import javax.swing.JProgressBar;
 import javax.swing.JSplitPane;
-import javax.swing.JTable;
-import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
-import javax.swing.SwingConstants;
-import javax.swing.table.DefaultTableModel;
-import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Component;
-import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.Point;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.stream.Collectors;
 
-/** The live instances of one class found by walking the target's heap, with each selected instance's fields read and edited on the real object. */
-public final class LiveInstancesView extends AbstractEditorView
+/** The objects of a class in the attached JVM, with the fields of the selected one, which can be edited and followed to other objects. */
+public final class LiveInstancesView extends AbstractLiveView
 {
-
-    private final ClassEntryModel classEntry;
-
-    private final JLabel countLabel = new JLabel(" ");
-    private final JProgressBar progressBar = new JProgressBar();
-    private final JButton refreshButton;
-    private JButton backButton;
-    private final JLabel detailHeader = new JLabel(" ");
 
     private static final int MAX_INSTANCES = 10_000;
     private static final int MAX_VISITED = 3_000_000;
+    private static final int ELEMENTS_AT_ONCE = 1_000;
 
-    private final DefaultListModel<LiveInstance> listModel = new DefaultListModel<>();
-    private final JList<LiveInstance> instanceList = new JList<>(listModel);
-    private final FieldTableModel fieldModel = new FieldTableModel();
-    private final ThemedJTable fieldTable = new ThemedJTable(fieldModel)
-    {
-        @Override
-        public javax.swing.table.TableCellEditor getCellEditor(int row, int column)
-        {
-            if (convertColumnIndexToModel(column) == 2)
-            {
-                Object v = fieldModel.getValueAt(convertRowIndexToModel(row), 2);
-                if (v instanceof LiveField && ((LiveField) v).isBoolean())
-                {
-                    return new ValueEditor(new JComboBox<>(new String[]{"true", "false"}));
-                }
-                return new ValueEditor(new JTextField());
-            }
-            return super.getCellEditor(row, column);
-        }
-    };
+    private final ClassEntryModel classEntry;
+    private final JLabel status = new JLabel(" ");
+    private final JProgressBar progress = new JProgressBar();
+    private final JButton refreshButton = new JButton("Refresh", Icons.getIcon("refresh"));
+    private final JCheckBox withSubclasses = new JCheckBox("Include subclasses", true);
+    private final DefaultListModel<LiveInstance> instances = new DefaultListModel<>();
+    private final JList<LiveInstance> instanceList = new JList<>(instances);
+    private final LatestLoad instanceLoad = new LatestLoad();
 
-    private final Deque<Long> backStack = new ArrayDeque<>();
-    private long currentHandleId;
+    private final JButton backButton = new JButton(Icons.getIcon("back"));
+    private final JLabel title = new JLabel(" ");
+    private final JButton earlierButton = new JButton("Previous");
+    private final JButton laterButton = new JButton("Next");
+    private final LiveFieldTable<LiveField> fields = new LiveFieldTable<>(this::set, this::follow);
+    private final LatestLoad fieldLoad = new LatestLoad();
+    private final Deque<Shown> visited = new ArrayDeque<>();
+    private Shown shown;
 
     /**
      * Builds the view for one class.
@@ -98,434 +73,186 @@ public final class LiveInstancesView extends AbstractEditorView
         super(new BorderLayout());
         this.classEntry = classEntry;
 
-        ThemedJPanel topBar = new ThemedJPanel(BackgroundStyle.PRIMARY, new FlowLayout(FlowLayout.LEFT, 8, 4));
-        refreshButton = new JButton("Refresh", Icons.getIcon("refresh"));
         refreshButton.setFocusable(false);
-        refreshButton.setToolTipText("Re-walk the live heap and re-list instances");
-        refreshButton.addActionListener(e -> loadInstances());
-        countLabel.setForeground(JStudioTheme.getTextSecondary());
-        countLabel.setFont(JStudioTheme.getUIFont(12));
-        progressBar.setIndeterminate(true);
-        progressBar.setPreferredSize(new Dimension(90, 14));
-        progressBar.setVisible(false);
+        refreshButton.setToolTipText("Walk the heap again");
+        refreshButton.addActionListener(e -> reload());
+        withSubclasses.setFocusable(false);
+        withSubclasses.setOpaque(false);
+        withSubclasses.addActionListener(e -> reload());
+        progress.setIndeterminate(true);
+        progress.setPreferredSize(new Dimension(90, 14));
+        progress.setVisible(false);
+        status.setForeground(JStudioTheme.getTextSecondary());
+        ThemedJPanel topBar = new ThemedJPanel(BackgroundStyle.PRIMARY, new FlowLayout(FlowLayout.LEFT, 8, 4));
         topBar.add(refreshButton);
-        topBar.add(progressBar);
-        topBar.add(countLabel);
+        topBar.add(withSubclasses);
+        topBar.add(progress);
+        topBar.add(status);
         add(topBar, BorderLayout.NORTH);
 
         instanceList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        instanceList.setBackground(JStudioTheme.getBgSecondary());
-        instanceList.setForeground(JStudioTheme.getTextPrimary());
-        instanceList.setFont(JStudioTheme.getCodeFont(12));
-        instanceList.setCellRenderer(new InstanceCellRenderer());
+        instanceList.setCellRenderer(new InstanceRenderer());
         instanceList.addListSelectionListener(e ->
         {
-            if (!e.getValueIsAdjusting())
+            LiveInstance selected = instanceList.getSelectedValue();
+            if (!e.getValueIsAdjusting() && selected != null)
             {
-                LiveInstance sel = instanceList.getSelectedValue();
-                if (sel != null)
-                {
-                    backStack.clear();
-                    showInstance(sel.getHandleId(), sel.getLabel());
-                }
+                visited.clear();
+                show(new Shown(selected.getHandleId(), live.getNames().valueInProject(selected.getLabel()), 0));
             }
         });
-        ThemedJScrollPane leftScroll = new ThemedJScrollPane(instanceList);
-        leftScroll.setPreferredSize(new Dimension(260, 0));
 
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftScroll, buildDetailPanel());
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new ThemedJScrollPane(instanceList), buildDetailPanel());
         split.setDividerLocation(280);
         split.setBorder(BorderFactory.createEmptyBorder());
-        split.setBackground(JStudioTheme.getBgTertiary());
         add(split, BorderLayout.CENTER);
     }
 
-    private JComponent buildDetailPanel()
+    private Component buildDetailPanel()
     {
-        ThemedJPanel detail = new ThemedJPanel(BackgroundStyle.SECONDARY, new BorderLayout());
-
-        ThemedJPanel header = new ThemedJPanel(BackgroundStyle.SECONDARY, new FlowLayout(FlowLayout.LEFT, 8, 4));
-        backButton = new JButton(Icons.getIcon("back"));
-        backButton.setToolTipText("Back to previous object");
+        backButton.setToolTipText("Back to the previous object");
         backButton.setFocusable(false);
-        backButton.setBorderPainted(false);
-        backButton.setContentAreaFilled(false);
-        backButton.setPreferredSize(new Dimension(28, 28));
-        backButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         backButton.setEnabled(false);
-        backButton.addActionListener(e ->
-        {
-            if (!backStack.isEmpty())
-            {
-                String n = classEntry.getClassName();
-                int slash = n.lastIndexOf('/');
-                showInstance(backStack.pop(), slash < 0 ? n : n.substring(slash + 1));
-            }
-        });
-        detailHeader.setForeground(JStudioTheme.getAccent());
-        detailHeader.setFont(JStudioTheme.getCodeFont(13));
+        backButton.addActionListener(e -> show(visited.pop()));
+        title.setForeground(JStudioTheme.getAccent());
+        earlierButton.setFocusable(false);
+        earlierButton.addActionListener(e -> show(shown.from(shown.firstElement - ELEMENTS_AT_ONCE)));
+        laterButton.setFocusable(false);
+        laterButton.addActionListener(e -> show(shown.from(shown.firstElement + ELEMENTS_AT_ONCE)));
+        ThemedJPanel header = new ThemedJPanel(BackgroundStyle.SECONDARY, new FlowLayout(FlowLayout.LEFT, 8, 4));
         header.add(backButton);
-        header.add(detailHeader);
+        header.add(title);
+        header.add(earlierButton);
+        header.add(laterButton);
+        showPaging(0);
+
+        ThemedJPanel detail = new ThemedJPanel(BackgroundStyle.SECONDARY, new BorderLayout());
         detail.add(header, BorderLayout.NORTH);
-
-        fieldTable.getColumnModel().getColumn(0).setPreferredWidth(160);
-        fieldTable.getColumnModel().getColumn(1).setPreferredWidth(80);
-        fieldTable.getColumnModel().getColumn(2).setPreferredWidth(320);
-        fieldTable.getColumnModel().getColumn(2).setCellRenderer(new ValueCellRenderer());
-        MouseAdapter refNav = new MouseAdapter()
-        {
-            @Override
-            public void mouseClicked(MouseEvent e)
-            {
-                LiveField f = refAt(e.getPoint());
-                if (f != null)
-                {
-                    backStack.push(currentHandleId);
-                    showInstance(f.getRefHandleId(), f.getDisplay());
-                }
-            }
-
-            @Override
-            public void mouseMoved(MouseEvent e)
-            {
-                fieldTable.setCursor(refAt(e.getPoint()) != null ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
-            }
-        };
-        fieldTable.addMouseListener(refNav);
-        fieldTable.addMouseMotionListener(refNav);
-        fieldTable.addMouseListener(new MouseAdapter()
-        {
-            @Override
-            public void mousePressed(MouseEvent e)
-            {
-                maybeScanPopup(e);
-            }
-
-            @Override
-            public void mouseReleased(MouseEvent e)
-            {
-                maybeScanPopup(e);
-            }
-        });
-        detail.add(new ThemedJScrollPane(fieldTable), BorderLayout.CENTER);
+        detail.add(new ThemedJScrollPane(fields), BorderLayout.CENTER);
         return detail;
     }
 
-    private void maybeScanPopup(MouseEvent e)
-    {
-        if (!e.isPopupTrigger())
-        {
-            return;
-        }
-        int row = fieldTable.rowAtPoint(e.getPoint());
-        if (row < 0)
-        {
-            return;
-        }
-        fieldTable.setRowSelectionInterval(row, row);
-        Object value = fieldModel.getValueAt(row, 2);
-        if (!(value instanceof LiveField))
-        {
-            return;
-        }
-        LiveField f = (LiveField) value;
-        int valueType = scanTypeOf(f);
-        if (valueType < 0 || "null".equals(f.getDisplay()))
-        {
-            return;
-        }
-        JPopupMenu menu = new JPopupMenu();
-        JMenuItem scan = new JMenuItem("Scan for this value");
-        scan.addActionListener(ev -> EventBus.getInstance().post(new ScanSeedEvent(this, valueType, f.getDisplay(), "")));
-        menu.add(scan);
-        menu.show(fieldTable, e.getX(), e.getY());
-    }
-
-    private static int scanTypeOf(LiveField f)
-    {
-        switch (f.getTypeDesc())
-        {
-            case "I":
-                return LiveProtocol.SCAN_INT;
-            case "J":
-                return LiveProtocol.SCAN_LONG;
-            case "S":
-                return LiveProtocol.SCAN_SHORT;
-            case "B":
-                return LiveProtocol.SCAN_BYTE;
-            case "C":
-                return LiveProtocol.SCAN_CHAR;
-            case "F":
-                return LiveProtocol.SCAN_FLOAT;
-            case "D":
-                return LiveProtocol.SCAN_DOUBLE;
-            case "Z":
-                return LiveProtocol.SCAN_BOOLEAN;
-            case "Ljava/lang/String;":
-                return LiveProtocol.SCAN_STRING;
-            default:
-                return -1;
-        }
-    }
-
-    /** Called when the view becomes visible (EditorTab refresh). Lists instances using the current snapshot. */
     @Override
-    public void refresh()
+    protected void readTarget()
     {
-        if (!loaded)
+        LiveSession session = live.getSession();
+        String classInJvm = live.getNames().toJvm().classAfter(classEntry.getClassName());
+        boolean subclasses = withSubclasses.isSelected();
+        clear();
+        progress.setVisible(true);
+        status.setText("Walking the heap...");
+        instanceLoad.run(load -> ObjectReach.listInstances(session, classInJvm, subclasses, MAX_INSTANCES, MAX_VISITED), this::showInstances, failure ->
         {
-            loaded = true;
-            loadInstances();
-        }
-    }
-
-    private void loadInstances()
-    {
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        if (session == null)
-        {
-            listModel.clear();
-            clearDetail();
-            countLabel.setText("Not attached.");
-            return;
-        }
-        refreshButton.setEnabled(false);
-        progressBar.setVisible(true);
-        instanceList.setEnabled(false);
-        listModel.clear();
-        clearDetail();
-        countLabel.setText(JdiReachService.getInstance().isJdiBacked() ? "Enumerating (JDI)..." : "Walking heap...");
-        final String internalName = classEntry.getClassName();
-
-        SwingWorkers.run(() -> JdiReachService.getInstance().listInstances(session, internalName, MAX_INSTANCES, MAX_VISITED), this::showInstances, err ->
-        {
-            endLoading();
-            listModel.clear();
-            clearDetail();
-            countLabel.setText("Instance walk failed: " + err.getMessage());
+            progress.setVisible(false);
+            status.setText(Failures.describe(failure));
         });
     }
 
-    private void showInstances(List<LiveInstance> instances)
+    private void clear()
     {
-        endLoading();
-        listModel.clear();
-        for (LiveInstance i : instances)
-        {
-            listModel.addElement(i);
-        }
-        countLabel.setText(listModel.size() + " instance" + (listModel.size() == 1 ? "" : "s"));
-        clearDetail();
+        instances.clear();
+        visited.clear();
+        shown = null;
+        fieldLoad.cancel();
+        fields.setRows(List.of());
+        title.setText(" ");
+        backButton.setEnabled(false);
+        showPaging(0);
     }
 
-    private void endLoading()
+    private void showInstances(InstancePage found)
     {
-        refreshButton.setEnabled(true);
-        progressBar.setVisible(false);
-        instanceList.setEnabled(true);
+        progress.setVisible(false);
+        instances.addAll(found.getInstances());
+        String note = found.getEnd().getNote();
+        status.setText(found.getInstances().size() + (found.getInstances().size() == 1 ? " object" : " objects") + (note.isEmpty() ? "" : " (" + note + ")"));
     }
 
-    private void showInstance(long handleId, String header)
+    private void follow(LiveFieldTable.Row<LiveField> row)
     {
-        currentHandleId = handleId;
-        backButton.setEnabled(!backStack.isEmpty());
-        detailHeader.setText(header);
-        fieldModel.setRowCount(0);
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        if (session == null)
-        {
-            return;
-        }
-        SwingWorkers.run(() -> session.instanceFields(handleId), fields ->
-        {
-            fieldModel.setRowCount(0);
-            for (LiveField f : fields)
-            {
-                fieldModel.addRow(new Object[]{f.getName(), prettyType(f.getTypeDesc()), f});
-            }
-        }, err -> detailHeader.setText(header + " - read failed: " + err.getMessage()));
+        visited.push(shown);
+        show(new Shown(row.getSource().getRefHandleId(), row.getValue(), 0));
     }
 
-    private void commitFieldEdit(int row, LiveField field, String newValue)
+    private void show(Shown object)
     {
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        if (session == null)
+        LiveSession session = live.getSession();
+        shown = object;
+        title.setText(object.label);
+        backButton.setEnabled(!visited.isEmpty());
+        fieldLoad.run(load -> session.instanceFields(object.handle, object.firstElement, ELEMENTS_AT_ONCE), this::showFields, failure ->
         {
-            return;
-        }
-        SwingWorkers.run(() -> session.setInstanceField(currentHandleId, field.getName(), false, newValue), newDisplay -> fieldModel.setLiveField(row, new LiveField(field.getName(), field.getTypeDesc(), newDisplay, field.getRefHandleId(), field.isEditable())), err -> countLabel.setText("Set failed: " + err.getMessage()));
+            fields.setRows(List.of());
+            title.setText(object.label + ": " + Failures.describe(failure));
+        });
     }
 
-    private static String prettyType(String desc)
+    private void showFields(FieldPage page)
     {
-        if (desc == null || desc.isEmpty())
+        fields.setRows(page.getFields().stream().map(this::rowOf).collect(Collectors.toList()));
+        showPaging(page.getTotal());
+    }
+
+    private void showPaging(int total)
+    {
+        boolean paged = total > ELEMENTS_AT_ONCE;
+        earlierButton.setVisible(paged);
+        laterButton.setVisible(paged);
+        if (paged)
         {
-            return "?";
-        }
-        switch (desc.charAt(0))
-        {
-            case 'Z':
-                return "boolean";
-            case 'B':
-                return "byte";
-            case 'C':
-                return "char";
-            case 'S':
-                return "short";
-            case 'I':
-                return "int";
-            case 'J':
-                return "long";
-            case 'F':
-                return "float";
-            case 'D':
-                return "double";
-            case '[':
-                return prettyType(desc.substring(1)) + "[]";
-            case 'L':
-                String n = desc.substring(1, desc.endsWith(";") ? desc.length() - 1 : desc.length());
-                int slash = n.lastIndexOf('/');
-                return slash < 0 ? n : n.substring(slash + 1);
-            default:
-                return desc;
+            earlierButton.setEnabled(shown.firstElement > 0);
+            laterButton.setEnabled(shown.firstElement + ELEMENTS_AT_ONCE < total);
+            title.setText(shown.label + ", " + shown.firstElement + " to " + (Math.min(total, shown.firstElement + ELEMENTS_AT_ONCE) - 1) + " of " + total);
         }
     }
 
-    private LiveField refAt(Point p)
+    private LiveFieldTable.Row<LiveField> rowOf(LiveField field)
     {
-        int row = fieldTable.rowAtPoint(p);
-        int col = fieldTable.columnAtPoint(p);
-        if (row < 0 || col < 0 || fieldTable.convertColumnIndexToModel(col) != 2)
-        {
-            return null;
-        }
-        Object value = fieldModel.getValueAt(row, 2);
-        return value instanceof LiveField && ((LiveField) value).isReference() ? (LiveField) value : null;
+        MemberName inProject = live.getNames().toProject().memberAfter(new MemberName(field.getDeclaringClass().replace('.', '/'), field.getName(), field.getTypeDesc()));
+        boolean isObject = field.getTypeDesc().startsWith("L") || field.getTypeDesc().startsWith("[");
+        return new LiveFieldTable.Row<>(inProject.getName(), inProject.getDescriptor(), live.getNames().valueInProject(field.getDisplay()), field.isEditable(), field.isReference(), isObject && TypeNames.unboxed(field.getTypeDesc()) == null, field);
     }
 
-    private void clearDetail()
+    private void set(LiveFieldTable.Row<LiveField> row, String value)
     {
-        detailHeader.setText(" ");
-        fieldModel.setRowCount(0);
-        backStack.clear();
-        if (backButton != null)
+        LiveSession session = live.getSession();
+        Shown object = shown;
+        LiveField field = row.getSource();
+        fieldLoad.run(load ->
         {
-            backButton.setEnabled(false);
-        }
+            session.setInstanceField(object.handle, field.getDeclaringClass(), field.getName(), field.getTypeDesc(), value);
+            return session.instanceFields(object.handle, object.firstElement, ELEMENTS_AT_ONCE);
+        }, this::showFields, failure -> status.setText(row.getName() + " is unchanged: " + Failures.describe(failure)));
     }
 
-    private final class FieldTableModel extends DefaultTableModel
+    /** An object the fields are shown of, with the first element of its page when it is an array. */
+    private static final class Shown
     {
-        FieldTableModel()
+        private final long handle;
+        private final String label;
+        private final int firstElement;
+
+        private Shown(long handle, String label, int firstElement)
         {
-            super(new Object[]{"Field", "Type", "Value"}, 0);
+            this.handle = handle;
+            this.label = label;
+            this.firstElement = firstElement;
         }
 
-        @Override
-        public boolean isCellEditable(int row, int column)
+        private Shown from(int element)
         {
-            if (column != 2)
-            {
-                return false;
-            }
-            Object v = getValueAt(row, 2);
-            return v instanceof LiveField && ((LiveField) v).isEditable();
-        }
-
-        @Override
-        public void setValueAt(Object aValue, int row, int column)
-        {
-            if (column == 2)
-            {
-                Object cur = getValueAt(row, 2);
-                if (cur instanceof LiveField && ((LiveField) cur).isEditable())
-                {
-                    commitFieldEdit(row, (LiveField) cur, String.valueOf(aValue));
-                    return;
-                }
-            }
-            super.setValueAt(aValue, row, column);
-        }
-
-        void setLiveField(int row, LiveField f)
-        {
-            super.setValueAt(f, row, 2);
+            return new Shown(handle, label, element);
         }
     }
 
-    private static final class ValueEditor extends DefaultCellEditor
-    {
-        ValueEditor(JComboBox<String> combo)
-        {
-            super(combo);
-        }
-
-        ValueEditor(JTextField text)
-        {
-            super(text);
-        }
-
-        @Override
-        public Component getTableCellEditorComponent(JTable table, Object value, boolean isSelected, int row, int column)
-        {
-            String text = value instanceof LiveField ? ((LiveField) value).getDisplay() : String.valueOf(value);
-            return super.getTableCellEditorComponent(table, text, isSelected, row, column);
-        }
-    }
-
-    private static final class InstanceCellRenderer extends DefaultListCellRenderer
+    private final class InstanceRenderer extends DefaultListCellRenderer
     {
         @Override
         public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus)
         {
-            super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
-            setText(value instanceof LiveInstance ? ((LiveInstance) value).getLabel() : String.valueOf(value));
+            super.getListCellRendererComponent(list, live.getNames().valueInProject(((LiveInstance) value).getLabel()), index, isSelected, cellHasFocus);
             setFont(JStudioTheme.getCodeFont(12));
             setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
-            if (isSelected)
-            {
-                setBackground(JStudioTheme.getSelection());
-                setForeground(JStudioTheme.getTextPrimary());
-            }
-            else
-            {
-                setBackground(JStudioTheme.getBgSecondary());
-                setForeground(JStudioTheme.getTextPrimary());
-            }
-            return this;
-        }
-    }
-
-    private static final class ValueCellRenderer extends DefaultTableCellRenderer
-    {
-        @Override
-        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column)
-        {
-            super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-            Color fg = JStudioTheme.getTextPrimary();
-            String text = String.valueOf(value);
-            if (value instanceof LiveField)
-            {
-                LiveField f = (LiveField) value;
-                text = f.getDisplay();
-                if (f.isReference())
-                {
-                    fg = JStudioTheme.getAccent();
-                }
-                else if ("null".equals(f.getDisplay()))
-                {
-                    fg = JStudioTheme.getTextDisabled();
-                }
-                else if ("Ljava/lang/String;".equals(f.getTypeDesc()) || "C".equals(f.getTypeDesc()))
-                {
-                    fg = JStudioTheme.getSuccess();
-                }
-            }
-            setText(text);
-            setForeground(isSelected ? JStudioTheme.getTextPrimary() : fg);
-            setBackground(isSelected ? JStudioTheme.getSelection() : JStudioTheme.getBgSecondary());
-            setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 6));
-            setHorizontalAlignment(SwingConstants.LEFT);
             return this;
         }
     }

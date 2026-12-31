@@ -1,6 +1,11 @@
 package com.tonic.ui.dialog;
 
-import com.tonic.ui.theme.*;
+import com.tonic.ui.core.component.ThemedJPanel;
+import com.tonic.ui.core.component.ThemedJPanel.BackgroundStyle;
+import com.tonic.ui.theme.AbstractTheme;
+import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.theme.Theme;
+import com.tonic.ui.theme.ThemeManager;
 import com.tonic.util.Settings;
 
 import javax.swing.BorderFactory;
@@ -27,7 +32,6 @@ import javax.swing.text.StyledDocument;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -35,10 +39,11 @@ import java.awt.Frame;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.LayoutManager;
 import java.util.List;
 
 /** Modal preferences dialog for the editor font and size, theme, JDK class loading and update checks, with a live code preview. */
-public class PreferencesDialog extends JDialog implements ThemeChangeListener
+public class PreferencesDialog extends JDialog
 {
 
     private JComboBox<String> fontComboBox;
@@ -46,21 +51,13 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
     private JTextPane previewPane;
     private JScrollPane previewScrollPane;
     private JComboBox<Theme> themeComboBox;
-    private JCheckBox loadJdkClassesBox;
     private JCheckBox updateCheckBox;
 
-    private final JPanel mainPanel;
-    private final JPanel editorPanel;
-    private final JPanel appearancePanel;
-    private final JPanel executionPanel;
-    private final JPanel updatesPanel;
-    private final JPanel previewPanel;
-    private final JPanel buttonPanel;
 
     private Runnable onApply;
 
     /**
-     * Creates the dialog filled from the saved settings and registers it for theme changes until disposed.
+     * Creates the dialog filled from the saved settings.
      *
      * @param owner the owning window
      */
@@ -72,140 +69,38 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
         setLocationRelativeTo(owner);
         setLayout(new BorderLayout());
 
-        mainPanel = new JPanel();
+        JPanel mainPanel = new JPanel();
         mainPanel.setLayout(new BoxLayout(mainPanel, BoxLayout.Y_AXIS));
         mainPanel.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
         mainPanel.setBackground(JStudioTheme.getBgSecondary());
 
-        editorPanel = createEditorSection();
-        appearancePanel = createAppearanceSection();
-        executionPanel = createExecutionSection();
-        updatesPanel = createUpdatesSection();
-        previewPanel = createPreviewSection();
-        buttonPanel = createButtonPanel();
 
-        mainPanel.add(editorPanel);
+        mainPanel.add(createEditorSection());
         mainPanel.add(Box.createVerticalStrut(16));
-        mainPanel.add(appearancePanel);
+        mainPanel.add(createAppearanceSection());
         mainPanel.add(Box.createVerticalStrut(16));
-        mainPanel.add(executionPanel);
+        mainPanel.add(createUpdatesSection());
         mainPanel.add(Box.createVerticalStrut(16));
-        mainPanel.add(updatesPanel);
-        mainPanel.add(Box.createVerticalStrut(16));
-        mainPanel.add(previewPanel);
+        mainPanel.add(createPreviewSection());
         mainPanel.add(Box.createVerticalGlue());
 
         add(mainPanel, BorderLayout.CENTER);
-        add(buttonPanel, BorderLayout.SOUTH);
-
-        ThemeManager.getInstance().addThemeChangeListener(this);
+        add(createButtonPanel(), BorderLayout.SOUTH);
 
         loadSettings();
         updatePreview();
     }
 
-    @Override
-    public void onThemeChanged(Theme newTheme)
+    private static JPanel createSection(String title, LayoutManager layout)
     {
-        SwingUtilities.invokeLater(this::applyTheme);
-    }
-
-    private void applyTheme()
-    {
-        mainPanel.setBackground(JStudioTheme.getBgSecondary());
-
-        updatePanelTheme(editorPanel, "Editor Font");
-        updatePanelTheme(appearancePanel, "Appearance");
-        updatePanelTheme(executionPanel, "Execution");
-        updatePanelTheme(updatesPanel, "Updates");
-        updatePanelTheme(previewPanel, "Preview");
-
-        buttonPanel.setBackground(JStudioTheme.getBgSecondary());
-        buttonPanel.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, JStudioTheme.getBorder()));
-
-        if (loadJdkClassesBox != null)
-        {
-            loadJdkClassesBox.setBackground(JStudioTheme.getBgSecondary());
-            loadJdkClassesBox.setForeground(JStudioTheme.getTextPrimary());
-        }
-
-        if (updateCheckBox != null)
-        {
-            updateCheckBox.setBackground(JStudioTheme.getBgSecondary());
-            updateCheckBox.setForeground(JStudioTheme.getTextPrimary());
-        }
-
-        if (fontComboBox != null)
-        {
-            fontComboBox.setBackground(JStudioTheme.getBgTertiary());
-            fontComboBox.setForeground(JStudioTheme.getTextPrimary());
-        }
-
-        if (themeComboBox != null)
-        {
-            themeComboBox.setBackground(JStudioTheme.getBgTertiary());
-            themeComboBox.setForeground(JStudioTheme.getTextPrimary());
-        }
-
-        applyThemeToLabels(mainPanel);
-        revalidate();
-        repaint();
-    }
-
-    private void updatePanelTheme(JPanel panel, String title)
-    {
-        if (panel != null)
-        {
-            panel.setBackground(JStudioTheme.getBgSecondary());
-            panel.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), title, TitledBorder.DEFAULT_JUSTIFICATION, TitledBorder.DEFAULT_POSITION, JStudioTheme.getUIFont(12), JStudioTheme.getTextPrimary()));
-        }
-    }
-
-    private void applyThemeToLabels(Component component)
-    {
-        if (component instanceof JLabel)
-        {
-            JLabel label = (JLabel) component;
-            Color fg = label.getForeground();
-            if (fg != null && !fg.equals(JStudioTheme.getAccent()))
-            {
-                if (isSecondaryLabel(label))
-                {
-                    label.setForeground(JStudioTheme.getTextSecondary());
-                }
-                else
-                {
-                    label.setForeground(JStudioTheme.getTextPrimary());
-                }
-            }
-        }
-        else if (component instanceof Container)
-        {
-            for (Component child : ((Container) component).getComponents())
-            {
-                applyThemeToLabels(child);
-            }
-        }
-    }
-
-    private boolean isSecondaryLabel(JLabel label)
-    {
-        String text = label.getText();
-        return text != null && (text.contains("take effect") || text.startsWith("Changes"));
-    }
-
-    @Override
-    public void dispose()
-    {
-        ThemeManager.getInstance().removeThemeChangeListener(this);
-        super.dispose();
+        JPanel panel = new ThemedJPanel(BackgroundStyle.SECONDARY, layout);
+        panel.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), title, TitledBorder.DEFAULT_JUSTIFICATION, TitledBorder.DEFAULT_POSITION, JStudioTheme.getUIFont(12), JStudioTheme.getTextPrimary()));
+        return panel;
     }
 
     private JPanel createEditorSection()
     {
-        JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBackground(JStudioTheme.getBgSecondary());
-        panel.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), "Editor Font", TitledBorder.DEFAULT_JUSTIFICATION, TitledBorder.DEFAULT_POSITION, JStudioTheme.getUIFont(12), JStudioTheme.getTextPrimary()));
+        JPanel panel = createSection("Editor Font", new GridBagLayout());
 
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(8, 8, 8, 8);
@@ -214,15 +109,12 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
         gbc.gridx = 0;
         gbc.gridy = 0;
         JLabel fontLabel = new JLabel("Font Family:");
-        fontLabel.setForeground(JStudioTheme.getTextPrimary());
         panel.add(fontLabel, gbc);
 
         gbc.gridx = 1;
         gbc.fill = GridBagConstraints.HORIZONTAL;
         gbc.weightx = 1;
         fontComboBox = new JComboBox<>();
-        fontComboBox.setBackground(JStudioTheme.getBgTertiary());
-        fontComboBox.setForeground(JStudioTheme.getTextPrimary());
 
         fontComboBox.addItem("(Default)");
         List<String> monoFonts = AbstractTheme.getAvailableMonospaceFonts();
@@ -253,7 +145,6 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
         gbc.fill = GridBagConstraints.NONE;
         gbc.weightx = 0;
         JLabel sizeLabel = new JLabel("Font Size:");
-        sizeLabel.setForeground(JStudioTheme.getTextPrimary());
         panel.add(sizeLabel, gbc);
 
         gbc.gridx = 1;
@@ -267,9 +158,7 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
 
     private JPanel createAppearanceSection()
     {
-        JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBackground(JStudioTheme.getBgSecondary());
-        panel.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), "Appearance", TitledBorder.DEFAULT_JUSTIFICATION, TitledBorder.DEFAULT_POSITION, JStudioTheme.getUIFont(12), JStudioTheme.getTextPrimary()));
+        JPanel panel = createSection("Appearance", new GridBagLayout());
 
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(8, 8, 8, 8);
@@ -278,15 +167,12 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
         gbc.gridx = 0;
         gbc.gridy = 0;
         JLabel themeLabel = new JLabel("Theme:");
-        themeLabel.setForeground(JStudioTheme.getTextPrimary());
         panel.add(themeLabel, gbc);
 
         gbc.gridx = 1;
         gbc.fill = GridBagConstraints.HORIZONTAL;
         gbc.weightx = 1;
         themeComboBox = new JComboBox<>();
-        themeComboBox.setBackground(JStudioTheme.getBgTertiary());
-        themeComboBox.setForeground(JStudioTheme.getTextPrimary());
 
         for (Theme theme : ThemeManager.getInstance().getAvailableThemes())
         {
@@ -313,38 +199,9 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
         return panel;
     }
 
-    private JPanel createExecutionSection()
-    {
-        JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBackground(JStudioTheme.getBgSecondary());
-        panel.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), "Execution", TitledBorder.DEFAULT_JUSTIFICATION, TitledBorder.DEFAULT_POSITION, JStudioTheme.getUIFont(12), JStudioTheme.getTextPrimary()));
-
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(8, 8, 8, 8);
-        gbc.anchor = GridBagConstraints.WEST;
-        gbc.gridx = 0;
-        gbc.gridy = 0;
-        gbc.gridwidth = 2;
-
-        loadJdkClassesBox = new JCheckBox("Load JDK classes (enables stepping into standard library)");
-        loadJdkClassesBox.setBackground(JStudioTheme.getBgSecondary());
-        loadJdkClassesBox.setForeground(JStudioTheme.getTextPrimary());
-        panel.add(loadJdkClassesBox, gbc);
-
-        gbc.gridy = 1;
-        JLabel noteLabel = new JLabel("Changes take effect on next project load");
-        noteLabel.setForeground(JStudioTheme.getTextSecondary());
-        noteLabel.setFont(noteLabel.getFont().deriveFont(Font.ITALIC, 11f));
-        panel.add(noteLabel, gbc);
-
-        return panel;
-    }
-
     private JPanel createUpdatesSection()
     {
-        JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBackground(JStudioTheme.getBgSecondary());
-        panel.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), "Updates", TitledBorder.DEFAULT_JUSTIFICATION, TitledBorder.DEFAULT_POSITION, JStudioTheme.getUIFont(12), JStudioTheme.getTextPrimary()));
+        JPanel panel = createSection("Updates", new GridBagLayout());
 
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(8, 8, 8, 8);
@@ -354,8 +211,6 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
         gbc.gridwidth = 2;
 
         updateCheckBox = new JCheckBox("Check for updates on startup");
-        updateCheckBox.setBackground(JStudioTheme.getBgSecondary());
-        updateCheckBox.setForeground(JStudioTheme.getTextPrimary());
         panel.add(updateCheckBox, gbc);
 
         return panel;
@@ -363,9 +218,7 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
 
     private JPanel createPreviewSection()
     {
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(JStudioTheme.getBgSecondary());
-        panel.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), "Preview", TitledBorder.DEFAULT_JUSTIFICATION, TitledBorder.DEFAULT_POSITION, JStudioTheme.getUIFont(12), JStudioTheme.getTextPrimary()));
+        JPanel panel = createSection("Preview", new BorderLayout());
 
         previewPane = new JTextPane();
         previewPane.setEditable(false);
@@ -373,7 +226,7 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
 
         previewScrollPane = new JScrollPane(previewPane);
         previewScrollPane.setPreferredSize(new Dimension(0, 140));
-        previewScrollPane.setBorder(null);
+        previewScrollPane.setBorder(BorderFactory.createEmptyBorder());
         panel.add(previewScrollPane, BorderLayout.CENTER);
 
         return panel;
@@ -423,7 +276,6 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
         Theme currentTheme = ThemeManager.getInstance().getCurrentTheme();
         themeComboBox.setSelectedItem(currentTheme);
 
-        loadJdkClassesBox.setSelected(settings.isLoadJdkClassesEnabled());
         updateCheckBox.setSelected(settings.isUpdateCheckEnabled());
     }
 
@@ -462,7 +314,7 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
         {
             doc.remove(0, doc.getLength());
         }
-        catch (BadLocationException e)
+        catch (BadLocationException ignored)
         {
         }
 
@@ -510,7 +362,7 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
             appendText(doc, "    }\n", theme.getTextPrimary(), font);
             appendText(doc, "}", theme.getTextPrimary(), font);
         }
-        catch (BadLocationException e)
+        catch (BadLocationException ignored)
         {
         }
     }
@@ -546,7 +398,6 @@ public class PreferencesDialog extends JDialog implements ThemeChangeListener
             ThemeManager.getInstance().setTheme(selectedTheme.getName());
         }
 
-        settings.setLoadJdkClassesEnabled(loadJdkClassesBox.isSelected());
         settings.setUpdateCheckEnabled(updateCheckBox.isSelected());
 
         if (onApply != null)

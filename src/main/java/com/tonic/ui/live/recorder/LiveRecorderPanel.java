@@ -1,26 +1,27 @@
 package com.tonic.ui.live.recorder;
 
-import com.tonic.live.LiveSession;
 import com.tonic.live.protocol.LiveProtocol;
-import com.tonic.ui.MainFrame;
+import com.tonic.service.live.LiveNames;
+import com.tonic.service.live.LiveProject;
 import com.tonic.ui.core.SwingWorkers;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.component.ThemedJScrollPane;
-import com.tonic.ui.live.LiveAttachService;
+import com.tonic.ui.core.component.WrapLayout;
+import com.tonic.ui.file.FileDialogs;
+import com.tonic.ui.live.LiveTools;
 import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.util.Failures;
 
 import javax.swing.BoxLayout;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
-import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.Timer;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.awt.event.MouseAdapter;
@@ -78,19 +79,20 @@ public final class LiveRecorderPanel extends ThemedJPanel
     private final JButton analyzeButton = new JButton("Analyze");
 
     private final Timer clock = new Timer(1000, e -> tickClock());
-    private final MainFrame mainFrame;
+    private final LiveTools tools;
+    private LiveProject live;
     private long startNanos;
     private boolean recording;
 
     /**
      * Builds the recorder controls and captured-recordings list.
      *
-     * @param mainFrame the main window, used to open analysis windows
+     * @param tools opens recordings for analysis
      */
-    public LiveRecorderPanel(MainFrame mainFrame)
+    public LiveRecorderPanel(LiveTools tools)
     {
         super(BackgroundStyle.SECONDARY, new BorderLayout());
-        this.mainFrame = mainFrame;
+        this.tools = tools;
 
         add(buildControls(), BorderLayout.NORTH);
         add(buildCapturedList(), BorderLayout.CENTER);
@@ -129,16 +131,15 @@ public final class LiveRecorderPanel extends ThemedJPanel
         profileRow.add(profileLabel);
         profileRow.add(profileCombo);
 
-        ThemedJPanel eventRow = new ThemedJPanel(BackgroundStyle.PRIMARY, new FlowLayout(FlowLayout.LEFT, 6, 0));
+        ThemedJPanel eventRow = new ThemedJPanel(BackgroundStyle.PRIMARY, new WrapLayout(FlowLayout.LEFT, 6, 0));
         for (JCheckBox box : new JCheckBox[]{cpu, alloc, locks, exceptions})
         {
             box.setOpaque(false);
-            box.setForeground(JStudioTheme.getTextPrimary());
             box.setFocusable(false);
             eventRow.add(box);
         }
 
-        ThemedJPanel buttonRow = new ThemedJPanel(BackgroundStyle.PRIMARY, new FlowLayout(FlowLayout.LEFT, 6, 2));
+        ThemedJPanel buttonRow = new ThemedJPanel(BackgroundStyle.PRIMARY, new WrapLayout(FlowLayout.LEFT, 6, 2));
         for (JButton button : new JButton[]{startButton, stopButton, snapshotButton})
         {
             button.setFocusable(false);
@@ -159,17 +160,13 @@ public final class LiveRecorderPanel extends ThemedJPanel
 
     private ThemedJScrollPane buildCapturedList()
     {
-        capturedList.setBackground(JStudioTheme.getBgSecondary());
-        capturedList.setForeground(JStudioTheme.getTextPrimary());
-        capturedList.setSelectionBackground(JStudioTheme.getSelection());
-        capturedList.setSelectionForeground(JStudioTheme.getTextPrimary());
         capturedList.setFont(JStudioTheme.getUIFont(12));
         return new ThemedJScrollPane(capturedList);
     }
 
     private ThemedJPanel buildActions()
     {
-        ThemedJPanel panel = new ThemedJPanel(BackgroundStyle.PRIMARY, new FlowLayout(FlowLayout.LEFT, 6, 2));
+        ThemedJPanel panel = new ThemedJPanel(BackgroundStyle.PRIMARY, new WrapLayout(FlowLayout.LEFT, 6, 2));
         for (JButton button : new JButton[]{analyzeButton, saveAsButton, clearButton})
         {
             button.setFocusable(false);
@@ -184,79 +181,72 @@ public final class LiveRecorderPanel extends ThemedJPanel
         CapturedRecording rec = capturedList.getSelectedValue();
         if (rec != null)
         {
-            mainFrame.showJfrAnalysis(rec.file);
+            tools.showRecording(rec.file, rec.names.toProject());
         }
     }
 
     private void start()
     {
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        if (session == null)
-        {
-            statusLabel.setText("Not attached.");
-            return;
-        }
+        LiveProject started = live;
         String config = ((Profile) Objects.requireNonNull(profileCombo.getSelectedItem())).config;
         int mask = categoryMask();
         setBusy("Starting recording...");
         SwingWorkers.run(() ->
         {
-            session.startRecording(config, mask, 0);
-            return null;
+            started.getSession().startRecording(config, mask, 0);
+            return started;
         }, ignored ->
         {
-            recording = true;
-            startNanos = System.nanoTime();
-            clock.start();
-            tickClock();
-            updateButtons();
-        }, err ->
-        {
-            statusLabel.setText("Start failed: " + err.getMessage());
-            updateButtons();
-        });
+            if (live == started)
+            {
+                recording = true;
+                startNanos = System.nanoTime();
+                clock.start();
+                tickClock();
+                updateButtons();
+            }
+        }, failure -> showFailure("Start", failure));
     }
 
     private void stop()
     {
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        runCapture(session == null ? null : session::stopRecording, true, "Stopping...");
-    }
-
-    private void snapshot()
-    {
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        runCapture(session == null ? null : session::snapshotRecording, false, "Snapshotting...");
-    }
-
-    private void runCapture(CaptureCall call, boolean stops, String busyText)
-    {
-        if (call == null)
+        LiveProject stopped = live;
+        setBusy("Stopping...");
+        SwingWorkers.run(stopped.getSession()::stopRecording, path ->
         {
-            statusLabel.setText("Not attached.");
-            return;
-        }
-        setBusy(busyText);
-        SwingWorkers.run(call::invoke, path ->
-        {
-            if (stops)
+            if (live == stopped)
             {
                 recording = false;
                 clock.stop();
             }
-            addCaptured(path);
+            addCaptured(path, stopped.getNames());
             updateButtons();
-        }, err ->
-        {
-            statusLabel.setText((stops ? "Stop" : "Snapshot") + " failed: " + err.getMessage());
-            updateButtons();
-        });
+        }, failure -> showFailure("Stop", failure));
     }
 
-    private void addCaptured(String path)
+    private void snapshot()
+    {
+        LiveProject recorded = live;
+        setBusy("Taking a snapshot...");
+        SwingWorkers.run(recorded.getSession()::snapshotRecording, path ->
+        {
+            addCaptured(path, recorded.getNames());
+            updateButtons();
+        }, failure -> showFailure("Snapshot", failure));
+    }
+
+    private void showFailure(String action, Throwable failure)
+    {
+        clock.stop();
+        updateButtons();
+        statusLabel.setText(action + " failed: " + Failures.describe(failure));
+    }
+
+    private void addCaptured(String path, LiveNames names)
     {
         File file = new File(path);
-        CapturedRecording rec = new CapturedRecording(file, LocalTime.now().format(TIME), file.length());
+        file.deleteOnExit();
+        CapturedRecording rec = new CapturedRecording(file, names, LocalTime.now().format(TIME), file.length());
         captured.addElement(rec);
         capturedList.setSelectedValue(rec, true);
         statusLabel.setText("Captured " + rec.file.getName() + " (" + humanBytes(rec.size) + ").");
@@ -269,22 +259,17 @@ public final class LiveRecorderPanel extends ThemedJPanel
         {
             return;
         }
-        JFileChooser chooser = new JFileChooser();
-        chooser.setSelectedFile(new File(rec.file.getName()));
-        chooser.setFileFilter(new FileNameExtensionFilter("Flight Recorder file (*.jfr)", "jfr"));
-        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION)
+        File file = FileDialogs.save(this, "Save Recording", rec.file.getName(), "Flight Recorder files", "jfr");
+        if (file == null)
         {
             return;
         }
-        try
+        statusLabel.setText("Saving " + file.getName() + "...");
+        SwingWorkers.run(() -> Files.copy(rec.file.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING), saved -> statusLabel.setText("Saved to " + file.getName() + "."), failure ->
         {
-            Files.copy(rec.file.toPath(), chooser.getSelectedFile().toPath(), StandardCopyOption.REPLACE_EXISTING);
-            statusLabel.setText("Saved to " + chooser.getSelectedFile().getName() + ".");
-        }
-        catch (IOException e)
-        {
-            JOptionPane.showMessageDialog(this, "Could not save: " + e.getMessage(), "Save failed", JOptionPane.ERROR_MESSAGE);
-        }
+            statusLabel.setText("Not saved.");
+            JOptionPane.showMessageDialog(this, "Could not save: " + Failures.describe(failure), "Save failed", JOptionPane.ERROR_MESSAGE);
+        });
     }
 
     private void clearCaptured()
@@ -335,18 +320,23 @@ public final class LiveRecorderPanel extends ThemedJPanel
 
     private void updateButtons()
     {
-        startButton.setEnabled(!recording);
+        boolean canStart = live != null && !recording;
+        startButton.setEnabled(canStart);
         stopButton.setEnabled(recording);
         snapshotButton.setEnabled(recording);
-        profileCombo.setEnabled(!recording);
-        cpu.setEnabled(!recording);
-        alloc.setEnabled(!recording);
-        locks.setEnabled(!recording);
-        exceptions.setEnabled(!recording);
+        profileCombo.setEnabled(canStart);
+        for (JCheckBox box : new JCheckBox[]{cpu, alloc, locks, exceptions})
+        {
+            box.setEnabled(canStart);
+        }
         boolean hasSelection = capturedList.getSelectedValue() != null;
         analyzeButton.setEnabled(hasSelection);
         saveAsButton.setEnabled(hasSelection);
         clearButton.setEnabled(!captured.isEmpty());
+        if (recording)
+        {
+            clock.start();
+        }
     }
 
     private void tickClock()
@@ -355,14 +345,28 @@ public final class LiveRecorderPanel extends ThemedJPanel
         statusLabel.setText(String.format("Recording  %d:%02d", seconds / 60, seconds % 60));
     }
 
-    @Override
-    public void removeNotify()
+    /**
+     * Records another JVM from now on.
+     *
+     * @param live the JVM and its project, or null for none
+     */
+    public void setLive(LiveProject live)
     {
+        this.live = live;
         clock.stop();
         recording = false;
-        statusLabel.setText("Idle.");
+        statusLabel.setText(live == null ? "Not attached." : "Idle.");
         updateButtons();
-        super.removeNotify();
+    }
+
+    /**
+     * Reports whether recordings were made that are still listed.
+     *
+     * @return true if there are any
+     */
+    public boolean hasRecordings()
+    {
+        return !captured.isEmpty();
     }
 
     private static String humanBytes(long bytes)
@@ -382,12 +386,14 @@ public final class LiveRecorderPanel extends ThemedJPanel
     private static final class CapturedRecording
     {
         private final File file;
+        private final LiveNames names;
         private final String time;
         private final long size;
 
-        CapturedRecording(File file, String time, long size)
+        CapturedRecording(File file, LiveNames names, String time, long size)
         {
             this.file = file;
+            this.names = names;
             this.time = time;
             this.size = size;
         }
@@ -397,11 +403,5 @@ public final class LiveRecorderPanel extends ThemedJPanel
         {
             return time + "   " + file.getName() + "   (" + humanBytes(size) + ")";
         }
-    }
-
-    @FunctionalInterface
-    private interface CaptureCall
-    {
-        String invoke() throws IOException;
     }
 }

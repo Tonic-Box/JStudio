@@ -1,9 +1,9 @@
 package com.tonic.ui.dialog;
 
-import com.tonic.ui.core.component.ThemedJDialog;
 import com.tonic.service.ClassCreationService.ClassCreationParams;
 import com.tonic.service.ClassCreationService.ClassType;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.theme.ThemeStyles;
 import lombok.Getter;
 
 import javax.swing.*;
@@ -15,7 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Modal dialog that collects the package, name, kind, access, modifiers, superclass, interfaces and bytecode version for a new class. */
-public class NewClassDialog extends ThemedJDialog
+public class NewClassDialog extends JDialog
 {
 
     private static final String DEFAULT_PACKAGE_LABEL = "(default package)";
@@ -47,7 +47,6 @@ public class NewClassDialog extends ThemedJDialog
 
         JPanel content = new JPanel(new GridBagLayout());
         content.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
-        content.setBackground(JStudioTheme.getBgPrimary());
 
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(5, 5, 5, 5);
@@ -58,7 +57,6 @@ public class NewClassDialog extends ThemedJDialog
         gbc.gridx = 0;
         gbc.gridy = row;
         JLabel pkgLabel = new JLabel("Package:");
-        pkgLabel.setForeground(JStudioTheme.getTextPrimary());
         content.add(pkgLabel, gbc);
 
         gbc.gridx = 1;
@@ -67,7 +65,7 @@ public class NewClassDialog extends ThemedJDialog
         gbc.weightx = 1.0;
         String displayPackage = defaultPackage != null ? defaultPackage.replace('/', '.') : "";
         packageField = new JTextField(displayPackage, 25);
-        styleTextField(packageField);
+        ThemeStyles.styleTextField(packageField);
         content.add(packageField, gbc);
 
         JLabel packageHint = new JLabel("(e.g. com.example.myapp, leave empty for default package)");
@@ -86,7 +84,6 @@ public class NewClassDialog extends ThemedJDialog
         gbc.fill = GridBagConstraints.NONE;
         gbc.weightx = 0;
         JLabel nameLabel = new JLabel("Name:");
-        nameLabel.setForeground(JStudioTheme.getTextPrimary());
         content.add(nameLabel, gbc);
 
         gbc.gridx = 1;
@@ -94,7 +91,7 @@ public class NewClassDialog extends ThemedJDialog
         gbc.fill = GridBagConstraints.HORIZONTAL;
         gbc.weightx = 1.0;
         nameField = new JTextField(25);
-        styleTextField(nameField);
+        ThemeStyles.styleTextField(nameField);
         content.add(nameField, gbc);
 
         row++;
@@ -104,7 +101,6 @@ public class NewClassDialog extends ThemedJDialog
         gbc.fill = GridBagConstraints.NONE;
         gbc.weightx = 0;
         JLabel typeLabel = new JLabel("Type:");
-        typeLabel.setForeground(JStudioTheme.getTextPrimary());
         content.add(typeLabel, gbc);
 
         gbc.gridx = 1;
@@ -128,7 +124,6 @@ public class NewClassDialog extends ThemedJDialog
         gbc.fill = GridBagConstraints.NONE;
         gbc.weightx = 0;
         JLabel accessLabel = new JLabel("Access:");
-        accessLabel.setForeground(JStudioTheme.getTextPrimary());
         content.add(accessLabel, gbc);
 
         gbc.gridx = 1;
@@ -145,7 +140,6 @@ public class NewClassDialog extends ThemedJDialog
         gbc.fill = GridBagConstraints.NONE;
         gbc.weightx = 0;
         JLabel versionLabel = new JLabel("Bytecode:");
-        versionLabel.setForeground(JStudioTheme.getTextPrimary());
         content.add(versionLabel, gbc);
 
         gbc.gridx = 1;
@@ -163,20 +157,14 @@ public class NewClassDialog extends ThemedJDialog
         gbc.fill = GridBagConstraints.NONE;
         gbc.weightx = 0;
         JLabel modifiersLabel = new JLabel("Modifiers:");
-        modifiersLabel.setForeground(JStudioTheme.getTextPrimary());
         content.add(modifiersLabel, gbc);
 
         JPanel modifiersPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        modifiersPanel.setBackground(JStudioTheme.getBgPrimary());
 
         abstractCheck = new JCheckBox("abstract");
-        abstractCheck.setBackground(JStudioTheme.getBgPrimary());
-        abstractCheck.setForeground(JStudioTheme.getTextPrimary());
         modifiersPanel.add(abstractCheck);
 
         finalCheck = new JCheckBox("final");
-        finalCheck.setBackground(JStudioTheme.getBgPrimary());
-        finalCheck.setForeground(JStudioTheme.getTextPrimary());
         modifiersPanel.add(finalCheck);
 
         abstractCheck.addItemListener(e ->
@@ -213,7 +201,7 @@ public class NewClassDialog extends ThemedJDialog
         gbc.fill = GridBagConstraints.HORIZONTAL;
         gbc.weightx = 1.0;
         superClassField = new JTextField("java.lang.Object", 25);
-        styleTextField(superClassField);
+        ThemeStyles.styleTextField(superClassField);
         content.add(superClassField, gbc);
 
         row++;
@@ -223,7 +211,6 @@ public class NewClassDialog extends ThemedJDialog
         gbc.fill = GridBagConstraints.NONE;
         gbc.weightx = 0;
         JLabel interfacesLabel = new JLabel("Interfaces:");
-        interfacesLabel.setForeground(JStudioTheme.getTextPrimary());
         content.add(interfacesLabel, gbc);
 
         gbc.gridx = 1;
@@ -231,7 +218,7 @@ public class NewClassDialog extends ThemedJDialog
         gbc.fill = GridBagConstraints.HORIZONTAL;
         gbc.weightx = 1.0;
         interfacesField = new JTextField(25);
-        styleTextField(interfacesField);
+        ThemeStyles.styleTextField(interfacesField);
         content.add(interfacesField, gbc);
 
         JLabel interfacesHint = new JLabel("(comma-separated, e.g. java.io.Serializable, java.lang.Comparable)");
@@ -253,14 +240,13 @@ public class NewClassDialog extends ThemedJDialog
         content.add(errorLabel, gbc);
 
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        buttonPanel.setBackground(JStudioTheme.getBgPrimary());
 
         JButton cancelButton = new JButton("Cancel");
-        styleButton(cancelButton, false);
+        ThemeStyles.styleButton(cancelButton, false);
         cancelButton.addActionListener(e -> dispose());
 
         JButton createButton = new JButton("Create");
-        styleButton(createButton, true);
+        ThemeStyles.styleButton(createButton, true);
         createButton.addActionListener(e ->
         {
             if (validateInput())
@@ -361,36 +347,11 @@ public class NewClassDialog extends ThemedJDialog
         }
     }
 
-    private void styleTextField(JTextField field)
-    {
-        field.setBackground(JStudioTheme.getBgSecondary());
-        field.setForeground(JStudioTheme.getTextPrimary());
-        field.setCaretColor(JStudioTheme.getTextPrimary());
-        field.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(5, 8, 5, 8)));
-        field.setFont(JStudioTheme.getCodeFont(12));
-    }
-
     private void styleComboBox(JComboBox<?> combo)
     {
         combo.setBackground(JStudioTheme.getBgSecondary());
         combo.setForeground(JStudioTheme.getTextPrimary());
         combo.setBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()));
-    }
-
-    private void styleButton(JButton button, boolean primary)
-    {
-        if (primary)
-        {
-            button.setBackground(JStudioTheme.getAccent());
-            button.setForeground(Color.WHITE);
-        }
-        else
-        {
-            button.setBackground(JStudioTheme.getBgSecondary());
-            button.setForeground(JStudioTheme.getTextPrimary());
-        }
-        button.setFocusPainted(false);
-        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(6, 16, 6, 16)));
     }
 
     private boolean validateInput()

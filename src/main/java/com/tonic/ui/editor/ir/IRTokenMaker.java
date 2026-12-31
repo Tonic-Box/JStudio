@@ -1,11 +1,16 @@
 package com.tonic.ui.editor.ir;
 
+import com.tonic.ui.editor.view.CodeColors;
+import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.theme.SyntaxColors;
+import org.fife.ui.rsyntaxtextarea.SyntaxScheme;
 import org.fife.ui.rsyntaxtextarea.AbstractTokenMaker;
 import org.fife.ui.rsyntaxtextarea.Token;
 import org.fife.ui.rsyntaxtextarea.TokenMap;
 
 import javax.swing.text.Segment;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** The syntax highlighter for the IR view's text: blocks, phis, values, and opcode keyword groups. */
 public class IRTokenMaker extends AbstractTokenMaker
@@ -26,6 +31,9 @@ public class IRTokenMaker extends AbstractTokenMaker
     private static final Set<String> CAST_KEYWORDS = Set.of("cast", "checkcast", "instanceof", "i2l", "i2f", "i2d", "l2i", "l2f", "l2d", "f2i", "f2l", "f2d", "d2i", "d2l", "d2f", "i2b", "i2c", "i2s");
 
     private static final Set<String> LOAD_STORE_KEYWORDS = Set.of("load", "store", "loadlocal", "storelocal");
+
+    /** A value the method computes or one it is passed, with the version of a variable behind it. */
+    private static final Pattern VALUE = Pattern.compile("[vp]\\d+(_\\d+)*");
 
     public static final int TOKEN_BLOCK = Token.RESERVED_WORD;
     public static final int TOKEN_PHI = Token.RESERVED_WORD_2;
@@ -78,10 +86,6 @@ public class IRTokenMaker extends AbstractTokenMaker
                     {
                         currentTokenType = Token.WHITESPACE;
                     }
-                    else if (c == 'v' && i + 1 < end && Character.isDigit(array[i + 1]))
-                    {
-                        currentTokenType = TOKEN_VALUE;
-                    }
                     else if (Character.isDigit(c) || (c == '-' && i + 1 < end && Character.isDigit(array[i + 1])))
                     {
                         currentTokenType = TOKEN_CONST;
@@ -118,15 +122,6 @@ public class IRTokenMaker extends AbstractTokenMaker
                     if (!Character.isWhitespace(c))
                     {
                         addToken(text, currentTokenStart, i - 1, Token.WHITESPACE, newStartOffset + currentTokenStart);
-                        currentTokenType = Token.NULL;
-                        i--;
-                    }
-                    break;
-
-                case TOKEN_VALUE:
-                    if (!Character.isDigit(c))
-                    {
-                        addToken(text, currentTokenStart, i - 1, TOKEN_VALUE, newStartOffset + currentTokenStart);
                         currentTokenType = Token.NULL;
                         i--;
                     }
@@ -198,8 +193,19 @@ public class IRTokenMaker extends AbstractTokenMaker
 
     private int classifyIdentifier(char[] array, int start, int end)
     {
+        boolean isPartOfName = start > 0 && (array[start - 1] == '.' || array[start - 1] == '/');
+        if (isPartOfName)
+        {
+            return Token.IDENTIFIER;
+        }
+
         String word = new String(array, start, end - start + 1);
         String lower = word.toLowerCase();
+
+        if (VALUE.matcher(word).matches())
+        {
+            return TOKEN_VALUE;
+        }
 
         if (word.equals("BLOCK") || lower.equals("block"))
         {
@@ -283,5 +289,30 @@ public class IRTokenMaker extends AbstractTokenMaker
         }
 
         return TOKEN_COMMENT;
+    }
+
+    /**
+     * Colors the tokens of the IR.
+     *
+     * @param scheme the colors of the code area
+     */
+    public static void color(SyntaxScheme scheme)
+    {
+        CodeColors.set(scheme, Token.OPERATOR, SyntaxColors.getIrOperator());
+        CodeColors.set(scheme, Token.LITERAL_STRING_DOUBLE_QUOTE, SyntaxColors.getJavaString());
+        CodeColors.set(scheme, Token.LITERAL_CHAR, SyntaxColors.getJavaString());
+        CodeColors.set(scheme, TOKEN_COMMENT, JStudioTheme.getTextSecondary());
+        CodeColors.set(scheme, TOKEN_DIVIDER, JStudioTheme.getAccentSecondary());
+        CodeColors.set(scheme, TOKEN_HEADER, JStudioTheme.getAccent());
+        CodeColors.set(scheme, TOKEN_BLOCK, SyntaxColors.getIrBlock());
+        CodeColors.set(scheme, TOKEN_PHI, SyntaxColors.getIrPhi());
+        CodeColors.set(scheme, TOKEN_VALUE, SyntaxColors.getIrValue());
+        CodeColors.set(scheme, TOKEN_OPERATOR, SyntaxColors.getIrOperator());
+        CodeColors.set(scheme, TOKEN_CONTROL, SyntaxColors.getIrControl());
+        CodeColors.set(scheme, TOKEN_INVOKE, SyntaxColors.getIrInvoke());
+        CodeColors.set(scheme, TOKEN_FIELD, SyntaxColors.getIrGetField());
+        CodeColors.set(scheme, TOKEN_CONST, SyntaxColors.getIrConstant());
+        CodeColors.set(scheme, TOKEN_NEW, SyntaxColors.getIrNew());
+        CodeColors.set(scheme, TOKEN_CAST, SyntaxColors.getIrCast());
     }
 }

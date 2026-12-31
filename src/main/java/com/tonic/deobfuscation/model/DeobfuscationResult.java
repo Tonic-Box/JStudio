@@ -1,14 +1,19 @@
 package com.tonic.deobfuscation.model;
 
+import java.util.Set;
+
 import com.tonic.deobfuscation.CallSites;
+import com.tonic.util.DescriptorParser;
 import com.tonic.yabr.parser.MethodEntry;
 import lombok.Getter;
 import lombok.Setter;
 
-/** One row of string decryption: a suspicious constant-pool string, or a call to a decryptor with its recovered arguments, with the decrypted text, decryptor used, timing, error, and whether it was patched in. */
+/** One row of string decryption: a suspicious constant-pool string, or a call to a decryptor with its recovered arguments, with the decrypted text, decryptor used, timing, error, and whether it took the place of the call. */
 @Getter
 public class DeobfuscationResult
 {
+
+    private static final Set<String> STRING_TYPES = Set.of("Ljava/lang/String;", "Ljava/lang/Object;", "Ljava/lang/CharSequence;", "Ljava/lang/Comparable;", "Ljava/io/Serializable;");
 
     private final String className;
     private final int constantPoolIndex;
@@ -52,22 +57,21 @@ public class DeobfuscationResult
      *
      * @param className the internal name of the class holding the call
      * @param callSite the call and its recovered arguments
-     * @param constantPoolIndex the constant-pool index of the call's string argument when patching that string applies the result, or -1
      * @return the row, showing the call's arguments as its original value
      */
-    public static DeobfuscationResult forCallSite(String className, CallSites.CallSite callSite, int constantPoolIndex)
+    public static DeobfuscationResult forCallSite(String className, CallSites.CallSite callSite)
     {
-        return new DeobfuscationResult(className, constantPoolIndex, callSite.describeArguments(), callSite);
+        return new DeobfuscationResult(className, -1, callSite.describeArguments(), callSite);
     }
 
     /**
-     * Tells whether applying the row can patch a constant-pool string.
+     * Tells whether the string can take the place of the call.
      *
-     * @return true when the row decrypted a string held at a known constant-pool index
+     * @return true when the row is a call that was decrypted and returns a string, rather than bytes or characters to make one of
      */
     public boolean isApplicable()
     {
-        return success && constantPoolIndex > 0;
+        return success && callSite != null && STRING_TYPES.contains(DescriptorParser.returnDescriptor(decryptorUsed.getDesc()));
     }
 
     /**
@@ -105,13 +109,13 @@ public class DeobfuscationResult
     /**
      * Describes the result's state.
      *
-     * @return Applied, Decrypted or Failed
+     * @return Applied, Decrypted, Failed, or Found while nothing was tried
      */
     public String getStatusText()
     {
         if (applied) return "Applied";
         if (success) return "Decrypted";
-        return "Failed";
+        return errorMessage == null ? "Found" : "Failed";
     }
 
     private String truncate(String s)

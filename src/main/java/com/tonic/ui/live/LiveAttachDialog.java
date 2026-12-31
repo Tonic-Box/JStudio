@@ -1,11 +1,16 @@
 package com.tonic.ui.live;
 
+import com.tonic.service.live.LiveAttachService;
 import com.tonic.live.AttachLauncher;
-import com.tonic.service.ProjectService;
+import com.tonic.live.LiveSession;
+import com.tonic.service.OpenedProject;
+import com.tonic.service.live.LiveProject;
 import com.tonic.ui.MainFrame;
-import com.tonic.ui.core.component.ThemedJDialog;
+import com.tonic.ui.core.SwingWorkers;
 import com.tonic.ui.core.component.ThemedJScrollPane;
+import com.tonic.util.Failures;
 
+import javax.swing.JDialog;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -14,34 +19,36 @@ import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
-import javax.swing.SwingWorker;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.Frame;
-import java.awt.Window;
-import java.lang.management.ManagementFactory;
+import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.CancellationException;
+import javax.swing.SwingUtilities;
 
 /** The "Attach to Live JVM" dialog; it lists local JVMs and builds a project from the chosen one's loaded classes on a background worker. */
-public final class LiveAttachDialog extends ThemedJDialog
+public final class LiveAttachDialog extends JDialog
 {
 
+    private final MainFrame mainFrame;
     private final DefaultListModel<AttachLauncher.JvmProcess> model = new DefaultListModel<>();
     private final JList<AttachLauncher.JvmProcess> list = new JList<>(model);
-    private final JCheckBox includeJdk = new JCheckBox("Include JDK / bootstrap classes");
+    private final JCheckBox includeJdk = new JCheckBox("Include the classes of Java itself");
     private final JProgressBar progress = new JProgressBar(0, 100);
     private final JLabel status = new JLabel("Select a running JVM to attach to.");
     private final JButton attachButton = new JButton("Attach");
+    private volatile boolean closed;
 
     /**
      * Creates the modal dialog and starts listing local JVMs.
      *
-     * @param owner the frame the dialog is modal to
+     * @param mainFrame the window the dialog is modal to and that shows the project
      */
-    public LiveAttachDialog(Frame owner)
+    public LiveAttachDialog(MainFrame mainFrame)
     {
-        super(owner, "Attach to Live JVM", true);
+        super(mainFrame, "Attach to Live JVM", true);
+        this.mainFrame = mainFrame;
         setLayout(new BorderLayout(8, 8));
 
         list.setVisibleRowCount(10);
@@ -69,37 +76,22 @@ public final class LiveAttachDialog extends ThemedJDialog
 
         setPreferredSize(new Dimension(560, 380));
         pack();
-        setLocationRelativeTo(owner);
+        setLocationRelativeTo(mainFrame);
         reloadJvmList();
     }
 
     private void reloadJvmList()
     {
-        model.clear();
-        try
-        {
-            List<AttachLauncher.JvmProcess> jvms = AttachLauncher.listJvms();
-            String self = currentPid();
-            for (AttachLauncher.JvmProcess p : jvms)
-            {
-                if (!p.getId().equals(self))
-                {
-                    model.addElement(p);
-                }
-            }
-            status.setText(model.isEmpty() ? "No attachable JVMs found." : "Select a JVM and Attach.");
-        }
-        catch (Throwable t)
-        {
-            status.setText("Failed to list JVMs: " + t.getMessage());
-        }
+        status.setText("Looking for JVMs...");
+        SwingWorkers.run(AttachLauncher::listJvms, this::showJvms, failure -> status.setText("The JVMs cannot be listed: " + Failures.describe(failure)));
     }
 
-    private static String currentPid()
+    private void showJvms(List<AttachLauncher.JvmProcess> jvms)
     {
-        String name = ManagementFactory.getRuntimeMXBean().getName();
-        int at = name.indexOf('@');
-        return at > 0 ? name.substring(0, at) : "";
+        String self = String.valueOf(ProcessHandle.current().pid());
+        model.clear();
+        jvms.stream().filter(jvm -> !jvm.getId().equals(self)).forEach(model::addElement);
+        status.setText(model.isEmpty() ? "No other JVM runs on this computer." : "Select a JVM and Attach.");
     }
 
     private void doAttach()
@@ -110,56 +102,79 @@ public final class LiveAttachDialog extends ThemedJDialog
             status.setText("Select a JVM first.");
             return;
         }
+        mainFrame.getProjectLifecycle().leaveProject(() -> attachTo(target.getId()));
+    }
+
+    private void attachTo(String pid)
+    {
+        mainFrame.getLiveTools().detach();
         attachButton.setEnabled(false);
         progress.setIndeterminate(true);
-        status.setText("Attaching to pid " + target.getId() + "...");
-        final boolean withJdk = includeJdk.isSelected();
+        status.setText("Attaching to pid " + pid + "...");
+        boolean withPlatform = includeJdk.isSelected();
+        SwingWorkers.run(() -> read(pid, withPlatform), this::show, this::showFailure);
+    }
 
-        new SwingWorker<Void, Object[]>()
+    private LiveProject read(String pid, boolean withPlatform) throws Exception
+    {
+        LiveSession session = LiveAttachService.getInstance().connect(pid);
+        try
         {
-            @Override
-            protected Void doInBackground() throws Exception
-            {
-                ProjectService.ProgressCallback cb = (cur, total, msg) -> publish(new Object[]{cur, total, msg});
-                LiveAttachService.getInstance().attach(target.getId(), withJdk, cb);
-                return null;
-            }
+            return LiveProject.read(session, withPlatform, this::report);
+        }
+        catch (IOException | RuntimeException e)
+        {
+            session.close();
+            throw e;
+        }
+    }
 
-            @Override
-            protected void process(List<Object[]> chunks)
-            {
-                Object[] last = chunks.get(chunks.size() - 1);
-                int cur = (int) last[0];
-                int total = (int) last[1];
-                progress.setIndeterminate(false);
-                progress.setMaximum(Math.max(1, total));
-                progress.setValue(cur);
-                status.setText(last[2] + "  (" + cur + "/" + total + ")");
-            }
+    private void report(int current, int total, String message)
+    {
+        if (closed)
+        {
+            throw new CancellationException();
+        }
+        SwingUtilities.invokeLater(() -> showProgress(current, total, message));
+    }
 
-            @Override
-            protected void done()
-            {
-                try
-                {
-                    get();
-                    status.setText("Attached.");
-                    Window owner = getOwner();
-                    if (owner instanceof MainFrame)
-                    {
-                        ((MainFrame) owner).setLiveCaptureEnabled(true);
-                    }
-                    dispose();
-                }
-                catch (Exception e)
-                {
-                    progress.setIndeterminate(false);
-                    attachButton.setEnabled(true);
-                    Throwable cause = e.getCause() != null ? e.getCause() : e;
-                    status.setText("Attach failed: " + cause.getMessage());
-                    JOptionPane.showMessageDialog(LiveAttachDialog.this, cause.getMessage(), "Attach failed", JOptionPane.ERROR_MESSAGE);
-                }
-            }
-        }.execute();
+    private void showProgress(int current, int total, String message)
+    {
+        progress.setIndeterminate(false);
+        progress.setMaximum(Math.max(1, total));
+        progress.setValue(current);
+        status.setText(message + "  (" + current + "/" + total + ")");
+    }
+
+    private void show(LiveProject attached)
+    {
+        if (closed)
+        {
+            attached.getSession().close();
+            return;
+        }
+        mainFrame.getProjectLifecycle().replace(OpenedProject.of(attached.getProject()));
+        LiveAttachService.getInstance().adopt(attached);
+        dispose();
+    }
+
+    private void showFailure(Throwable failure)
+    {
+        if (closed)
+        {
+            return;
+        }
+        progress.setIndeterminate(false);
+        attachButton.setEnabled(true);
+        String reason = Failures.describe(failure);
+        status.setText("Attach failed: " + reason);
+        JOptionPane.showMessageDialog(this, reason, "Attach failed", JOptionPane.ERROR_MESSAGE);
+    }
+
+    @Override
+    public void dispose()
+    {
+        closed = true;
+        super.dispose();
     }
 }

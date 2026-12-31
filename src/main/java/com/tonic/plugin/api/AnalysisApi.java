@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
-/** Analyses over the project: call graph, data flow, patterns, types, strings, decompiled source, cross-references, bytecode queries and dead code; state such as a built call graph or registered patterns lives in this instance, and in the GUI getAnalysis returns a new one on each call, so keep the instance you use. */
+/** Analyses over the project: call graph, data flow, patterns, types, strings, decompiled source, cross-references, bytecode queries and dead code; registered patterns live in this instance, which lasts as long as its project is open. */
 public interface AnalysisApi
 {
 
@@ -19,7 +19,7 @@ public interface AnalysisApi
     CallGraphApi getCallGraph();
 
     /**
-     * Returns the data-flow analyses, which are not implemented yet.
+     * Returns the data-flow analyses.
      *
      * @return the API, the same one for this instance
      */
@@ -78,15 +78,8 @@ public interface AnalysisApi
     interface CallGraphApi
     {
 
-        /** Builds, or rebuilds, the call graph of the whole project; does nothing when the project has no class pool. */
+        /** Builds the call graph of the whole project if it is not there for the classes as they are now; the queries do so themselves. */
         void build();
-
-        /**
-         * Rebuilds the call graph; the graph always covers the whole project, so this is the same as build.
-         *
-         * @param className the class the caller is interested in; the graph is built for every class
-         */
-        void buildForClass(String className);
 
         /**
          * Returns the methods that call any overload of a method.
@@ -107,13 +100,13 @@ public interface AnalysisApi
         List<CallSite> getCalleesOf(String className, String methodName);
 
         /**
-         * Finds a call chain between two methods; not implemented yet, so it builds the graph if needed and returns an empty list.
+         * Finds a shortest chain of calls from any overload of one method to any overload of another.
          *
-         * @param fromClass the starting method's class
-         * @param fromMethod the starting method's name
-         * @param toClass the target method's class
-         * @param toMethod the target method's name
-         * @return an empty list
+         * @param fromClass the calling class, internal or dotted
+         * @param fromMethod the calling method's name
+         * @param toClass the called class, internal or dotted
+         * @param toMethod the called method's name
+         * @return the methods along the chain as internal class name, dot and method name, both ends included, or an empty list when there is none
          */
         List<String> getCallChain(String fromClass, String fromMethod, String toClass, String toMethod);
 
@@ -253,59 +246,32 @@ public interface AnalysisApi
         DeadCodeResult analyze(boolean publicAsEntryPoints);
     }
 
-    /** Per-method data-flow analyses; not implemented yet, so every method returns an empty or false result. */
+    /** Follows values within one method, not into the methods it calls, and not through local variable slots but the values in them. */
     interface DataFlowApi
     {
 
         /**
-         * Builds a method's data-flow graph; not implemented yet.
+         * Builds a method's data-flow graph.
          *
-         * @param className the method's class
+         * @param className the declaring class
          * @param methodName the method's name
-         * @return a result carrying the names with no nodes or edges
+         * @param descriptor the method's JVM descriptor
+         * @return the graph, or empty when there is no such method or it has no code
          */
-        DataFlowResult analyze(String className, String methodName);
+        Optional<DataFlowResult> analyze(String className, String methodName, String descriptor);
 
         /**
-         * Tracks tainted data from a source to a sink; not implemented yet.
+         * Finds where values from outside leave a method again: parameters, field reads and call results that reach a call argument, a field write or the return value.
          *
-         * @param source the taint source
-         * @param sink the taint sink
-         * @return an empty list
-         */
-        List<TaintFlow> trackTaint(String source, String sink);
-
-        /**
-         * Lists the definitions of a local variable; not implemented yet.
-         *
-         * @param className the method's class
+         * @param className the declaring class
          * @param methodName the method's name
-         * @param varIndex the local-variable slot
-         * @return an empty list
+         * @param descriptor the method's JVM descriptor
+         * @return one flow for each pair of source and sink, with a shortest path; empty when there is none, no such method or no code
          */
-        List<String> getDefinitions(String className, String methodName, int varIndex);
-
-        /**
-         * Lists the uses of a local variable; not implemented yet.
-         *
-         * @param className the method's class
-         * @param methodName the method's name
-         * @param varIndex the local-variable slot
-         * @return an empty list
-         */
-        List<String> getUses(String className, String methodName, int varIndex);
-
-        /**
-         * Reports whether a method reads a variable before writing it; not implemented yet.
-         *
-         * @param className the method's class
-         * @param methodName the method's name
-         * @return false
-         */
-        boolean hasUninitializedRead(String className, String methodName);
+        List<TaintFlow> trackTaint(String className, String methodName, String descriptor);
     }
 
-    /** Searches for code patterns: plugin-registered matchers, method calls, field names and string literals; registered matchers live only in this instance. */
+    /** Searches for code patterns: plugin-registered matchers, method calls, field accesses, string literals and annotations; registered matchers live only in this instance. */
     interface PatternApi
     {
 
@@ -313,27 +279,26 @@ public interface AnalysisApi
          * Runs a registered matcher over every class, giving it the same ClassInfo the project API returns.
          *
          * @param patternType the name the matcher was registered under
-         * @return the matches from all classes, or an empty list when no matcher has the name
+         * @return the matches from all classes
+         * @throws IllegalArgumentException if no matcher has the name
          */
         List<PatternMatch> findPattern(String patternType);
 
         /**
-         * Finds calls to methods whose owner and name match the patterns, stopping at 100 results.
+         * Finds calls to methods whose owner and name match the patterns, in which a star stands for any text and everything else for itself.
          *
-         * @param ownerPattern the owner's internal name, where * matches anything and the rest is a regular expression matched against the whole name
-         * @param namePattern the method's name, where * matches anything and the rest is a regular expression matched against the whole name
-         * @return a new list with line -1, empty when the project has no class pool
-         * @throws java.util.regex.PatternSyntaxException if a pattern is not a valid regular expression
+         * @param ownerPattern the pattern for the owner's name, internal or dotted
+         * @param namePattern the pattern for the method's name
+         * @return the matches, each with the calling method, its descriptor under "descriptor" in the metadata, and the source line if known
          */
         List<PatternMatch> findMethodCalls(String ownerPattern, String namePattern);
 
         /**
-         * Finds reads and writes of fields whose owner and name match the patterns, stopping at 100 results.
+         * Finds reads and writes of fields whose owner and name match the patterns, in which a star stands for any text and everything else for itself.
          *
-         * @param ownerPattern the field owner's internal name, as named by the access instruction, where * matches anything and the rest is a regular expression matched against the whole name
-         * @param namePattern the field's name, where * matches anything and the rest is a regular expression matched against the whole name
-         * @return a new list with line -1, empty when the project has no class pool
-         * @throws java.util.regex.PatternSyntaxException if a pattern is not a valid regular expression
+         * @param ownerPattern the pattern for the name of the field's owner, internal or dotted, as the access instruction names it
+         * @param namePattern the pattern for the field's name
+         * @return the matches, each with the accessing method, its descriptor under "descriptor" in the metadata, and the source line if known
          */
         List<PatternMatch> findFieldAccess(String ownerPattern, String namePattern);
 
@@ -346,10 +311,10 @@ public interface AnalysisApi
         List<PatternMatch> findStringLiterals(String pattern);
 
         /**
-         * Finds uses of an annotation; not implemented yet.
+         * Finds the annotations on classes, fields, methods and parameters whose type matches a pattern.
          *
-         * @param annotationType the annotation's type
-         * @return an empty list
+         * @param annotationType the annotation's class name, internal or dotted, where a star stands for any text
+         * @return the matches; the text is the annotation's internal name, and the metadata says under "target" whether it is on a class, field, method or parameter, with the member's descriptor and the name of a field
          */
         List<PatternMatch> findAnnotations(String annotationType);
 
@@ -365,15 +330,6 @@ public interface AnalysisApi
     /** Type-hierarchy queries over the project's classes, using internal names; classes outside the project end the walk. */
     interface TypeApi
     {
-
-        /**
-         * Resolves a type descriptor; not implemented yet, so it returns the descriptor unchanged.
-         *
-         * @param className the context class, ignored
-         * @param descriptor the descriptor to resolve
-         * @return the descriptor
-         */
-        Optional<String> resolveType(String className, String descriptor);
 
         /**
          * Reports whether a type extends or implements another, walking superclasses and superinterfaces through the project.
@@ -515,29 +471,29 @@ public interface AnalysisApi
 
     }
 
-    /** One node of a data-flow graph. */
+    /** One value, or one use of it, in a data-flow graph. */
     @Getter
     final class DataFlowNode
     {
         private final int id;
         private final String type;
         private final String value;
-        private final int instructionIndex;
+        private final int lineNumber;
 
         /**
          * Creates a node.
          *
          * @param id the node's id within the graph
-         * @param type the node's kind
-         * @param value the node's value as text
-         * @param instructionIndex the instruction it comes from
+         * @param type the node's kind, such as PARAM, FIELD_LOAD, INVOKE_RESULT, INVOKE_ARG or RETURN
+         * @param value the node described as text
+         * @param lineNumber the source line it comes from, or -1 when unknown
          */
-        public DataFlowNode(int id, String type, String value, int instructionIndex)
+        public DataFlowNode(int id, String type, String value, int lineNumber)
         {
             this.id = id;
             this.type = type;
             this.value = value;
-            this.instructionIndex = instructionIndex;
+            this.lineNumber = lineNumber;
         }
 
     }
@@ -566,26 +522,32 @@ public interface AnalysisApi
 
     }
 
-    /** A path along which tainted data flows from a source to a sink. */
+    /** A path along which a value from outside flows to where it leaves a method again. */
     @Getter
     final class TaintFlow
     {
-        private final String source;
-        private final String sink;
-        private final List<String> path;
+        private final List<DataFlowNode> path;
 
         /**
          * Creates a flow.
          *
-         * @param source where the data comes from
-         * @param sink where it ends up
-         * @param path the steps in between
+         * @param path the steps from the source to the sink, both included
          */
-        public TaintFlow(String source, String sink, List<String> path)
+        public TaintFlow(List<DataFlowNode> path)
         {
-            this.source = source;
-            this.sink = sink;
-            this.path = path;
+            this.path = List.copyOf(path);
+        }
+
+        /** @return where the value comes from */
+        public DataFlowNode getSource()
+        {
+            return path.get(0);
+        }
+
+        /** @return where the value leaves the method */
+        public DataFlowNode getSink()
+        {
+            return path.get(path.size() - 1);
         }
 
     }

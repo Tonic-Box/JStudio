@@ -1,13 +1,11 @@
 package com.tonic.ui.graph.dot;
 
 import com.mxgraph.util.mxCellRenderer;
-import com.mxgraph.view.mxGraph;
 import com.tonic.graph.dot.DotGraph;
 import com.tonic.graph.dot.DotParser;
+import com.tonic.ui.core.component.LatestLoad;
 import com.tonic.ui.theme.JStudioTheme;
-import com.tonic.ui.theme.Theme;
-import com.tonic.ui.theme.ThemeChangeListener;
-import com.tonic.ui.theme.ThemeManager;
+import com.tonic.ui.theme.ThemeChanges;
 
 import javax.swing.BorderFactory;
 import javax.swing.JComponent;
@@ -28,23 +26,12 @@ import java.awt.image.BufferedImage;
 import java.util.function.Consumer;
 
 /** An inline, themed thumbnail of a DOT diagram scaled to the host's width; clicking it opens the interactive view. */
-public final class DotGraphView extends JPanel implements ThemeChangeListener
+public final class DotGraphView extends JPanel
 {
 
     private static final int MAX_INLINE_HEIGHT = 360;
     private static final int PAD = 6;
     private static final double EXPORT_SCALE = 2.0;
-
-    /**
-     * Renders DOT text as a thumbnail whose click opens a popup window.
-     *
-     * @param dot the DOT text
-     * @return the thumbnail, or a panel showing the raw text if it cannot be parsed or is empty
-     */
-    public static JComponent render(String dot)
-    {
-        return render(dot, null);
-    }
 
     /**
      * Renders DOT text as a thumbnail with a custom click handler, such as one opening the diagram as an editor tab.
@@ -84,6 +71,7 @@ public final class DotGraphView extends JPanel implements ThemeChangeListener
     private final String dotSource;
     private final DotGraph model;
     private final Consumer<String> onOpen;
+    private final LatestLoad images = new LatestLoad();
     private BufferedImage image;
     private int lastLayoutWidth = -1;
 
@@ -97,6 +85,7 @@ public final class DotGraphView extends JPanel implements ThemeChangeListener
         setToolTipText("Click to open the diagram");
         setBorder(BorderFactory.createEmptyBorder(PAD, 0, PAD, 0));
         renderImage();
+        ThemeChanges.follow(this, this::renderImage);
         addMouseListener(new MouseAdapter()
         {
             @Override
@@ -109,15 +98,12 @@ public final class DotGraphView extends JPanel implements ThemeChangeListener
 
     private void renderImage()
     {
-        try
+        images.run(load -> mxCellRenderer.createBufferedImage(DotGraphBuilder.build(model, load::isCancelled), null, EXPORT_SCALE, null, true, null), rendered ->
         {
-            mxGraph graph = DotGraphBuilder.build(model);
-            image = mxCellRenderer.createBufferedImage(graph, null, EXPORT_SCALE, null, true, null);
-        }
-        catch (RuntimeException e)
-        {
-            image = null;
-        }
+            image = rendered;
+            revalidate();
+            repaint();
+        });
     }
 
     private void openDiagram()
@@ -206,28 +192,6 @@ public final class DotGraphView extends JPanel implements ThemeChangeListener
         }
     }
 
-    @Override
-    public void addNotify()
-    {
-        super.addNotify();
-        ThemeManager.getInstance().addThemeChangeListener(this);
-    }
-
-    @Override
-    public void removeNotify()
-    {
-        ThemeManager.getInstance().removeThemeChangeListener(this);
-        super.removeNotify();
-    }
-
-    @Override
-    public void onThemeChanged(Theme newTheme)
-    {
-        renderImage();
-        revalidate();
-        repaint();
-    }
-
     private static JComponent fallback(String dot)
     {
         JPanel panel = new JPanel(new BorderLayout());
@@ -237,9 +201,8 @@ public final class DotGraphView extends JPanel implements ThemeChangeListener
         area.setEditable(false);
         area.setOpaque(false);
         area.setFont(JStudioTheme.getCodeFont(12));
-        area.setForeground(JStudioTheme.getTextPrimary());
         JScrollPane scroll = new JScrollPane(area, JScrollPane.VERTICAL_SCROLLBAR_NEVER, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-        scroll.setBorder(null);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.setOpaque(false);
         scroll.getViewport().setOpaque(false);
         panel.add(label("dot diagram (couldn't be rendered)"), BorderLayout.NORTH);

@@ -1,384 +1,151 @@
 package com.tonic.script.bridge;
 
-import com.tonic.yabr.analysis.pattern.PatternSearch;
-import com.tonic.yabr.analysis.pattern.Patterns;
-import com.tonic.yabr.analysis.pattern.SearchResult;
-import com.tonic.yabr.parser.ClassPool;
 import com.tonic.model.ProjectModel;
-import com.tonic.script.engine.ScriptFunction;
+import com.tonic.script.engine.ScriptConsole;
+import com.tonic.script.engine.ScriptException;
+import com.tonic.script.engine.ScriptObject;
 import com.tonic.script.engine.ScriptValue;
+import com.tonic.util.NamePatterns;
+import com.tonic.yabr.analysis.pattern.PatternSearch;
+import com.tonic.yabr.analysis.pattern.SearchResult;
+import com.tonic.yabr.analysis.ssa.ir.FieldAccessInstruction;
+import com.tonic.yabr.analysis.ssa.ir.IRInstruction;
+import com.tonic.yabr.analysis.ssa.ir.InvokeInstruction;
+import com.tonic.yabr.analysis.ssa.ir.NewInstruction;
+import com.tonic.yabr.analysis.ssa.ir.TypeCheckInstruction;
+import com.tonic.yabr.analysis.ssa.type.IRType;
+import java.util.List;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
-import java.util.*;
-
-/** The patterns script global: searches project bytecode for calls, field accesses, allocations, casts, null checks and throws, capped at a settable result limit. */
-public class PatternBridge extends AbstractBridge
+/** Lets scripts search the code of all classes. Names may contain stars. */
+public final class PatternBridge extends AbstractBridge
 {
 
-    private int resultLimit = 100;
+    private static final int DEFAULT_LIMIT = 1000;
+
+    private final ProjectModel project;
+    private final ScriptConsole console;
+    private int limit = DEFAULT_LIMIT;
 
     /**
-     * Creates a bridge with a result limit of 100.
+     * Creates the bridge.
      *
-     * @param projectModel the project to search
+     * @param project the project
+     * @param console where it says that a search stopped at the limit
      */
-    public PatternBridge(ProjectModel projectModel)
+    public PatternBridge(ProjectModel project, ScriptConsole console)
     {
-        super(projectModel);
+        super("patterns");
+        this.project = project;
+        this.console = console;
     }
 
     @Override
-    public ScriptValue createBridgeObject()
+    protected void addMembers(ScriptObject object)
     {
-        return createPatternObject();
-    }
-
-    /**
-     * Builds the patterns script object: the result limit and one search function per pattern kind.
-     *
-     * @return the object, ready to bind as a global
-     */
-    public ScriptValue createPatternObject()
-    {
-        Map<String, ScriptValue> props = new HashMap<>();
-
-        props.put("setLimit", ScriptValue.function(ScriptFunction.native1("setLimit", this::setLimit)));
-
-        props.put("findMethodCalls", ScriptValue.function(ScriptFunction.native1("findMethodCalls", this::findMethodCalls)));
-
-        props.put("findFieldAccesses", ScriptValue.function(ScriptFunction.native1("findFieldAccesses", this::findFieldAccesses)));
-
-        props.put("findAllocations", ScriptValue.function(ScriptFunction.native1("findAllocations", this::findAllocations)));
-
-        props.put("findCasts", ScriptValue.function(ScriptFunction.native1("findCasts", this::findCasts)));
-
-        props.put("findInstanceOf", ScriptValue.function(ScriptFunction.native1("findInstanceOf", this::findInstanceOf)));
-
-        props.put("findNullChecks", ScriptValue.function(ScriptFunction.native0("findNullChecks", this::findNullChecks)));
-
-        props.put("findThrows", ScriptValue.function(ScriptFunction.native0("findThrows", this::findThrows)));
-
-        props.put("findAll", ScriptValue.function(ScriptFunction.native1("findAll", this::findAll)));
-
-        props.put("count", ScriptValue.function(ScriptFunction.native1("count", this::countPattern)));
-
-        return ScriptValue.object(props);
-    }
-
-    private ScriptValue setLimit(ScriptValue limitVal)
-    {
-        this.resultLimit = (int) limitVal.asNumber();
-        return ScriptValue.NULL;
-    }
-
-    private PatternSearch createSearch()
-    {
-        ClassPool classPool = projectModel.getClassPool();
-        if (classPool == null)
+        object.function("setLimit", count ->
         {
+            limit = Math.max(1, count.asInt());
             return null;
-        }
-        return new PatternSearch(classPool)
-                .inAllClasses()
-                .limit(resultLimit);
+        });
+        object.function("findMethodCalls", name -> wrapAll(find("method", textOf(name))));
+        object.function("findFieldAccesses", name -> wrapAll(find("field", textOf(name))));
+        object.function("findAllocations", type -> wrapAll(find("new", textOf(type))));
+        object.function("findCasts", type -> wrapAll(find("cast", textOf(type))));
+        object.function("findInstanceOf", type -> wrapAll(find("instanceof", textOf(type))));
+        object.function("findNullChecks", () -> wrapAll(find("null", "")));
+        object.function("findThrows", () -> wrapAll(find("throw", "")));
+        object.function("findAll", wanted -> wrapAll(find(wanted)));
+        object.function("count", wanted -> find(wanted).size());
     }
 
-    private ScriptValue findMethodCalls(ScriptValue patternVal)
+    private static String textOf(ScriptValue value)
     {
-        PatternSearch search = createSearch();
-        if (search == null)
-        {
-            log("No class pool available");
-            return ScriptValue.array(new ArrayList<>());
-        }
-
-        try
-        {
-            List<SearchResult> results;
-            if (patternVal.isNull() || patternVal.asString().isEmpty())
-            {
-                results = search.findMethodCalls(Patterns.anyMethodCall());
-            }
-            else
-            {
-                String pattern = patternVal.asString();
-                if (pattern.contains("."))
-                {
-                    String[] parts = pattern.split("\\.", 2);
-                    results = search.findMethodCalls(parts[0], parts[1]);
-                }
-                else
-                {
-                    results = search.findMethodCalls(pattern);
-                }
-            }
-            log("Found " + results.size() + " method call matches");
-            return wrapResults(results);
-        }
-        catch (Exception e)
-        {
-            log("Pattern search error: " + e.getMessage());
-            return ScriptValue.array(new ArrayList<>());
-        }
+        return value.isNull() ? "" : value.asString();
     }
 
-    private ScriptValue findFieldAccesses(ScriptValue patternVal)
+    private List<SearchResult> find(ScriptValue wanted)
     {
-        PatternSearch search = createSearch();
-        if (search == null)
-        {
-            log("No class pool available");
-            return ScriptValue.array(new ArrayList<>());
-        }
+        ScriptObject options = wanted.asObject();
+        return find(options.has("type") ? options.get("type").asString() : "method", textOf(options.get("pattern")));
+    }
 
-        try
+    private List<SearchResult> find(String kind, String pattern)
+    {
+        List<SearchResult> found = search(kind, pattern);
+        if (found.size() >= limit)
         {
-            String pattern = patternVal.isNull() ? ".*" : patternVal.asString();
-            if (pattern.isEmpty()) pattern = ".*";
-            List<SearchResult> results = search.findFieldsByName(pattern);
-            log("Found " + results.size() + " field access matches");
-            return wrapResults(results);
+            console.warn("The search stopped at " + limit + " results. patterns.setLimit allows more");
         }
-        catch (Exception e)
+        return found;
+    }
+
+    private List<SearchResult> search(String kind, String pattern)
+    {
+        PatternSearch search = new PatternSearch(project.getClassPool()).inAllClasses().limit(limit);
+        switch (kind.toLowerCase())
         {
-            log("Pattern search error: " + e.getMessage());
-            return ScriptValue.array(new ArrayList<>());
+            case "method":
+            case "methodcall":
+                Predicate<String[]> called = member(pattern, true);
+                return find(search, InvokeInstruction.class, call -> called.test(new String[]{call.getOwner(), call.getName()}));
+            case "field":
+                Predicate<String[]> accessed = member(pattern, false);
+                return find(search, FieldAccessInstruction.class, access -> accessed.test(new String[]{access.getOwner(), access.getName()}));
+            case "new":
+            case "allocation":
+                Predicate<String> made = type(pattern);
+                return find(search, NewInstruction.class, allocation -> made.test(allocation.getClassName()));
+            case "cast":
+                Predicate<String> cast = type(pattern);
+                return find(search, TypeCheckInstruction.class, check -> check.isCast() && cast.test(nameOf(check.getTargetType())));
+            case "instanceof":
+                Predicate<String> tested = type(pattern);
+                return find(search, TypeCheckInstruction.class, check -> check.isInstanceOf() && tested.test(nameOf(check.getTargetType())));
+            case "null":
+                return search.findNullChecks();
+            case "throw":
+                return search.findThrows();
+            default:
+                throw new ScriptException("Cannot search for '" + kind + "', only for method, field, new, cast, instanceof, null and throw");
         }
     }
 
-    private ScriptValue findAllocations(ScriptValue patternVal)
+    private static <T extends IRInstruction> List<SearchResult> find(PatternSearch search, Class<T> kind, Predicate<T> wanted)
     {
-        PatternSearch search = createSearch();
-        if (search == null)
-        {
-            log("No class pool available");
-            return ScriptValue.array(new ArrayList<>());
-        }
-
-        try
-        {
-            List<SearchResult> results;
-            if (patternVal.isNull() || patternVal.asString().isEmpty())
-            {
-                results = search.findAllocations();
-            }
-            else
-            {
-                results = search.findAllocations(patternVal.asString());
-            }
-            log("Found " + results.size() + " allocation matches");
-            return wrapResults(results);
-        }
-        catch (Exception e)
-        {
-            log("Pattern search error: " + e.getMessage());
-            return ScriptValue.array(new ArrayList<>());
-        }
+        return search.findPattern((instruction, body, method, owner) -> kind.isInstance(instruction) && wanted.test(kind.cast(instruction)));
     }
 
-    private ScriptValue findCasts(ScriptValue patternVal)
+    private static Predicate<String[]> member(String pattern, boolean loneNameIsOwner)
     {
-        PatternSearch search = createSearch();
-        if (search == null)
-        {
-            log("No class pool available");
-            return ScriptValue.array(new ArrayList<>());
-        }
-
-        try
-        {
-            List<SearchResult> results;
-            if (patternVal.isNull() || patternVal.asString().isEmpty())
-            {
-                results = search.findCasts();
-            }
-            else
-            {
-                results = search.findCastsTo(patternVal.asString());
-            }
-            log("Found " + results.size() + " cast matches");
-            return wrapResults(results);
-        }
-        catch (Exception e)
-        {
-            log("Pattern search error: " + e.getMessage());
-            return ScriptValue.array(new ArrayList<>());
-        }
+        int dot = pattern.lastIndexOf('.');
+        String ownerPattern = dot >= 0 ? pattern.substring(0, dot) : loneNameIsOwner ? pattern : "";
+        String namePattern = dot >= 0 ? pattern.substring(dot + 1) : loneNameIsOwner ? "" : pattern;
+        Predicate<String> owner = type(ownerPattern);
+        Pattern name = NamePatterns.forMembers(namePattern.isEmpty() ? "*" : namePattern);
+        return found -> name.matcher(found[1]).matches() && owner.test(found[0]);
     }
 
-    private ScriptValue findInstanceOf(ScriptValue patternVal)
+    private static Predicate<String> type(String pattern)
     {
-        PatternSearch search = createSearch();
-        if (search == null)
+        if (pattern.isEmpty())
         {
-            log("No class pool available");
-            return ScriptValue.array(new ArrayList<>());
+            return name -> true;
         }
-
-        try
-        {
-            List<SearchResult> results;
-            if (patternVal.isNull() || patternVal.asString().isEmpty())
-            {
-                results = search.findInstanceOfChecks();
-            }
-            else
-            {
-                results = search.findInstanceOfChecks(patternVal.asString());
-            }
-            log("Found " + results.size() + " instanceof matches");
-            return wrapResults(results);
-        }
-        catch (Exception e)
-        {
-            log("Pattern search error: " + e.getMessage());
-            return ScriptValue.array(new ArrayList<>());
-        }
+        Pattern wanted = NamePatterns.forClasses(pattern);
+        return name -> wanted.matcher(name).matches() || wanted.matcher(name.substring(name.lastIndexOf('/') + 1)).matches();
     }
 
-    private ScriptValue findNullChecks()
+    private static String nameOf(IRType type)
     {
-        PatternSearch search = createSearch();
-        if (search == null)
-        {
-            log("No class pool available");
-            return ScriptValue.array(new ArrayList<>());
-        }
-
-        try
-        {
-            List<SearchResult> results = search.findNullChecks();
-            log("Found " + results.size() + " null check matches");
-            return wrapResults(results);
-        }
-        catch (Exception e)
-        {
-            log("Pattern search error: " + e.getMessage());
-            return ScriptValue.array(new ArrayList<>());
-        }
+        String descriptor = type.getDescriptor();
+        return descriptor.startsWith("L") ? descriptor.substring(1, descriptor.length() - 1) : descriptor;
     }
 
-    private ScriptValue findThrows()
+    private static List<ScriptObject> wrapAll(List<SearchResult> found)
     {
-        PatternSearch search = createSearch();
-        if (search == null)
-        {
-            log("No class pool available");
-            return ScriptValue.array(new ArrayList<>());
-        }
-
-        try
-        {
-            List<SearchResult> results = search.findThrows();
-            log("Found " + results.size() + " throw matches");
-            return wrapResults(results);
-        }
-        catch (Exception e)
-        {
-            log("Pattern search error: " + e.getMessage());
-            return ScriptValue.array(new ArrayList<>());
-        }
-    }
-
-    private ScriptValue findAll(ScriptValue configVal)
-    {
-        PatternSearch search = createSearch();
-        if (search == null)
-        {
-            log("No class pool available");
-            return ScriptValue.array(new ArrayList<>());
-        }
-
-        if (!configVal.isObject())
-        {
-            return ScriptValue.array(new ArrayList<>());
-        }
-
-        Map<String, ScriptValue> config = configVal.asObject();
-        String type = config.containsKey("type") ? config.get("type").asString() : "methodCall";
-        String pattern = config.containsKey("pattern") ? config.get("pattern").asString() : "";
-
-        try
-        {
-            List<SearchResult> results;
-            switch (type.toLowerCase())
-            {
-                case "methodcall":
-                case "method":
-                    if (pattern.isEmpty())
-                    {
-                        results = search.findMethodCalls(Patterns.anyMethodCall());
-                    }
-                    else if (pattern.contains("."))
-                    {
-                        String[] parts = pattern.split("\\.", 2);
-                        results = search.findMethodCalls(parts[0], parts[1]);
-                    }
-                    else
-                    {
-                        results = search.findMethodCalls(pattern);
-                    }
-                    break;
-                case "field":
-                    results = search.findFieldsByName(pattern.isEmpty() ? ".*" : pattern);
-                    break;
-                case "allocation":
-                case "new":
-                    results = pattern.isEmpty() ? search.findAllocations() : search.findAllocations(pattern);
-                    break;
-                case "cast":
-                    results = pattern.isEmpty() ? search.findCasts() : search.findCastsTo(pattern);
-                    break;
-                case "instanceof":
-                    results = pattern.isEmpty() ? search.findInstanceOfChecks() : search.findInstanceOfChecks(pattern);
-                    break;
-                case "null":
-                    results = search.findNullChecks();
-                    break;
-                case "throw":
-                    results = search.findThrows();
-                    break;
-                default:
-                    results = new ArrayList<>();
-            }
-            log("Found " + results.size() + " matches for type: " + type);
-            return wrapResults(results);
-        }
-        catch (Exception e)
-        {
-            log("Pattern search error: " + e.getMessage());
-            return ScriptValue.array(new ArrayList<>());
-        }
-    }
-
-    private ScriptValue countPattern(ScriptValue configVal)
-    {
-        ScriptValue results = findAll(configVal);
-        return ScriptValue.number(results.asArray().size());
-    }
-
-    private ScriptValue wrapResults(List<SearchResult> results)
-    {
-        List<ScriptValue> list = new ArrayList<>();
-        for (SearchResult result : results)
-        {
-            Map<String, ScriptValue> props = new HashMap<>();
-
-            if (result.getClassFile() != null)
-            {
-                props.put("className", ScriptValue.string(result.getClassFile().getClassName()));
-            }
-            if (result.getMethod() != null)
-            {
-                props.put("methodName", ScriptValue.string(result.getMethod().getName()));
-                props.put("methodDesc", ScriptValue.string(result.getMethod().getDesc()));
-            }
-            if (result.getDescription() != null)
-            {
-                props.put("description", ScriptValue.string(result.getDescription()));
-            }
-
-            list.add(ScriptValue.object(props));
-        }
-        return ScriptValue.array(list);
+        return found.stream().map(result -> new ScriptObject().value("className", result.getClassName()).value("methodName", result.getMethodName()).value("methodDesc", result.getMethodDescriptor()).value("description", result.getDescription())).collect(Collectors.toList());
     }
 }

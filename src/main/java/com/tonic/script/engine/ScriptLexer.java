@@ -180,18 +180,23 @@ public class ScriptLexer
                 }
                 else if (match('='))
                 {
-                    addToken(ScriptToken.Type.EQUALS_EQUALS);
+                    comparison(ScriptToken.Type.EQUALS_EQUALS, "==");
                 }
                 else
                 {
                     addToken(ScriptToken.Type.EQUALS);
                 }
                 break;
-
             case '!':
-                addToken(match('=') ? ScriptToken.Type.NOT_EQUALS : ScriptToken.Type.NOT);
+                if (match('='))
+                {
+                    comparison(ScriptToken.Type.NOT_EQUALS, "!=");
+                }
+                else
+                {
+                    addToken(ScriptToken.Type.NOT);
+                }
                 break;
-
             case '<':
                 addToken(match('=') ? ScriptToken.Type.LESS_EQUALS : ScriptToken.Type.LESS);
                 break;
@@ -258,89 +263,83 @@ public class ScriptLexer
 
     private void blockComment()
     {
-        int nesting = 1;
-        while (nesting > 0 && !isAtEnd())
+        int opened = line;
+        while (!isAtEnd() && !(peek() == '*' && peekNext() == '/'))
         {
-            if (peek() == '/' && peekNext() == '*')
-            {
-                advance();
-                advance();
-                nesting++;
-            }
-            else if (peek() == '*' && peekNext() == '/')
-            {
-                advance();
-                advance();
-                nesting--;
-            }
-            else
-            {
-                if (peek() == '\n')
-                {
-                    line++;
-                    column = 0;
-                }
-                advance();
-            }
-        }
-    }
-
-    private void string(char quote)
-    {
-        int startLine = line;
-        int startCol = column;
-        StringBuilder sb = new StringBuilder();
-
-        while (peek() != quote && !isAtEnd())
-        {
-            if (peek() == '\n')
+            if (advance() == '\n')
             {
                 line++;
-                column = 0;
-            }
-            if (peek() == '\\')
-            {
-                advance();
-                char escaped = advance();
-                switch (escaped)
-                {
-                    case 'n':
-                        sb.append('\n');
-                        break;
-                    case 't':
-                        sb.append('\t');
-                        break;
-                    case 'r':
-                        sb.append('\r');
-                        break;
-                    case '\\':
-                        sb.append('\\');
-                        break;
-                    case '"':
-                        sb.append('"');
-                        break;
-                    case '\'':
-                        sb.append('\'');
-                        break;
-                    default:
-                        sb.append(escaped);
-                        break;
-                }
-            }
-            else
-            {
-                sb.append(advance());
+                column = 1;
             }
         }
 
         if (isAtEnd())
         {
-            error("Unterminated string starting at " + startLine + ":" + startCol);
+            error("The comment opened on line " + opened + " is not closed");
             return;
         }
-
         advance();
-        tokens.add(new ScriptToken(ScriptToken.Type.STRING, sb.toString(), startLine, startCol));
+        advance();
+    }
+
+    private void string(char quote)
+    {
+        int startLine = line;
+        int startColumn = column - 1;
+        StringBuilder text = new StringBuilder();
+        while (!isAtEnd() && peek() != quote)
+        {
+            char character = advance();
+            if (character == '\n')
+            {
+                line++;
+                column = 1;
+            }
+            text.append(character == '\\' && !isAtEnd() ? escaped() : character);
+        }
+
+        if (isAtEnd())
+        {
+            errors.add("Line " + startLine + ", column " + startColumn + ": the text is not closed");
+            return;
+        }
+        advance();
+        tokens.add(new ScriptToken(ScriptToken.Type.STRING, text.toString(), startLine, startColumn));
+    }
+
+    private char escaped()
+    {
+        char character = advance();
+        switch (character)
+        {
+            case 'n':
+                return '\n';
+            case 't':
+                return '\t';
+            case 'r':
+                return '\r';
+            case 'u':
+                return unicode();
+            default:
+                return character;
+        }
+    }
+
+    private char unicode()
+    {
+        int end = current + 4;
+        if (end > source.length() || !source.substring(current, end).matches("[0-9a-fA-F]{4}"))
+        {
+            error("Expected four hexadecimal digits after \\u");
+            return 'u';
+        }
+
+        char character = (char) Integer.parseInt(source.substring(current, end), 16);
+        while (current < end)
+        {
+            advance();
+        }
+        return character;
     }
 
     private void number()
@@ -357,6 +356,11 @@ public class ScriptLexer
         {
             advance();
             if (peek() == '+' || peek() == '-') advance();
+            if (!isDigit(peek()))
+            {
+                error("Expected digits after the exponent");
+                return;
+            }
             while (isDigit(peek())) advance();
         }
 
@@ -423,6 +427,12 @@ public class ScriptLexer
         return isAlpha(c) || isDigit(c);
     }
 
+    private void comparison(ScriptToken.Type type, String operator)
+    {
+        match('=');
+        tokens.add(new ScriptToken(type, operator, line, column - (current - start)));
+    }
+
     private void addToken(ScriptToken.Type type)
     {
         String text = source.substring(start, current);
@@ -431,7 +441,6 @@ public class ScriptLexer
 
     private void error(String message)
     {
-        errors.add("Line " + line + ", column " + column + ": " + message);
-        tokens.add(new ScriptToken(ScriptToken.Type.ERROR, message, line, column));
+        errors.add("Line " + line + ", column " + (column - 1) + ": " + message);
     }
 }

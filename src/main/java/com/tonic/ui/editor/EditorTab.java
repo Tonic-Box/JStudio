@@ -1,5 +1,8 @@
 package com.tonic.ui.editor;
 
+import java.util.function.Consumer;
+import com.tonic.model.MemberName;
+import com.tonic.model.Symbol;
 import com.tonic.ui.editor.ast.ASTView;
 import com.tonic.ui.editor.attributes.AttributesView;
 import com.tonic.ui.editor.bytecode.BytecodeView;
@@ -19,23 +22,23 @@ import com.tonic.ui.editor.view.EditorView;
 import com.tonic.ui.live.heap.LiveInstancesView;
 import com.tonic.ui.live.statics.LiveStaticsView;
 import com.tonic.model.ClassEntryModel;
+import com.tonic.model.CodePlace;
+import com.tonic.model.Comment;
 import com.tonic.model.FieldEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.util.VisibleText;
 import lombok.Getter;
 
-import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.SwingConstants;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.util.EnumMap;
 import java.util.Map;
-import java.util.function.Consumer;
-import java.util.function.Supplier;
+import java.util.Optional;
 
-/** The editor tab for one class, switchable between view modes; source, bytecode, constant pool and hex are built up front, the rest load in the background on first use. */
+/** The editor tab for one class, switchable between view modes. A view is built when it is first shown and gets its content in the background. */
 public class EditorTab extends JPanel
 {
 
@@ -45,179 +48,121 @@ public class EditorTab extends JPanel
      */
     @Getter
     private final ClassEntryModel classEntry;
+    private final SourceActions actions;
     private final CardLayout cardLayout;
     private final JPanel cardPanel;
-    /**
-     * -- GETTER --
-     *  Get the breadcrumb bar for this tab.
-     */
-    @Getter
     private final BreadcrumbBar breadcrumbBar;
 
     private final SourceCodeView sourceView;
-    /**
-     * -- GETTER --
-     *  Get the BytecodeView for direct access.
-     */
-    @Getter
-    private final BytecodeView bytecodeView;
-    private final ConstPoolView constPoolView;
-    private final HexView hexView;
-
-    private volatile IRView irView;
-    private volatile LLVMView llvmView;
-    private volatile ASTView astView;
-    private volatile PDGView pdgView;
-    private volatile SDGView sdgView;
-    private volatile CPGView cpgView;
-    private volatile ControlFlowView controlFlowView;
-    private volatile CallGraphView callGraphView;
-    private volatile AttributesView attributesView;
-    private volatile StatisticsView statisticsView;
-    private volatile DualView dualView;
-    private volatile LiveInstancesView liveInstancesView;
-    private volatile LiveStaticsView liveStaticsView;
-
     private final Map<ViewMode, EditorView> views = new EnumMap<>(ViewMode.class);
 
     private int fontSize = 12;
     private boolean wordWrap = false;
-    private static final String LOADING_CARD = "LOADING";
+    private boolean annotationsOmitted = false;
+    private boolean usageLensEnabled = false;
 
     private ViewMode currentMode = ViewMode.SOURCE;
+    private Runnable viewModeListener = () ->
+    {
+    };
     private ProjectModel projectModel;
 
     /**
      * Creates the tab in source mode.
      *
      * @param classEntry the class to show
+     * @param actions what its source has the main window do
      */
-    public EditorTab(ClassEntryModel classEntry)
+    public EditorTab(ClassEntryModel classEntry, SourceActions actions)
     {
         this.classEntry = classEntry;
+        this.actions = actions;
 
         setLayout(new BorderLayout());
         setBackground(JStudioTheme.getBgTertiary());
 
         breadcrumbBar = new BreadcrumbBar();
-        breadcrumbBar.setClass(classEntry);
+        breadcrumbBar.show(classEntry.getClassName());
         add(breadcrumbBar, BorderLayout.NORTH);
 
         cardLayout = new CardLayout();
         cardPanel = new JPanel(cardLayout);
         cardPanel.setBackground(JStudioTheme.getBgTertiary());
 
-        JPanel loadingPanel = new JPanel(new BorderLayout());
-        loadingPanel.setBackground(JStudioTheme.getBgTertiary());
-        JLabel loadingLabel = new JLabel("Loading view...", SwingConstants.CENTER);
-        loadingLabel.setForeground(JStudioTheme.getTextSecondary());
-        loadingPanel.add(loadingLabel, BorderLayout.CENTER);
-        cardPanel.add(loadingPanel, LOADING_CARD);
-
-        sourceView = new SourceCodeView(classEntry);
-        sourceView.setOnRecompiled(this::onClassRecompiled);
-        cardPanel.add(sourceView, ViewMode.SOURCE.name());
-
-        bytecodeView = new BytecodeView(classEntry);
-        cardPanel.add(bytecodeView, ViewMode.BYTECODE.name());
-
-        constPoolView = new ConstPoolView(classEntry);
-        cardPanel.add(constPoolView, ViewMode.CONSTPOOL.name());
-
-        hexView = new HexView(classEntry);
-        cardPanel.add(hexView, ViewMode.HEX.name());
-
+        sourceView = new SourceCodeView(classEntry, actions);
         views.put(ViewMode.SOURCE, sourceView);
-        views.put(ViewMode.BYTECODE, bytecodeView);
-        views.put(ViewMode.CONSTPOOL, constPoolView);
-        views.put(ViewMode.HEX, hexView);
+        cardPanel.add(sourceView, ViewMode.SOURCE.name());
 
         add(cardPanel, BorderLayout.CENTER);
     }
 
-    private boolean isViewReady(ViewMode mode)
+    private EditorView view(ViewMode mode)
     {
-        return views.containsKey(mode);
+        EditorView view = views.get(mode);
+        if (view == null)
+        {
+            view = createView(mode);
+            view.setFontSize(fontSize);
+            view.setWordWrap(wordWrap);
+            views.put(mode, view);
+            cardPanel.add((JPanel) view, mode.name());
+        }
+        return view;
     }
 
-    private <T extends JPanel> void loadView(ViewMode mode, Supplier<T> viewFactory, Consumer<T> viewSetter)
-    {
-        T view = viewFactory.get();
-        applySettingsToView((EditorView) view);
-        viewSetter.accept(view);
-        cardPanel.add(view, mode.name());
-        views.put(mode, (EditorView) view);
-    }
-
-    private void applySettingsToView(EditorView view)
-    {
-        view.setFontSize(fontSize);
-        view.setWordWrap(wordWrap);
-    }
-
-    private void ensureViewLoaded(ViewMode mode)
+    private EditorView createView(ViewMode mode)
     {
         switch (mode)
         {
+            case BYTECODE:
+                return new BytecodeView(classEntry);
+            case CONSTPOOL:
+                return new ConstPoolView(classEntry);
+            case HEX:
+                return new HexView(load -> classEntry.getClassFile().write());
             case IR:
-                if (irView == null) loadView(mode, () -> new IRView(classEntry), v -> irView = v);
-                break;
+                return new IRView(classEntry);
             case LLVM:
-                if (llvmView == null) loadView(mode, () -> new LLVMView(classEntry), v -> llvmView = v);
-                break;
+                return new LLVMView(classEntry);
             case AST:
-                if (astView == null) loadView(mode, () -> new ASTView(classEntry), v -> astView = v);
-                break;
+                return new ASTView(classEntry);
             case PDG:
-                if (pdgView == null) loadView(mode, () -> new PDGView(classEntry), v -> pdgView = v);
-                break;
+                return new PDGView(classEntry);
             case SDG:
-                if (sdgView == null) loadView(mode, () -> new SDGView(classEntry), v -> sdgView = v);
-                break;
+                return new SDGView(classEntry);
             case CPG:
-                if (cpgView == null) loadView(mode, () -> new CPGView(classEntry), v -> cpgView = v);
-                break;
+                return new CPGView(classEntry);
             case CFG:
-                if (controlFlowView == null) loadView(mode, () -> new ControlFlowView(classEntry), v -> controlFlowView = v);
-                break;
+                return new ControlFlowView(classEntry);
             case CALLGRAPH:
-                if (callGraphView == null) loadView(mode, () -> new CallGraphView(classEntry), v ->
-                {
-                    callGraphView = v;
-                    if (projectModel != null) v.setProjectModel(projectModel);
-                });
-                break;
+                return new CallGraphView(classEntry, projectModel);
             case ATTRIBUTES:
-                if (attributesView == null) loadView(mode, () -> new AttributesView(classEntry), v -> attributesView = v);
-                break;
+                return new AttributesView(classEntry);
             case STATISTICS:
-                if (statisticsView == null) loadView(mode, () -> new StatisticsView(classEntry), v -> statisticsView = v);
-                break;
+                return new StatisticsView(classEntry);
             case DUAL:
-                if (dualView == null) loadView(mode, () -> new DualView(classEntry), v ->
-                {
-                    dualView = v;
-                    if (projectModel != null) v.setProjectModel(projectModel);
-                });
-                break;
+                return createDualView();
             case LIVE_INSTANCES:
-                if (liveInstancesView == null) loadView(mode, () -> new LiveInstancesView(classEntry), v -> liveInstancesView = v);
-                break;
+                return new LiveInstancesView(classEntry);
             case LIVE_STATICS:
-                if (liveStaticsView == null) loadView(mode, () -> new LiveStaticsView(classEntry), v -> liveStaticsView = v);
-                break;
+                return new LiveStaticsView(classEntry);
             default:
-                break;
+                throw new IllegalArgumentException(String.valueOf(mode));
         }
     }
 
-    private void refreshView(ViewMode mode)
+    private DualView createDualView()
     {
-        EditorView view = views.get(mode);
-        if (view != null)
-        {
-            view.refresh();
-        }
+        DualView dualView = new DualView(classEntry, actions);
+        dualView.setProjectModel(projectModel);
+        dualView.setOmitAnnotations(annotationsOmitted);
+        dualView.setUsageLensEnabled(usageLensEnabled);
+        return dualView;
+    }
+
+    private <T> Optional<T> existing(ViewMode mode, Class<T> type)
+    {
+        return Optional.ofNullable(views.get(mode)).map(type::cast);
     }
 
     /** @return the view mode the tab is showing */
@@ -233,27 +178,38 @@ public class EditorTab extends JPanel
      */
     public void setViewMode(ViewMode mode)
     {
+        boolean changed = currentMode != mode;
         this.currentMode = mode;
-        ensureViewLoaded(mode);
-        if (isViewReady(mode))
+        EditorView view = view(mode);
+        cardLayout.show(cardPanel, mode.name());
+        view.refresh();
+
+        if (changed)
         {
-            refreshView(mode);
-            cardLayout.show(cardPanel, mode.name());
-        }
-        else
-        {
-            cardLayout.show(cardPanel, LOADING_CARD);
+            viewModeListener.run();
         }
     }
 
     /**
-     * Sets whether the source view omits annotations.
+     * Sets what runs after the tab changed to another view mode.
+     *
+     * @param listener the action
+     */
+    public void setViewModeListener(Runnable listener)
+    {
+        this.viewModeListener = listener;
+    }
+
+    /**
+     * Sets whether the source omits annotations.
      *
      * @param omit true to hide annotations
      */
     public void setOmitAnnotations(boolean omit)
     {
+        annotationsOmitted = omit;
         sourceView.setOmitAnnotations(omit);
+        existing(ViewMode.DUAL, DualView.class).ifPresent(view -> view.setOmitAnnotations(omit));
     }
 
     /**
@@ -263,107 +219,59 @@ public class EditorTab extends JPanel
      */
     public void setUsageLensEnabled(boolean enabled)
     {
+        usageLensEnabled = enabled;
         sourceView.setUsageLensEnabled(enabled);
-        if (dualView != null)
-        {
-            dualView.setUsageLensEnabled(enabled);
-        }
+        existing(ViewMode.DUAL, DualView.class).ifPresent(view -> view.setUsageLensEnabled(enabled));
     }
 
-    /** Reloads the showing view's content from the class, if the view has been built. */
-    public void reloadCurrentView()
-    {
-        EditorView view = views.get(currentMode);
-        if (view != null)
-        {
-            view.reload();
-        }
-    }
-
-    /** Re-renders the source/bytecode breakpoint gutters (e.g. when the debug session connects/disconnects). */
-    public void refreshBreakpointGutters()
-    {
-        if (sourceView != null)
-        {
-            sourceView.refreshBreakpointGutter();
-        }
-        if (bytecodeView != null)
-        {
-            bytecodeView.refreshBreakpointGutter();
-        }
-    }
-
-    /** Drops the class's decompilation cache and reloads every loaded view, for use after the class was changed from outside the tab. */
+    /** Decompiles the class again and drops what its views show, for use after the class was changed from outside the tab. */
     public void reload()
     {
-        classEntry.invalidateDecompilationCache();
-        breadcrumbBar.setClass(classEntry);
-        for (EditorView view : views.values())
-        {
-            view.reload();
-        }
+        breadcrumbBar.show(classEntry.getClassName());
+        views.values().forEach(EditorView::reload);
     }
 
-    private void onClassRecompiled()
+    /** Shows the class as it is after it, or one it refers to, was changed. */
+    public void showChange()
     {
-        breadcrumbBar.setClass(classEntry);
-        for (Map.Entry<ViewMode, EditorView> entry : views.entrySet())
-        {
-            if (entry.getKey() != ViewMode.SOURCE)
-            {
-                entry.getValue().reload();
-            }
-        }
+        breadcrumbBar.show(classEntry.getClassName());
+        views.values().forEach(EditorView::showChange);
     }
 
     /**
-     * Returns the tab title, HTML-escaped.
+     * Reports whether the tab holds source that was typed and not compiled.
+     *
+     * @return true if it does
+     */
+    public boolean isDirty()
+    {
+        return sourceView.isDirty() || existing(ViewMode.DUAL, DualView.class).filter(DualView::isDirty).isPresent();
+    }
+
+    /**
+     * Returns the tab title.
      *
      * @return the class's simple name, or empty when it has none
      */
     public String getTitle()
     {
-        return sanitize(classEntry.getSimpleName());
+        return VisibleText.of(classEntry.getSimpleName());
     }
 
     /**
-     * Returns the tab tooltip, HTML-escaped.
+     * Returns the tab tooltip.
      *
      * @return the class's internal name, or empty when it has none
      */
     public String getTooltip()
     {
-        return sanitize(classEntry.getClassName());
-    }
-
-    private String sanitize(String text)
-    {
-        if (text == null) return "";
-        return text
-                .replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;");
+        return VisibleText.of(classEntry.getClassName());
     }
 
     /** Copies the showing view's selection to the clipboard. */
     public void copySelection()
     {
-        EditorView view = views.get(currentMode);
-        if (view != null)
-        {
-            view.copySelection();
-        }
-    }
-
-    /**
-     * Returns the showing view's text.
-     *
-     * @return the text, or empty while the view is loading
-     */
-    public String getText()
-    {
-        EditorView view = views.get(currentMode);
-        return view != null ? view.getText() : "";
+        view(currentMode).copySelection();
     }
 
     /**
@@ -373,11 +281,7 @@ public class EditorTab extends JPanel
      */
     public void goToLine(int line)
     {
-        EditorView view = views.get(currentMode);
-        if (view != null)
-        {
-            view.goToLine(line);
-        }
+        view(currentMode).goToLine(line);
     }
 
     /**
@@ -387,21 +291,24 @@ public class EditorTab extends JPanel
      */
     public void highlightLine(int line)
     {
-        EditorView view = views.get(currentMode);
-        if (view != null)
-        {
-            view.highlightLine(currentMode == ViewMode.SOURCE ? line - 1 : line);
-        }
+        view(currentMode).highlightLine(currentMode == ViewMode.SOURCE ? line - 1 : line);
+    }
+
+    /**
+     * Shows the line a comment is on in the source view.
+     *
+     * @param comment a comment on the tab's class
+     */
+    public void showComment(Comment comment)
+    {
+        setViewMode(ViewMode.SOURCE);
+        sourceView.showComment(comment);
     }
 
     /** Opens the showing view's find bar. */
     public void showFindDialog()
     {
-        EditorView view = views.get(currentMode);
-        if (view != null)
-        {
-            view.showFindDialog();
-        }
+        view(currentMode).showFindDialog();
     }
 
     /**
@@ -415,42 +322,71 @@ public class EditorTab extends JPanel
     }
 
     /**
+     * Finds what is at the caret of the source view.
+     *
+     * @param found receives the class, method or field that the name at the caret stands for, or else the one the caret is in, on the event thread
+     */
+    public void findSymbolAtCaret(Consumer<Symbol> found)
+    {
+        if (currentMode == ViewMode.SOURCE)
+        {
+            sourceView.findSymbolAtCaret(found);
+        }
+        else
+        {
+            found.accept(Symbol.of(classEntry.getClassName()));
+        }
+    }
+
+    /**
+     * Goes to a declaration in the source view.
+     *
+     * @param symbol the class, method or field
+     * @return true if the source view is showing and has the declaration
+     */
+    public boolean showDeclaration(Symbol symbol)
+    {
+        return currentMode == ViewMode.SOURCE && sourceView.showDeclaration(symbol);
+    }
+
+    /**
      * Returns the showing view's selected text.
      *
      * @return the selection, or null when nothing is selected or the view is loading
      */
     public String getSelectedText()
     {
-        EditorView view = views.get(currentMode);
-        return view != null ? view.getSelectedText() : null;
+        return view(currentMode).getSelectedText();
     }
 
     /**
-     * Scrolls the showing view to a method's declaration; views without method navigation search for its name.
+     * Scrolls the showing view to a method; views without method navigation search for its name.
      *
      * @param method the method
      */
     public void scrollToMethod(MethodEntryModel method)
     {
-        String methodName = method.getMethodEntry().getName();
-        String methodDesc = method.getMethodEntry().getDesc();
-        switch (currentMode)
+        showMethod(method.getMethodEntry().getName(), method.getMethodEntry().getDesc());
+    }
+
+    private void showMethod(String methodName, String methodDesc)
+    {
+        EditorView view = view(currentMode);
+        if (view instanceof SourceCodeView)
         {
-            case SOURCE:
-                sourceView.scrollToMethodDeclaration(methodName, methodDesc);
-                break;
-            case BYTECODE:
-                bytecodeView.scrollToMethod(methodName, methodDesc);
-                break;
-            case DUAL:
-                if (dualView != null) dualView.scrollToMethod(methodName, methodDesc);
-                break;
-            default:
-            {
-                EditorView view = views.get(currentMode);
-                if (view != null) view.scrollToText(methodName);
-                break;
-            }
+            ((SourceCodeView) view).scrollToMethodDeclaration(methodName, methodDesc);
+        }
+        else if (view instanceof BytecodeView)
+        {
+            ((BytecodeView) view).scrollToMethod(methodName, methodDesc);
+        }
+        else if (view instanceof DualView)
+        {
+            ((DualView) view).scrollToMethod(methodName, methodDesc);
+        }
+        else
+        {
+            view.scrollToText(methodName);
         }
     }
 
@@ -461,17 +397,14 @@ public class EditorTab extends JPanel
      */
     public void scrollToField(FieldEntryModel field)
     {
-        String fieldName = field.getName();
-        switch (currentMode)
+        EditorView view = view(currentMode);
+        if (view instanceof SourceCodeView)
         {
-            case SOURCE:
-                sourceView.scrollToFieldDeclaration(fieldName);
-                break;
-            case BYTECODE:
-                bytecodeView.scrollToField(fieldName);
-                break;
-            default:
-                break;
+            ((SourceCodeView) view).scrollToFieldDeclaration(new MemberName(field.getOwner().getClassName(), field.getName(), field.getDescriptor()));
+        }
+        else if (view instanceof BytecodeView)
+        {
+            ((BytecodeView) view).scrollToField(field.getName());
         }
     }
 
@@ -512,14 +445,7 @@ public class EditorTab extends JPanel
     {
         this.projectModel = projectModel;
         sourceView.setProjectModel(projectModel);
-        if (callGraphView != null)
-        {
-            callGraphView.setProjectModel(projectModel);
-        }
-        if (dualView != null)
-        {
-            dualView.setProjectModel(projectModel);
-        }
+        existing(ViewMode.DUAL, DualView.class).ifPresent(view -> view.setProjectModel(projectModel));
     }
 
     /**
@@ -528,12 +454,46 @@ public class EditorTab extends JPanel
      * @param methodName the method's name
      * @param methodDesc the method's descriptor
      * @param pc the bytecode offset
-     * @return false when the method is not found in the bytecode
+     * @return false when the class has no such method
      */
     public boolean navigateToPC(String methodName, String methodDesc, int pc)
     {
         setViewMode(ViewMode.BYTECODE);
-        return bytecodeView.highlightPC(methodName, methodDesc, pc);
+        ((BytecodeView) view(ViewMode.BYTECODE)).highlightPC(methodName, methodDesc, pc);
+        return hasMethod(methodName, methodDesc);
+    }
+
+    /**
+     * Tells whether the tab can show the code of a class as it is.
+     *
+     * @param className the internal name of the class
+     * @return true for the class of the tab, and in the source also for one declared inside it
+     */
+    public boolean shows(String className)
+    {
+        return classEntry.getClassName().equals(className) || currentMode == ViewMode.SOURCE && sourceView.shows(className);
+    }
+
+    /**
+     * Shows an instruction without taking the keyboard: in the bytecode if that is showing, and otherwise as the source line it works for.
+     *
+     * @param place the instruction
+     */
+    public void showPlace(CodePlace place)
+    {
+        if (currentMode == ViewMode.BYTECODE)
+        {
+            ((BytecodeView) view(ViewMode.BYTECODE)).showPlace(place);
+        }
+        else if (currentMode == ViewMode.DUAL)
+        {
+            ((DualView) view(ViewMode.DUAL)).showPlace(place);
+        }
+        else
+        {
+            setViewMode(ViewMode.SOURCE);
+            sourceView.showPlace(place);
+        }
     }
 
     /**
@@ -555,35 +515,18 @@ public class EditorTab extends JPanel
      * Scrolls the showing view to a method; views without method navigation search for its name.
      *
      * @param methodName the method's name
-     * @param methodDesc the method's descriptor
-     * @return true if the view moved, false in the hex view or while the view is loading
+     * @param methodDesc the method's descriptor, or null or empty to match by name
+     * @return false when the class has no such method
      */
     public boolean navigateToMethod(String methodName, String methodDesc)
     {
-        switch (currentMode)
-        {
-            case BYTECODE:
-                return bytecodeView.scrollToMethod(methodName, methodDesc);
-            case DUAL:
-                if (dualView != null)
-                {
-                    dualView.scrollToMethod(methodName, methodDesc);
-                    return true;
-                }
-                return false;
-            case HEX:
-                return false;
-            default:
-            {
-                EditorView view = views.get(currentMode);
-                if (view != null)
-                {
-                    view.scrollToText(methodName);
-                    return true;
-                }
-                return false;
-            }
-        }
+        String desc = methodDesc == null || methodDesc.isEmpty() ? null : methodDesc;
+        showMethod(methodName, desc);
+        return hasMethod(methodName, desc);
     }
 
+    private boolean hasMethod(String methodName, String methodDesc)
+    {
+        return classEntry.getMethods().stream().anyMatch(method -> method.getName().equals(methodName) && (methodDesc == null || method.getMethodEntry().getDesc().equals(methodDesc)));
+    }
 }

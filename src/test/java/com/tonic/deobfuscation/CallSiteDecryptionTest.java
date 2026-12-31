@@ -6,18 +6,26 @@ import static com.tonic.yabr.type.AccessFlags.ACC_STATIC;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tonic.yabr.builder.ClassBuilder;
 import com.tonic.deobfuscation.detection.DecryptorDetector;
 import com.tonic.deobfuscation.model.DecryptorCandidate;
 import com.tonic.deobfuscation.model.DeobfuscationResult;
+import com.tonic.deobfuscation.patch.CallSitePatcher;
 import com.tonic.model.ProjectModel;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ClassPool;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.service.ProjectService;
+import com.tonic.yabr.analysis.CodeWriter;
+import com.tonic.yabr.analysis.instruction.Instruction;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -49,7 +57,6 @@ class CallSiteDecryptionTest
                 .vreturn().end().end()
                 .build();
         project.addClass(cf);
-        DeobfuscationService.getInstance().initialize();
     }
 
     @AfterEach
@@ -73,7 +80,6 @@ class CallSiteDecryptionTest
         assertEquals(2, results.size());
         assertTrue(results.get(0).isSuccess(), results.get(0).getErrorMessage());
         assertEquals("secret", results.get(0).getDecryptedValue());
-        assertFalse(results.get(0).isApplicable());
         assertFalse(results.get(1).isSuccess());
         assertTrue(results.get(1).getErrorMessage().contains("argument 2"));
     }
@@ -96,6 +102,23 @@ class CallSiteDecryptionTest
 
         assertEquals(1, results.size());
         assertEquals("five", results.get(0).getDecryptedValue(), results.get(0).getErrorMessage());
+    }
+
+    @Test
+    @DisplayName("applying a string removes the call and what only loaded its arguments, and refuses once the code has changed")
+    void stringsReplaceCalls() throws IOException
+    {
+        List<DeobfuscationResult> results = new ArrayList<>(DeobfuscationService.getInstance().decryptCallSites(cf, candidate("choose")));
+        results.addAll(DeobfuscationService.getInstance().decryptCallSites(cf, candidate("fromBytes")));
+        List<DeobfuscationResult> again = DeobfuscationService.getInstance().decryptCallSites(cf, candidate("index"));
+
+        assertEquals(2, CallSitePatcher.apply(results));
+
+        List<Integer> opcodes = new CodeWriter(results.get(0).getCallSite().getCaller()).getInstructions().stream().map(Instruction::getOpcode).collect(Collectors.toList());
+        assertEquals(List.of(0x12, 0x57, 0x05, 0xbc, 0x59, 0x04, 0x10, 0x54, 0x57, 0x12, 0x57), opcodes.subList(0, 11));
+        assertEquals(2, opcodes.stream().filter(opcode -> opcode == 0xb8).count());
+        assertThrows(IllegalStateException.class, () -> CallSitePatcher.apply(again));
+        assertEquals("a/Enc", new ClassFile(new ByteArrayInputStream(cf.write())).getClassName());
     }
 
     @Test

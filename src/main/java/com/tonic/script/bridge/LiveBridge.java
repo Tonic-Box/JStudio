@@ -2,129 +2,84 @@ package com.tonic.script.bridge;
 
 import com.tonic.live.Deadlocks;
 import com.tonic.live.LiveSession;
-import com.tonic.live.protocol.ContentionEdge;
-import com.tonic.live.protocol.ThreadInfo;
+import com.tonic.live.protocol.ThreadStack;
 import com.tonic.model.ClassEntryModel;
-import com.tonic.model.ProjectModel;
-import com.tonic.script.engine.ScriptFunction;
-import com.tonic.script.engine.ScriptInterpreter;
+import com.tonic.script.engine.ScriptException;
+import com.tonic.script.engine.ScriptObject;
 import com.tonic.script.engine.ScriptValue;
-import com.tonic.service.ProjectService;
-
-import java.util.ArrayList;
-import java.util.HashMap;
+import com.tonic.service.live.LiveProject;
+import com.tonic.util.Failures;
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
-/** The live script global for an attached JVM: threads, deadlock detection, class-load capture and redefinition from the project, each a synchronous call on the script thread. */
+/** Lets scripts work with the program JStudio is attached to. */
 public final class LiveBridge extends AbstractBridge
 {
 
+    private final LiveProject live;
     private final LiveSession session;
 
     /**
-     * Creates a bridge over a live session.
+     * Creates the bridge.
      *
-     * @param interpreter the interpreter that runs script callbacks
-     * @param session the attached JVM's session
+     * @param live the attached program
      */
-    public LiveBridge(ScriptInterpreter interpreter, LiveSession session)
+    public LiveBridge(LiveProject live)
     {
-        super(interpreter, null);
-        this.session = session;
+        super("live");
+        this.live = live;
+        this.session = live.getSession();
+    }
+
+    /** Something asked of the program, which may be gone. */
+    @FunctionalInterface
+    private interface Request<T>
+    {
+
+        T send() throws IOException;
     }
 
     @Override
-    public ScriptValue createBridgeObject()
+    protected void addMembers(ScriptObject object)
     {
-        Map<String, ScriptValue> p = new HashMap<>();
-        p.put("threads", ScriptValue.function(ScriptFunction.native0("threads", this::threads)));
-        p.put("deadlocks", ScriptValue.function(ScriptFunction.native0("deadlocks", this::deadlocks)));
-        p.put("captureLoads", ScriptValue.function(ScriptFunction.native1("captureLoads", this::captureLoads)));
-        p.put("redefineFromProject", ScriptValue.function(ScriptFunction.native1("redefineFromProject", this::redefineFromProject)));
-        return ScriptValue.object(p);
+        object.function("threads", () -> ask(() -> session.getThreadStacks(0)).stream().map(LiveBridge::wrap).collect(Collectors.toList()));
+        object.function("deadlocks", () -> Deadlocks.find(ask(session::getContention)).stream().map(ring -> ring.stream().map(String::valueOf).collect(Collectors.toList())).collect(Collectors.toList()));
+        object.function("captureLoads", capture -> ask(() ->
+        {
+            session.setCaptureLoads(capture.asBoolean());
+            return true;
+        }));
+        object.function("redefineFromProject", this::redefine);
     }
 
-    private ScriptValue threads()
+    private static <T> T ask(Request<T> request)
     {
         try
         {
-            List<ScriptValue> out = new ArrayList<>();
-            for (ThreadInfo t : session.getThreads())
-            {
-                Map<String, ScriptValue> tm = new HashMap<>();
-                tm.put("id", ScriptValue.number(t.getId()));
-                tm.put("name", ScriptValue.string(t.getName()));
-                tm.put("state", ScriptValue.number(t.getState()));
-                out.add(ScriptValue.object(tm));
-            }
-            return ScriptValue.array(out);
+            return request.send();
         }
-        catch (Exception e)
+        catch (IOException e)
         {
-            log("threads failed: " + e.getMessage());
-            return ScriptValue.NULL;
+            throw new ScriptException("The attached program did not do it: " + Failures.describe(e));
         }
     }
 
-    private ScriptValue deadlocks()
+    private static ScriptObject wrap(ThreadStack thread)
     {
-        try
-        {
-            List<ContentionEdge> edges = session.getContention();
-            List<List<ContentionEdge>> cycles = Deadlocks.find(edges);
-            List<ScriptValue> out = new ArrayList<>();
-            for (List<ContentionEdge> cycle : cycles)
-            {
-                List<ScriptValue> ring = new ArrayList<>();
-                for (ContentionEdge e : cycle)
-                {
-                    ring.add(ScriptValue.string(e.toString()));
-                }
-                out.add(ScriptValue.array(ring));
-            }
-            return ScriptValue.array(out);
-        }
-        catch (Exception e)
-        {
-            log("deadlocks failed: " + e.getMessage());
-            return ScriptValue.NULL;
-        }
+        return new ScriptObject().value("id", thread.getId()).value("name", thread.getName()).value("state", thread.getStateEnum().name());
     }
 
-    private ScriptValue captureLoads(ScriptValue onVal)
+    private boolean redefine(ScriptValue type)
     {
-        try
+        ClassEntryModel picked = type.asJava(ClassEntryModel.class);
+        ClassEntryModel entry = picked != null ? picked : live.getProject().findClassByName(type.asString());
+        if (entry == null)
         {
-            session.setCaptureLoads(onVal.asBoolean());
-            return ScriptValue.bool(true);
+            throw new ScriptException("There is no class " + type.asString());
         }
-        catch (Exception e)
-        {
-            log("captureLoads failed: " + e.getMessage());
-            return ScriptValue.bool(false);
-        }
-    }
-
-    private ScriptValue redefineFromProject(ScriptValue clsVal)
-    {
-        try
-        {
-            String internalName = clsVal.asString();
-            ProjectModel project = ProjectService.getInstance().getCurrentProject();
-            ClassEntryModel entry = project == null ? null : project.getClass(internalName);
-            if (entry == null)
-            {
-                log("redefineFromProject: class not in project: " + internalName);
-                return ScriptValue.bool(false);
-            }
-            session.redefineClass(internalName, entry.getClassFile().write());
-            return ScriptValue.bool(true);
-        }
-        catch (Exception e)
-        {
-            log("redefineFromProject failed: " + e.getMessage());
-            return ScriptValue.bool(false);
-        }
+        ask(() -> live.redefine(List.of(entry.getClassFile()), Map.of()));
+        return true;
     }
 }

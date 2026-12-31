@@ -22,6 +22,6 @@ class REPLModeTest
         Terminal terminal = TerminalBuilder.builder().streams(new ByteArrayInputStream(":help\n".getBytes(StandardCharsets.UTF_8)), new ByteArrayOutputStream()).dumb(true).build();
         REPLMode repl = new REPLMode(terminal);
 
-        assertTimeoutPreemptively(Duration.ofSeconds(20), repl::run);
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> repl.run(null));
     }
 }

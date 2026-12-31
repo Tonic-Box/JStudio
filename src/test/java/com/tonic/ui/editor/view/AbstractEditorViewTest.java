@@ -4,12 +4,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.util.concurrent.atomic.AtomicInteger;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("AbstractEditorView defaults and load scaffolding")
 class AbstractEditorViewTest
@@ -23,13 +18,14 @@ class AbstractEditorViewTest
 
     private static class TestView extends AbstractEditorView
     {
-        final AtomicInteger refreshes = new AtomicInteger();
+        int loads;
         int goToLineArg = Integer.MIN_VALUE;
 
         @Override
-        public void refresh()
+        protected void startLoading()
         {
-            refreshes.incrementAndGet();
+            loads++;
+            loaded = true;
         }
 
         @Override
@@ -40,34 +36,25 @@ class AbstractEditorViewTest
     }
 
     @Test
-    void reloadClearsLoadedThenRefreshes()
+    @DisplayName("a view loads once, and a hidden one loads again only when it is next shown")
+    void loadsWhenShown()
     {
-        TestView v = new TestView();
-        v.loaded = true;
-        v.reload();
-        assertFalse(v.loaded);
-        assertEquals(1, v.refreshes.get());
+        TestView view = new TestView();
+        view.refresh();
+        view.refresh();
+        assertEquals(1, view.loads);
+
+        view.reload();
+        assertEquals(1, view.loads);
+        view.refresh();
+        assertEquals(2, view.loads);
     }
 
     @Test
     void highlightLineFallsBackToGoToLine()
     {
-        TestView v = new TestView();
-        v.highlightLine(42);
-        assertEquals(42, v.goToLineArg);
-    }
-
-    @Test
-    void contractDefaultsAreNoOps()
-    {
-        TestView v = new TestView();
-        assertEquals("", v.getText());
-        assertNull(v.getSelectedText());
-        v.copySelection();
-        v.showFindDialog();
-        v.scrollToText("x");
-        v.setFontSize(14);
-        v.setWordWrap(true);
-        assertTrue(true);
+        TestView view = new TestView();
+        view.highlightLine(42);
+        assertEquals(42, view.goToLineArg);
     }
 }

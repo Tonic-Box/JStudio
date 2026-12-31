@@ -1,14 +1,17 @@
 package com.tonic.ui.dialog.filechooser;
 
-/** What a file chooser selects. */
+/** What a file chooser asks for. */
 public enum FileChooserMode
 {
-    /** Open one or more existing files. */
+    /** Existing files. */
     OPEN_FILE,
 
-    /** Choose a location and name to save a file. */
+    /** Existing files or directories. */
+    OPEN_FILE_OR_DIRECTORY,
+
+    /** The name and place of a file to write. */
     SAVE_FILE,
 
-    /** Select a single directory. */
+    /** An existing directory. */
     SELECT_DIRECTORY
 }

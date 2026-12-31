@@ -1,7 +1,6 @@
 package com.tonic.ui.layout;
 
 import com.tonic.ui.core.component.ThemedJPanel;
-import com.tonic.ui.theme.JStudioTheme;
 
 import java.awt.BorderLayout;
 import java.awt.Dimension;
@@ -31,7 +30,6 @@ public final class FloatingStack
         window = new JDialog((Window) null);
         window.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
         final ThemedJPanel holder = new ThemedJPanel(ThemedJPanel.BackgroundStyle.PRIMARY, new BorderLayout());
-        holder.setBackground(JStudioTheme.getBgPrimary());
         holder.add(strip, BorderLayout.CENTER);
         window.setContentPane(holder);
         window.setSize(SIZE);

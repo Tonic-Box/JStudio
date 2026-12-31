@@ -1,86 +1,75 @@
 package com.tonic.ui.editor.statistics;
 
-import lombok.Builder;
+import com.tonic.model.ClassEntryModel;
+import com.tonic.model.MethodEntryModel;
+import com.tonic.yabr.analysis.instruction.Instruction;
+import com.tonic.yabr.analysis.instruction.InstructionFactory;
 import lombok.Getter;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
-/** The size, shape and complexity figures computed for one class. */
+/** The size, shape and complexity of one class. */
 @Getter
-@Builder
-public class ClassStatistics
+public final class ClassStatistics
 {
 
-    private final int methodCount;
     private final int fieldCount;
-    private final int totalBytecodeSize;
-    private final double averageComplexity;
-    private final int interfaceCount;
-    private final int abstractMethodCount;
-    private final int staticMethodCount;
-    private final int nativeMethodCount;
+    private final List<MethodStatistics> methods = new ArrayList<>();
+    private final Map<OpcodeCategory, Integer> opcodes = new EnumMap<>(OpcodeCategory.class);
 
-    private final List<MethodSizeInfo> methodSizes;
-    private final List<MethodDetailInfo> methodDetails;
-    private final Map<OpcodeCategory, Integer> opcodeDistribution;
-
-    private final int lowComplexityCount;
-    private final int mediumComplexityCount;
-    private final int highComplexityCount;
-
-    /** The bytecode size and frame limits of one method. */
-    @Getter
-    @Builder
-    public static class MethodSizeInfo
+    /**
+     * Counts and measures a class; takes a while for a large one.
+     *
+     * @param classEntry the class
+     */
+    public ClassStatistics(ClassEntryModel classEntry)
     {
-        private final String name;
-        private final int bytecodeSize;
-        private final int maxStack;
-        private final int maxLocals;
-    }
-
-    /** The per-method figures shown in the statistics table: size, frame limits, complexity, loops, branches and modifiers. */
-    @Getter
-    @Builder
-    public static class MethodDetailInfo
-    {
-        private final String name;
-        private final String descriptor;
-        private final int bytecodeSize;
-        private final int maxStack;
-        private final int maxLocals;
-        private final int cyclomaticComplexity;
-        private final int loopCount;
-        private final int branchCount;
-        private final boolean isStatic;
-        private final boolean isAbstract;
-        private final boolean isNative;
-    }
-
-    /** The groups instructions are counted in for the opcode distribution, each with a display name and description. */
-    @Getter
-    public enum OpcodeCategory
-    {
-        INVOKE("Invoke", "Method invocations"),
-        LOAD("Load", "Load operations"),
-        STORE("Store", "Store operations"),
-        BRANCH("Branch", "Control flow branches"),
-        CONST("Const", "Constants and literals"),
-        ARITHMETIC("Arithmetic", "Math operations"),
-        ARRAY("Array", "Array operations"),
-        FIELD("Field", "Field access"),
-        STACK("Stack", "Stack manipulation"),
-        RETURN("Return", "Return statements"),
-        OTHER("Other", "Other instructions");
-
-        private final String displayName;
-        private final String description;
-
-        OpcodeCategory(String displayName, String description)
+        this.fieldCount = classEntry.getFields().size();
+        for (MethodEntryModel method : classEntry.getMethods())
         {
-            this.displayName = displayName;
-            this.description = description;
+            MethodStatistics statistics = new MethodStatistics(method);
+            methods.add(statistics);
+            if (statistics.getCode() != null)
+            {
+                count(InstructionFactory.parse(statistics.getCode().getCode(), classEntry.getClassFile().getConstPool()));
+            }
         }
+        methods.sort(Comparator.comparingInt(MethodStatistics::getSize).reversed());
+    }
+
+    private void count(List<Instruction> instructions)
+    {
+        for (Instruction instruction : instructions)
+        {
+            opcodes.merge(OpcodeCategory.of(instruction.getOpcode() & 0xff), 1, Integer::sum);
+        }
+    }
+
+    /** @return the bytes the code of all methods takes */
+    public int getSize()
+    {
+        return methods.stream().mapToInt(MethodStatistics::getSize).sum();
+    }
+
+    /** @return the average cyclomatic complexity of the methods that could be measured, 0 without any */
+    public double getAverageComplexity()
+    {
+        return methods.stream().filter(method -> method.getComplexity() != null).mapToInt(method -> method.getComplexity().getCyclomaticComplexity()).average().orElse(0);
+    }
+
+    /**
+     * Counts the methods of a range of complexity.
+     *
+     * @param least the least cyclomatic complexity
+     * @param most the greatest
+     * @return the number of methods
+     */
+    public int countComplexity(int least, int most)
+    {
+        return (int) methods.stream().filter(method -> method.getComplexity() != null).mapToInt(method -> method.getComplexity().getCyclomaticComplexity()).filter(complexity -> complexity >= least && complexity <= most).count();
     }
 }

@@ -1,7 +1,7 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.yabr.analysis.source.decompile.DecompileResult;
 import com.tonic.event.events.FindUsagesEvent;
+import com.tonic.model.LineSpan;
 
 import java.awt.Rectangle;
 import java.util.ArrayList;
@@ -18,7 +18,7 @@ public final class UsageLens
         final FindUsagesEvent.TargetType type;
         final String memberName;
         final String memberDescriptor;
-        final DecompileResult.MemberSpan span;
+        final LineSpan span;
         final int count;
 
         /**
@@ -27,10 +27,10 @@ public final class UsageLens
          * @param type the member kind
          * @param memberName the member name
          * @param memberDescriptor the member descriptor
-         * @param span the member's declaration span in the unfiltered source; a null span is skipped
+         * @param span where the source has the member
          * @param count the number of usages
          */
-        public LensTarget(FindUsagesEvent.TargetType type, String memberName, String memberDescriptor, DecompileResult.MemberSpan span, int count)
+        public LensTarget(FindUsagesEvent.TargetType type, String memberName, String memberDescriptor, LineSpan span, int count)
         {
             this.type = type;
             this.memberName = memberName;
@@ -73,69 +73,24 @@ public final class UsageLens
     }
 
     /**
-     * Builds a lens entry for every target whose declaration lands within the source.
+     * Builds a lens entry for every target.
      *
      * @param sourceLines the displayed source, split into lines
      * @param targets the members to lens
-     * @return the entries sorted by anchor line; empty when either argument is null
+     * @return the entries sorted by anchor line
      */
     public static List<LensEntry> compute(String[] sourceLines, List<LensTarget> targets)
     {
-        return compute(sourceLines, targets, null);
-    }
-
-    /**
-     * Builds a lens entry for every target whose declaration survives into a filtered view of the source.
-     *
-     * @param sourceLines the displayed source, split into lines
-     * @param targets the members to lens
-     * @param lineMap maps each original 0-based line to its 0-based displayed line, or -1 if removed; null means unfiltered
-     * @return the entries sorted by anchor line; empty when sourceLines or targets is null
-     */
-    public static List<LensEntry> compute(String[] sourceLines, List<LensTarget> targets, int[] lineMap)
-    {
         List<LensEntry> entries = new ArrayList<>();
-        if (sourceLines == null || targets == null)
-        {
-            return entries;
-        }
         for (LensTarget target : targets)
         {
-            if (target.span == null)
-            {
-                continue;
-            }
-            int declLine = mapLine(target.span.getStartLine() - 1, lineMap);
-            if (declLine < 0 || declLine >= sourceLines.length)
-            {
-                continue;
-            }
-            int above = declLine - 1;
-            boolean blankAbove = above >= 0 && sourceLines[above].trim().isEmpty();
-            entries.add(new LensEntry(blankAbove ? above : declLine, declLine, !blankAbove, lensText(target.count), target.type, target.memberName, target.memberDescriptor));
+            int declaration = target.span.getStartLine() - 1;
+            int above = declaration - 1;
+            boolean blankAbove = above >= 0 && sourceLines[above].isBlank();
+            entries.add(new LensEntry(blankAbove ? above : declaration, declaration, !blankAbove, lensText(target.count), target.type, target.memberName, target.memberDescriptor));
         }
         entries.sort(Comparator.comparingInt(e -> e.anchorLine));
         return entries;
-    }
-
-    private static int mapLine(int originalLine, int[] lineMap)
-    {
-        if (originalLine < 0)
-        {
-            return -1;
-        }
-        if (lineMap == null)
-        {
-            return originalLine;
-        }
-        for (int i = originalLine; i < lineMap.length; i++)
-        {
-            if (lineMap[i] >= 0)
-            {
-                return lineMap[i];
-            }
-        }
-        return -1;
     }
 
     private static String lensText(int count)

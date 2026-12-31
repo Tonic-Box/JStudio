@@ -1,512 +1,222 @@
 package com.tonic.ui.vm.heap;
 
-import com.tonic.yabr.parser.ClassPool;
-import com.tonic.yabr.parser.MethodEntry;
-import com.tonic.ui.core.component.ThemedJPanel;
-import com.tonic.ui.core.constants.UIConstants;
+import com.tonic.service.vm.heap.HeapRecorder;
+import com.tonic.event.events.ProjectLoadedEvent;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.service.ProjectService;
-import com.tonic.ui.theme.Icons;
-import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.core.component.ResultsColumn;
+import com.tonic.ui.core.component.ResultsTable;
+import com.tonic.ui.core.component.Showing;
+import com.tonic.ui.core.component.ThemedJPanel;
+import com.tonic.ui.core.constants.UIConstants;
+import com.tonic.service.vm.IsolatedRun;
 import com.tonic.ui.vm.MethodSelectorPanel;
-import com.tonic.ui.vm.VmInstance;
-import com.tonic.ui.vm.VmRun;
-import com.tonic.ui.vm.heap.model.*;
-import com.tonic.ui.vm.model.MethodCall;
-import lombok.Getter;
-
-import javax.swing.*;
-import javax.swing.border.TitledBorder;
-import java.awt.*;
+import com.tonic.ui.vm.RunBar;
+import com.tonic.ui.vm.arguments.ArgumentsPanel;
+import com.tonic.service.vm.arguments.CallArguments;
+import com.tonic.live.value.ValueParseException;
+import com.tonic.service.vm.heap.model.HeapObject;
+import com.tonic.service.vm.heap.model.HeapSnapshot;
+import com.tonic.service.vm.model.ExecutionResult;
+import com.tonic.util.Failures;
+import com.tonic.yabr.parser.MethodEntry;
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.GridLayout;
 import java.util.List;
+import java.util.Map;
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JSpinner;
+import javax.swing.JSplitPane;
+import javax.swing.SpinnerNumberModel;
 
-/** The heap forensics tab: pick a method, run it in the VM with allocation and mutation tracking, then browse classes, objects and snapshots. */
-public class HeapForensicsPanel extends ThemedJPanel implements HeapForensicsTracker.ForensicsEventListener
+/** Runs a method and shows the objects it allocated: how many of each class, where, what they hold and what was written to them. */
+public class HeapForensicsPanel extends ThemedJPanel
 {
 
-    @Getter
-    private HeapForensicsTracker tracker;
-    @Getter
-    private HeapForensicsListener listener;
+    private static final String NO_METHOD = "Double-click a method to select it";
+    private static final int MOST_FRAMES = 10;
+    private static final int ID_WIDTH = 90;
+    private static final int LOCATION_WIDTH = 260;
+    private static final int LEFT_WIDTH = 380;
+    private static final int SELECTOR_HEIGHT = 400;
+    private static final int CLASSES_WIDTH = 320;
+    private static final int OBJECTS_HEIGHT = 280;
 
-    private final ArgumentConfigPanel argumentConfigPanel;
-    private final ClassSummaryPanel classSummaryPanel;
-    private final ObjectListPanel objectListPanel;
-    private final ObjectDetailPanel objectDetailPanel;
+    private final ArgumentsPanel arguments = new ArgumentsPanel(false);
+    private final ClassSummaryPanel classes = new ClassSummaryPanel();
+    private final ResultsTable<HeapObject> objects = new ResultsTable<>(List.of(
+            ResultsColumn.number("Id", ID_WIDTH, HeapObject::getId),
+            ResultsColumn.number("Instruction", ID_WIDTH, object -> (int) Math.min(Integer.MAX_VALUE, object.getAllocationTime())),
+            ResultsColumn.text("Allocated in", LOCATION_WIDTH, object -> object.getLocation() == null ? "Not recorded" : object.getLocation().getMethod())));
+    private final ObjectDetailPanel details = new ObjectDetailPanel();
+    private final RunBar runBar = new RunBar("Run Analysis", this::run);
+    private final JCheckBox recordWrites = new JCheckBox("Record writes", true);
+    private final JSpinner frames = new JSpinner(new SpinnerNumberModel(1, 0, MOST_FRAMES, 1));
+    private final JButton snapshotButton = new JButton("Snapshot...");
+    private final JLabel outcome = new JLabel();
+    private final JLabel statistics = new JLabel();
+    private ProjectModel project;
+    private HeapRecorder recorder;
+    private HeapSnapshot snapshot;
 
-    private JLabel statusLabel;
-    private JButton runBtn;
-    private JToggleButton trackingToggle;
-    private JSpinner provenanceSpinner;
-    private JCheckBox trackMutationsCheck;
-
-    private HeapSnapshot lastSnapshot;
-    private MethodEntryModel selectedMethod;
-    private boolean isRunning = false;
-
-    private JProgressBar progressBar;
-    private JLabel loadingLabel;
-    private Timer spinnerTimer;
-    private int spinnerFrame = 0;
-    private static final String[] SPINNER_FRAMES = {"|", "/", "-", "\\"};
-
-    /** Builds the tab with a fresh heap, tracker and listener. */
+    /** Creates the panel with no method selected. */
     public HeapForensicsPanel()
     {
         super(BackgroundStyle.PRIMARY, new BorderLayout(UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL));
-
         setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_MEDIUM, UIConstants.SPACING_MEDIUM, UIConstants.SPACING_MEDIUM, UIConstants.SPACING_MEDIUM));
+        MethodSelectorPanel selector = new MethodSelectorPanel("Method Browser");
+        selector.setOnMethodSelected(this::select);
+        classes.onSelected(name -> objects.setResults(name == null || recorder == null ? List.of() : recorder.getObjects(name)));
+        objects.onSelected(details::setObject);
+        objects.onArranged(() ->
+        {
+            if (objects.getSelectedRow() < 0 && objects.getRowCount() > 0)
+            {
+                objects.setRowSelectionInterval(0, 0);
+            }
+        });
 
-        JPanel toolbarPanel = createToolbar();
-        add(toolbarPanel, BorderLayout.NORTH);
-        newTracking();
+        JSplitPane left = new JSplitPane(JSplitPane.VERTICAL_SPLIT, selector, arguments);
+        left.setDividerLocation(SELECTOR_HEIGHT);
+        JSplitPane inspected = new JSplitPane(JSplitPane.VERTICAL_SPLIT, titled(new JScrollPane(objects), "Objects"), titled(details, "Object"));
+        inspected.setDividerLocation(OBJECTS_HEIGHT);
+        JSplitPane right = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, titled(classes, "Classes"), inspected);
+        right.setDividerLocation(CLASSES_WIDTH);
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, right);
+        split.setDividerLocation(LEFT_WIDTH);
 
-        MethodSelectorPanel methodSelector = new MethodSelectorPanel("Select Method");
-        methodSelector.setPreferredSize(new Dimension(250, 0));
-        methodSelector.setOnMethodSelected(this::onMethodSelected);
-
-        argumentConfigPanel = new ArgumentConfigPanel();
-        argumentConfigPanel.setPreferredSize(new Dimension(0, 160));
-        argumentConfigPanel.setMinimumSize(new Dimension(200, 120));
-
-        classSummaryPanel = new ClassSummaryPanel();
-        objectListPanel = new ObjectListPanel();
-        objectListPanel.setOnObjectSelected(this::onObjectSelected);
-
-        objectDetailPanel = new ObjectDetailPanel();
-        objectDetailPanel.setTracker(tracker);
-
-        JSplitPane detailSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, wrapWithTitle(objectListPanel, "Objects"), wrapWithTitle(objectDetailPanel, "Object Details"));
-        detailSplit.setDividerLocation(200);
-        detailSplit.setResizeWeight(0.4);
-        detailSplit.setBackground(JStudioTheme.getBgPrimary());
-
-        JSplitPane rightSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, wrapWithTitle(classSummaryPanel, "Class Summary"), detailSplit);
-        rightSplit.setDividerLocation(470);
-        rightSplit.setResizeWeight(0.25);
-        rightSplit.setBackground(JStudioTheme.getBgPrimary());
-
-        JSplitPane mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, methodSelector, rightSplit);
-        mainSplit.setDividerLocation(255);
-        mainSplit.setResizeWeight(0.25);
-        mainSplit.setBackground(JStudioTheme.getBgPrimary());
-
-        JPanel centerPanel = new JPanel(new BorderLayout(0, 5));
-        centerPanel.setBackground(JStudioTheme.getBgPrimary());
-        centerPanel.add(mainSplit, BorderLayout.CENTER);
-        centerPanel.add(argumentConfigPanel, BorderLayout.SOUTH);
-
-        add(centerPanel, BorderLayout.CENTER);
-
-        JPanel statusPanel = createStatusPanel();
-        add(statusPanel, BorderLayout.SOUTH);
-
-        updateButtonStates();
+        JPanel status = new ThemedJPanel(BackgroundStyle.PRIMARY, new GridLayout(2, 1));
+        status.add(outcome);
+        status.add(statistics);
+        addOptions();
+        add(runBar, BorderLayout.NORTH);
+        add(split, BorderLayout.CENTER);
+        add(status, BorderLayout.SOUTH);
+        clear();
+        outcome.setText(NO_METHOD);
+        Showing.onShown(this, this::followProject);
+        Showing.listenWhileShown(this, ProjectLoadedEvent.class, event -> followProject());
     }
 
-    private JPanel createStatusPanel()
+    private void addOptions()
     {
-        JPanel panel = new JPanel(new BorderLayout(10, 0));
-        panel.setBackground(JStudioTheme.getBgSecondary());
-        panel.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(5, 10, 5, 10)));
+        recordWrites.setOpaque(false);
+        recordWrites.setToolTipText("Record every write to a field or an array element of the objects");
+        frames.setToolTipText("How many of the running methods are recorded for each allocation and write");
+        snapshotButton.setToolTipText("Keep the number of objects of each class to compare the next runs with");
+        snapshotButton.addActionListener(e -> takeSnapshot());
+        JButton clearButton = new JButton("Clear");
+        clearButton.addActionListener(e -> clear());
+        runBar.add(recordWrites);
+        runBar.add(new JLabel("Callers:"));
+        runBar.add(frames);
+        runBar.add(snapshotButton);
+        runBar.add(clearButton);
+    }
 
-        statusLabel = new JLabel("Select a method and click 'Run Analysis' to begin");
-        statusLabel.setForeground(JStudioTheme.getTextSecondary());
-        panel.add(statusLabel, BorderLayout.CENTER);
-
-        progressBar = new JProgressBar();
-        progressBar.setIndeterminate(true);
-        progressBar.setPreferredSize(new Dimension(150, 16));
-        progressBar.setVisible(false);
-        panel.add(progressBar, BorderLayout.EAST);
-
+    private static JComponent titled(JComponent component, String title)
+    {
+        JPanel panel = new ThemedJPanel(BackgroundStyle.PRIMARY, new BorderLayout());
+        panel.setBorder(BorderFactory.createTitledBorder(title));
+        panel.add(component, BorderLayout.CENTER);
+        panel.setMinimumSize(new Dimension(0, 0));
         return panel;
     }
 
-    private void showLoading()
+    private void followProject()
     {
-        progressBar.setVisible(true);
-
-        Window window = SwingUtilities.getWindowAncestor(this);
-        if (window instanceof RootPaneContainer)
+        ProjectModel current = ProjectService.getInstance().getCurrentProject();
+        if (project != current)
         {
-            RootPaneContainer rpc = (RootPaneContainer) window;
-            Component existingGlass = rpc.getGlassPane();
-            JPanel glass;
-            if (existingGlass instanceof JPanel && ((JPanel) existingGlass).getLayout() instanceof GridBagLayout)
-            {
-                glass = (JPanel) existingGlass;
-            }
-            else
-            {
-                glass = new JPanel(new GridBagLayout())
-                {
-                    @Override
-                    protected void paintComponent(Graphics g)
-                    {
-                        Graphics2D g2 = (Graphics2D) g.create();
-                        g2.setColor(new Color(0, 0, 0, 100));
-                        g2.fillRect(0, 0, getWidth(), getHeight());
-                        g2.dispose();
-                    }
-                };
-                glass.setOpaque(false);
-                glass.add(createLoadingCard());
-                rpc.setGlassPane(glass);
-            }
-            if (loadingLabel != null)
-            {
-                loadingLabel.setText("Initializing VM...");
-            }
-            glass.setVisible(true);
-        }
-
-        final String baseMessage = "Initializing VM...";
-        spinnerTimer = new Timer(100, e ->
-        {
-            spinnerFrame = (spinnerFrame + 1) % SPINNER_FRAMES.length;
-            if (loadingLabel != null)
-            {
-                loadingLabel.setText(SPINNER_FRAMES[spinnerFrame] + " " + baseMessage);
-            }
-        });
-        spinnerTimer.start();
-    }
-
-    private JPanel createLoadingCard()
-    {
-        JPanel card = new JPanel(new BorderLayout(10, 15));
-        card.setBackground(JStudioTheme.getBgSecondary());
-        card.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getAccent(), 2), BorderFactory.createEmptyBorder(25, 40, 25, 40)));
-
-        loadingLabel = new JLabel("Analyzing...", SwingConstants.CENTER);
-        loadingLabel.setFont(loadingLabel.getFont().deriveFont(Font.BOLD, 14f));
-        loadingLabel.setForeground(JStudioTheme.getTextPrimary());
-        card.add(loadingLabel, BorderLayout.CENTER);
-
-        JProgressBar cardProgress = new JProgressBar();
-        cardProgress.setIndeterminate(true);
-        cardProgress.setPreferredSize(new Dimension(250, 10));
-        card.add(cardProgress, BorderLayout.SOUTH);
-
-        return card;
-    }
-
-    private void hideLoading()
-    {
-        if (spinnerTimer != null)
-        {
-            spinnerTimer.stop();
-            spinnerTimer = null;
-        }
-        progressBar.setVisible(false);
-
-        Window window = SwingUtilities.getWindowAncestor(this);
-        if (window instanceof RootPaneContainer)
-        {
-            RootPaneContainer rpc = (RootPaneContainer) window;
-            rpc.getGlassPane().setVisible(false);
+            project = current;
+            runBar.stop();
+            arguments.setMethod(null);
+            runBar.setReady(false);
+            clear();
+            outcome.setText(NO_METHOD);
         }
     }
 
-    private JPanel createToolbar()
+    private void select(MethodEntryModel selected)
     {
-        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL));
-        toolbar.setBackground(JStudioTheme.getBgSecondary());
-        toolbar.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL)));
+        MethodEntry method = selected.getMethodEntry();
+        arguments.setMethod(method);
+        runBar.setReady(true);
+        outcome.setText("Selected " + method.getOwnerName() + "." + method.getName() + method.getDesc());
+    }
 
-        runBtn = new JButton("Run Analysis", Icons.getIcon("run"));
-        runBtn.setEnabled(false);
-        runBtn.addActionListener(e -> runAnalysis());
-        toolbar.add(runBtn);
-
-        toolbar.add(Box.createHorizontalStrut(10));
-
-        trackingToggle = new JToggleButton("Tracking", true);
-        trackingToggle.setSelected(true);
-        trackingToggle.addActionListener(e ->
+    private void run()
+    {
+        CallArguments call;
+        try
         {
-            tracker.setTracking(trackingToggle.isSelected());
-            updateStatus();
-        });
-        toolbar.add(trackingToggle);
-
-        trackMutationsCheck = new JCheckBox("Track Mutations", true);
-        trackMutationsCheck.setBackground(JStudioTheme.getBgSecondary());
-        trackMutationsCheck.setForeground(JStudioTheme.getTextPrimary());
-        trackMutationsCheck.addActionListener(e -> listener.setTrackMutations(trackMutationsCheck.isSelected()));
-        toolbar.add(trackMutationsCheck);
-
-        toolbar.add(new JLabel("Provenance:"));
-        provenanceSpinner = new JSpinner(new SpinnerNumberModel(1, 0, 10, 1));
-        provenanceSpinner.setPreferredSize(new Dimension(50, 25));
-        provenanceSpinner.addChangeListener(e -> listener.setProvenanceDepth((Integer) provenanceSpinner.getValue()));
-        toolbar.add(provenanceSpinner);
-
-        toolbar.add(Box.createHorizontalStrut(15));
-
-        JButton snapshotBtn = new JButton("Snapshot");
-        snapshotBtn.addActionListener(e -> takeSnapshot());
-        toolbar.add(snapshotBtn);
-
-        JButton refreshBtn = new JButton("Refresh");
-        refreshBtn.addActionListener(e -> refresh());
-        toolbar.add(refreshBtn);
-
-        JButton clearBtn = new JButton("Clear");
-        clearBtn.addActionListener(e -> reset());
-        toolbar.add(clearBtn);
-
-        return toolbar;
-    }
-
-    private void newTracking()
-    {
-        tracker = new HeapForensicsTracker();
-        listener = new HeapForensicsListener(tracker);
-        tracker.addListener(this);
-        tracker.setInstructionCounter(listener::getInstructionCount);
-        tracker.setTracking(trackingToggle.isSelected());
-        listener.setTrackMutations(trackMutationsCheck.isSelected());
-        listener.setProvenanceDepth((Integer) provenanceSpinner.getValue());
-    }
-
-    private JScrollPane wrapWithTitle(JComponent component, String title)
-    {
-        JScrollPane scroll = new JScrollPane(component);
-        scroll.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), title, TitledBorder.LEFT, TitledBorder.TOP, null, JStudioTheme.getTextPrimary()));
-        scroll.getViewport().setBackground(JStudioTheme.getBgSecondary());
-        return scroll;
-    }
-
-    private void onMethodSelected(MethodEntryModel method)
-    {
-        this.selectedMethod = method;
-        updateButtonStates();
-        if (method != null)
-        {
-            String ownerName = method.getOwner() != null ? method.getOwner().getClassName() : "?";
-            statusLabel.setText("Selected: " + ownerName + "." + method.getName() + method.getDescriptor());
-            argumentConfigPanel.setMethod(method.getMethodEntry());
+            call = arguments.read();
         }
-        else
+        catch (ValueParseException e)
         {
-            argumentConfigPanel.setMethod(null);
-        }
-    }
-
-    private void updateButtonStates()
-    {
-        runBtn.setEnabled(selectedMethod != null && !isRunning);
-    }
-
-    private void runAnalysis()
-    {
-        if (selectedMethod == null || isRunning) return;
-
-        MethodEntry method = selectedMethod.getMethodEntry();
-        if (method == null)
-        {
-            JOptionPane.showMessageDialog(this, "Cannot resolve method entry", "Error", JOptionPane.ERROR_MESSAGE);
+            outcome.setText(e.getMessage());
             return;
         }
 
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project == null || project.getClassPool() == null)
+        show(null);
+        runBar.saveLimits();
+        ProjectModel target = project;
+        HeapRecorder recording = new HeapRecorder(recordWrites.isSelected(), (Integer) frames.getValue());
+        IsolatedRun run = new IsolatedRun(call, false);
+        snapshotButton.setEnabled(false);
+        outcome.setText("Running " + call.getMethod().getName());
+        runBar.run(() -> run.execute(recording), run::stop, result ->
         {
-            JOptionPane.showMessageDialog(this, "No project loaded. Load a JAR or class file first.", "Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        ArgumentConfigPanel.Arguments arguments = argumentConfigPanel.captureArguments();
-        reset();
-
-        isRunning = true;
-        updateButtonStates();
-        statusLabel.setText("Initializing...");
-        showLoading();
-
-        ClassPool classPool = project.getClassPool();
-        HeapForensicsListener runListener = listener;
-
-        SwingWorker<ExecutionResultWrapper, String> worker = new SwingWorker<>()
-        {
-            @Override
-            protected ExecutionResultWrapper doInBackground()
+            if (target == project)
             {
-                try
-                {
-                    VmInstance machine = new VmInstance(classPool, 100, 1_000_000, true);
-                    publish("Building arguments...");
-                    Object[] args = arguments.toVm(machine);
-
-                    publish("Analyzing " + selectedMethod.getName() + "...");
-                    runListener.onExecutionStart(machine.getVm(), method);
-                    VmRun run = machine.execute(method, runListener, args);
-                    runListener.onExecutionEnd(run);
-                    return new ExecutionResultWrapper(run, machine.getConverter().toHost(run.getReturnValue()), null);
-                }
-                catch (Exception e)
-                {
-                    return new ExecutionResultWrapper(null, null, e);
-                }
+                showResult(call, result, recording);
             }
-
-            @Override
-            protected void process(List<String> chunks)
-            {
-                if (!chunks.isEmpty())
-                {
-                    String msg = chunks.get(chunks.size() - 1);
-                    statusLabel.setText(msg);
-                    if (loadingLabel != null)
-                    {
-                        loadingLabel.setText(msg);
-                    }
-                }
-            }
-
-            @Override
-            protected void done()
-            {
-                isRunning = false;
-                hideLoading();
-                updateButtonStates();
-                try
-                {
-                    ExecutionResultWrapper wrapper = get();
-                    if (wrapper.result != null && wrapper.result.isSuccess())
-                    {
-                        String resultText = "Completed successfully";
-                        if (wrapper.returnValue != null)
-                        {
-                            resultText += " | Return: " + MethodCall.formatValue(wrapper.returnValue);
-                        }
-                        resultText += " | Instructions: " + wrapper.result.getInstructionsExecuted();
-                        statusLabel.setText(resultText + " | " + getStatsText());
-                    }
-                    else
-                    {
-                        String error = "Unknown error";
-                        if (wrapper.exception != null)
-                        {
-                            error = wrapper.exception.getMessage();
-                        }
-                        else if (wrapper.result != null)
-                        {
-                            error = wrapper.result.getFailure();
-                        }
-                        statusLabel.setText("Execution failed: " + error);
-                    }
-                }
-                catch (Exception e)
-                {
-                    statusLabel.setText("Error: " + e.getMessage());
-                }
-                refresh();
-            }
-        };
-
-        worker.execute();
+        }, failure -> outcome.setText("Failed: " + Failures.describe(failure)));
     }
 
-    private static class ExecutionResultWrapper
+    private void showResult(CallArguments call, ExecutionResult result, HeapRecorder recording)
     {
-        final VmRun result;
-        final Object returnValue;
-        final Exception exception;
-
-        ExecutionResultWrapper(VmRun result, Object returnValue, Exception exception)
-        {
-            this.result = result;
-            this.returnValue = returnValue;
-            this.exception = exception;
-        }
+        outcome.setText(call.getMethod().getName() + (result.isSuccess() ? " returned " : " failed: ") + result.getSummary() + "  (" + result.getFormattedStatistics() + ")");
+        show(recording.getMachine() == null ? null : recording);
     }
 
-    private String getStatsText()
+    private void show(HeapRecorder shown)
     {
-        return String.format("Objects: %d | Allocs: %d | Mutations: %d", tracker.getTotalObjectCount(), tracker.getTotalAllocationCount(), tracker.getTotalMutationCount());
+        recorder = shown;
+        snapshotButton.setEnabled(shown != null);
+        details.setMachine(shown == null ? null : shown.getMachine());
+        classes.update(shown == null ? Map.of() : shown.getClassCounts(), snapshot);
+        showStatistics();
     }
 
-    private void onClassSelected(String className)
+    private void showStatistics()
     {
-        if (className == null)
-        {
-            objectListPanel.setObjects(List.of());
-            return;
-        }
-
-        List<HeapObject> objects = tracker.getObjectsByClass(className);
-        objectListPanel.setObjects(objects);
-        updateStatus();
-    }
-
-    private void onObjectSelected(HeapObject object)
-    {
-        objectDetailPanel.setObject(object);
+        String recorded = recorder == null ? "Nothing recorded" : recorder.getObjectCount() + " objects, " + recorder.getWriteCount() + " writes" + (recorder.isCut() ? ", the rest was too much to record" : "");
+        statistics.setText(recorded + (snapshot == null ? "" : ". Compared with " + snapshot.getLabel() + " (" + snapshot.getObjectCount() + " objects)"));
     }
 
     private void takeSnapshot()
     {
-        String label = JOptionPane.showInputDialog(this, "Snapshot label:", "Snapshot " + (tracker.getSnapshots().size() + 1));
-        if (label == null) return;
-
-        lastSnapshot = tracker.takeSnapshot(label);
-        updateStatus();
-        JOptionPane.showMessageDialog(this, "Snapshot taken: " + lastSnapshot.getTotalObjects() + " objects", "Snapshot", JOptionPane.INFORMATION_MESSAGE);
-    }
-
-    /** Reloads the class table from the tracker against the last snapshot and selects the first class. */
-    public void refresh()
-    {
-        classSummaryPanel.update(tracker.getClassCounts(), lastSnapshot);
-        classSummaryPanel.setOnClassSelected(this::onClassSelected);
-        classSummaryPanel.selectFirstRow();
-        updateStatus();
-    }
-
-    private void updateStatus()
-    {
-        if (!isRunning)
+        String label = JOptionPane.showInputDialog(this, "Snapshot name:", "Snapshot");
+        if (label != null && !label.isBlank())
         {
-            statusLabel.setText(getStatsText() + " | Snapshots: " + tracker.getSnapshots().size() + " | " + (tracker.isTracking() ? "Tracking" : "Paused"));
+            snapshot = new HeapSnapshot(label.trim(), recorder.getClassCounts());
+            show(recorder);
         }
     }
 
-    @Override
-    public void onAllocationRecorded(AllocationEvent event)
+    private void clear()
     {
-        SwingUtilities.invokeLater(() -> classSummaryPanel.incrementClass(event.getClassName()));
-    }
-
-    @Override
-    public void onSnapshotTaken(HeapSnapshot snapshot)
-    {
-        SwingUtilities.invokeLater(() ->
-        {
-            lastSnapshot = snapshot;
-            refresh();
-        });
-    }
-
-    @Override
-    public void onExecutionEnded(long instructionCount)
-    {
-        SwingUtilities.invokeLater(this::refresh);
-    }
-
-    /** Discards all tracked data by replacing the heap, tracker and listener with ones set up from the toolbar options, and clears the views. */
-    public void reset()
-    {
-        newTracking();
-        objectDetailPanel.setTracker(tracker);
-
-        classSummaryPanel.clear();
-        objectListPanel.setObjects(List.of());
-        objectDetailPanel.setObject(null);
-        lastSnapshot = null;
-        updateStatus();
+        snapshot = null;
+        show(null);
     }
 }

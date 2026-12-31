@@ -1,9 +1,11 @@
 package com.tonic.ui.vm.dialog.result;
 
+import com.tonic.ui.core.component.BigTree;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.ui.theme.JStudioTheme;
-import com.tonic.ui.vm.model.MethodCall;
+import com.tonic.live.value.ValueParser;
+import com.tonic.service.vm.model.MethodCall;
 import com.tonic.ui.vm.testgen.TestGeneratorDialog;
 
 import javax.swing.*;
@@ -14,10 +16,13 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.*;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /** Shows a traced run's calls as a filterable tree or indented list, with a context menu to generate a test from one call. */
 public class CallTracePanel extends ThemedJPanel
 {
+
+    private static final int LONGEST_VALUE = 40;
 
     private final JTextField filterField;
     private final JButton expandAllBtn;
@@ -26,12 +31,11 @@ public class CallTracePanel extends ThemedJPanel
     private final CardLayout cardLayout;
     private final JPanel viewContainer;
 
-    private final JTree callTree;
-    private final DefaultTreeModel treeModel;
-    private final DefaultMutableTreeNode rootNode;
+    private final DefaultMutableTreeNode rootNode = new DefaultMutableTreeNode("Call Trace");
+    private final DefaultTreeModel treeModel = new DefaultTreeModel(rootNode);
+    private final BigTree callTree = new BigTree(treeModel);
 
     private final JTextPane listPane;
-    private final StyledDocument listDoc;
 
     private List<MethodCall> currentCalls = new ArrayList<>();
 
@@ -78,11 +82,11 @@ public class CallTracePanel extends ThemedJPanel
 
         expandAllBtn = new JButton("Expand All");
         expandAllBtn.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_CODE));
-        expandAllBtn.addActionListener(e -> expandAll());
+        expandAllBtn.addActionListener(e -> callTree.expandAll());
 
         collapseAllBtn = new JButton("Collapse");
         collapseAllBtn.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_CODE));
-        collapseAllBtn.addActionListener(e -> collapseAll());
+        collapseAllBtn.addActionListener(e -> callTree.collapseAll());
 
         toolbar.add(treeViewBtn);
         toolbar.add(listViewBtn);
@@ -97,13 +101,8 @@ public class CallTracePanel extends ThemedJPanel
 
         cardLayout = new CardLayout();
         viewContainer = new JPanel(cardLayout);
-        viewContainer.setBackground(JStudioTheme.getBgPrimary());
 
-        rootNode = new DefaultMutableTreeNode("Call Trace");
-        treeModel = new DefaultTreeModel(rootNode);
-        callTree = new JTree(treeModel);
         callTree.setBackground(JStudioTheme.getBgPrimary());
-        callTree.setForeground(JStudioTheme.getTextPrimary());
         callTree.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_NORMAL));
         callTree.setCellRenderer(new CallTreeCellRenderer());
         callTree.setRootVisible(false);
@@ -125,19 +124,15 @@ public class CallTracePanel extends ThemedJPanel
 
         JScrollPane treeScroll = new JScrollPane(callTree);
         treeScroll.setBorder(BorderFactory.createEmptyBorder());
-        treeScroll.getViewport().setBackground(JStudioTheme.getBgPrimary());
         viewContainer.add(treeScroll, "tree");
 
         listPane = new JTextPane();
         listPane.setEditable(false);
         listPane.setBackground(JStudioTheme.getBgPrimary());
         listPane.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_NORMAL));
-        listDoc = listPane.getStyledDocument();
-        initListStyles();
 
         JScrollPane listScroll = new JScrollPane(listPane);
         listScroll.setBorder(BorderFactory.createEmptyBorder());
-        listScroll.getViewport().setBackground(JStudioTheme.getBgPrimary());
         viewContainer.add(listScroll, "list");
 
         add(viewContainer, BorderLayout.CENTER);
@@ -145,36 +140,10 @@ public class CallTracePanel extends ThemedJPanel
         showEmpty();
     }
 
-    private void initListStyles()
-    {
-        Style defaultStyle = listPane.addStyle("default", null);
-        StyleConstants.setForeground(defaultStyle, JStudioTheme.getTextPrimary());
-
-        Style entryStyle = listPane.addStyle("entry", defaultStyle);
-        StyleConstants.setForeground(entryStyle, entryColor());
-
-        Style exitStyle = listPane.addStyle("exit", defaultStyle);
-        StyleConstants.setForeground(exitStyle, exitColor());
-
-        Style exceptionStyle = listPane.addStyle("exception", defaultStyle);
-        StyleConstants.setForeground(exceptionStyle, exceptionColor());
-        StyleConstants.setBold(exceptionStyle, true);
-    }
-
     /** Clears both views and forgets the current calls. */
     public void showEmpty()
     {
-        rootNode.removeAllChildren();
-        treeModel.reload();
-        try
-        {
-            listDoc.remove(0, listDoc.getLength());
-            listDoc.insertString(0, "(No trace data)", listPane.getStyle("default"));
-        }
-        catch (BadLocationException ignored)
-        {
-        }
-        currentCalls = new ArrayList<>();
+        update(List.of());
     }
 
     /**
@@ -223,82 +192,51 @@ public class CallTracePanel extends ThemedJPanel
         }
 
         treeModel.reload();
-        expandAll();
+        callTree.expandAll();
     }
 
     private void buildListView()
     {
-        try
+        StyledDocument lines = new DefaultStyledDocument();
+        if (currentCalls.isEmpty())
         {
-            listDoc.remove(0, listDoc.getLength());
-
-            if (currentCalls.isEmpty())
-            {
-                listDoc.insertString(0, "(No trace data)", listPane.getStyle("default"));
-                return;
-            }
-
-            for (MethodCall call : currentCalls)
-            {
-                StringBuilder indent = new StringBuilder();
-                indent.append("  ".repeat(Math.max(0, call.getDepth())));
-
-                String arrow = "\u2192 ";
-                Style style = listPane.getStyle("entry");
-
-                StringBuilder line = new StringBuilder(indent + arrow + call.getShortSignature());
-
-                Object[] args = call.getArguments();
-                if (args.length > 0)
-                {
-                    line.append("(");
-                    for (int i = 0; i < args.length; i++)
-                    {
-                        if (i > 0) line.append(", ");
-                        line.append(formatArg(args[i]));
-                    }
-                    line.append(")");
-                }
-
-                line.append("\n");
-                listDoc.insertString(listDoc.getLength(), line.toString(), style);
-
-                if (call.getReturnValue() != null || call.isExceptional())
-                {
-                    String returnLine = indent + "\u2190 " + call.getShortSignature();
-                    if (call.isExceptional())
-                    {
-                        returnLine += " [EXCEPTION]";
-                        style = listPane.getStyle("exception");
-                    }
-                    else
-                    {
-                        returnLine += " \u2192 " + formatArg(call.getReturnValue());
-                        style = listPane.getStyle("exit");
-                    }
-                    returnLine += "\n";
-                    listDoc.insertString(listDoc.getLength(), returnLine, style);
-                }
-            }
-
-            listPane.setCaretPosition(0);
+            appendLine(lines, "(No trace data)", JStudioTheme.getTextPrimary());
         }
-        catch (BadLocationException ignored)
+        for (MethodCall call : currentCalls)
         {
+            String indent = "  ".repeat(call.getDepth());
+            String arguments = Arrays.stream(call.getArguments()).map(argument -> ValueParser.describe(argument, LONGEST_VALUE)).collect(Collectors.joining(", "));
+            appendLine(lines, indent + "\u2192 " + nameOf(call) + "(" + arguments + ")", entryColor());
+            if (call.isExceptional())
+            {
+                appendLine(lines, indent + "\u2190 " + nameOf(call) + " [EXCEPTION]", exceptionColor());
+            }
+            else if (!call.isVoid())
+            {
+                appendLine(lines, indent + "\u2190 " + nameOf(call) + " \u2192 " + ValueParser.describe(call.getReturnValue(), LONGEST_VALUE), exitColor());
+            }
         }
+        listPane.setDocument(lines);
+        listPane.setCaretPosition(0);
     }
 
-    private String formatArg(Object arg)
+    private static String nameOf(MethodCall call)
     {
-        if (arg == null) return "null";
-        if (arg instanceof String)
+        return call.getSimpleOwnerName() + "." + call.getMethodName();
+    }
+
+    private static void appendLine(StyledDocument lines, String text, Color color)
+    {
+        SimpleAttributeSet style = new SimpleAttributeSet();
+        StyleConstants.setForeground(style, color);
+        try
         {
-            String s = (String) arg;
-            if (s.length() > 30) return "\"" + s.substring(0, 27) + "...\"";
-            return "\"" + s + "\"";
+            lines.insertString(lines.getLength(), text + "\n", style);
         }
-        if (arg instanceof Character) return "'" + arg + "'";
-        return String.valueOf(arg);
+        catch (BadLocationException e)
+        {
+            throw new IllegalStateException(e);
+        }
     }
 
     private void showTreeView()
@@ -313,22 +251,6 @@ public class CallTracePanel extends ThemedJPanel
         cardLayout.show(viewContainer, "list");
         expandAllBtn.setEnabled(false);
         collapseAllBtn.setEnabled(false);
-    }
-
-    private void expandAll()
-    {
-        for (int i = 0; i < callTree.getRowCount(); i++)
-        {
-            callTree.expandRow(i);
-        }
-    }
-
-    private void collapseAll()
-    {
-        for (int i = callTree.getRowCount() - 1; i >= 0; i--)
-        {
-            callTree.collapseRow(i);
-        }
     }
 
     private void applyFilter()
@@ -398,7 +320,7 @@ public class CallTracePanel extends ThemedJPanel
         dialog.setVisible(true);
     }
 
-    private class CallTreeCellRenderer extends DefaultTreeCellRenderer
+    private static class CallTreeCellRenderer extends DefaultTreeCellRenderer
     {
         public CallTreeCellRenderer()
         {
@@ -423,10 +345,9 @@ public class CallTracePanel extends ThemedJPanel
                     StringBuilder text = new StringBuilder();
                     text.append(call.getShortSignature());
 
-                    Object ret = call.getReturnValue();
-                    if (ret != null)
+                    if (!call.isVoid() && !call.isExceptional())
                     {
-                        text.append(" \u2192 ").append(formatArg(ret));
+                        text.append(" \u2192 ").append(ValueParser.describe(call.getReturnValue(), LONGEST_VALUE));
                     }
 
                     long durationNanos = call.getDurationNanos();

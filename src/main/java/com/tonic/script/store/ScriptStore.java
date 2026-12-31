@@ -1,365 +1,261 @@
 package com.tonic.script.store;
 
-import com.tonic.script.engine.Script;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.tonic.script.run.ScriptLanguage;
 import com.tonic.service.ConsoleLogService;
-
-import java.io.*;
+import com.tonic.util.Failures;
+import com.tonic.util.SafeFiles;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 
-/** Saves and loads scripts: JSON .yabr-script files and plain .js files, with a per-user scripts directory under .yabr in the home directory. */
-public class ScriptStore
+/** Saves and loads scripts. A script is kept as JSON with its name and language, or as a plain .js or .groovy file. The user's own ones are in .yabr/scripts below the home directory. */
+public final class ScriptStore
 {
 
-    private static final String USER_SCRIPTS_DIR = System.getProperty("user.home") +
-            File.separator + ".yabr" + File.separator + "scripts";
+    /** The extensions of the files scripts are kept in, the preferred one first. */
+    public static final List<String> EXTENSIONS = List.of("yabr-script", "jstudio-script", "groovy", "js");
 
-    /**
-     * Gets the user scripts directory, creating it if missing; a failure to create it is logged, not thrown.
-     *
-     * @return the directory path, which may not exist if creation failed
-     */
-    public static Path getUserScriptsDirectory()
+    private static final Map<String, ScriptLanguage> PLAIN = Map.of("groovy", ScriptLanguage.GROOVY, "js", ScriptLanguage.JSTUDIO);
+    private static final Path USER_DIRECTORY = Path.of(System.getProperty("user.home"), ".yabr", "scripts");
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+
+    private ScriptStore()
     {
-        Path dir = Paths.get(USER_SCRIPTS_DIR);
-        if (!Files.exists(dir))
-        {
-            try
-            {
-                Files.createDirectories(dir);
-            }
-            catch (IOException e)
-            {
-                ConsoleLogService.getInstance().error("Failed to create scripts directory: " + e.getMessage());
-            }
-        }
-        return dir;
     }
 
     /**
-     * Writes a script as JSON, replacing the file.
+     * Returns the directory of the user's scripts.
      *
-     * @param script the script to save
-     * @param file the file to write
+     * @return the directory, which may not exist yet
+     */
+    public static Path getUserDirectory()
+    {
+        return USER_DIRECTORY;
+    }
+
+    /**
+     * Loads a script.
+     *
+     * @param file the file
+     * @return the script
+     * @throws IOException if the file cannot be read or holds no script
+     */
+    public static Script load(Path file) throws IOException
+    {
+        Script script = parse(file.getFileName().toString(), Files.readString(file, StandardCharsets.UTF_8));
+        script.setFile(file);
+        return script;
+    }
+
+    /**
+     * Reads a script from the text of a file.
+     *
+     * @param fileName the name of the file, whose extension says how the script is kept in it
+     * @param text the text
+     * @return the script, which belongs to no file yet
+     * @throws IOException if the text holds no script
+     */
+    public static Script parse(String fileName, String text) throws IOException
+    {
+        ScriptLanguage plain = PLAIN.get(extensionOf(fileName));
+        if (plain == null)
+        {
+            return parseJson(fileName, text);
+        }
+        String name = Script.header(text, "name");
+        return new Script(name != null ? name : fileName.substring(0, fileName.lastIndexOf('.')), plain, text);
+    }
+
+    private static Script parseJson(String fileName, String text) throws IOException
+    {
+        try
+        {
+            JsonObject json = GSON.fromJson(text, JsonObject.class);
+            String content = json == null ? null : textOf(json, "script", null);
+            if (content == null)
+            {
+                throw new IOException(fileName + " holds no script");
+            }
+            ScriptLanguage language = ScriptLanguage.named(textOf(json, "language", null));
+            Script script = new Script(textOf(json, "name", fileName), language != null ? language : ScriptLanguage.JSTUDIO, content);
+            script.setDescription(textOf(json, "description", ""));
+            return script;
+        }
+        catch (JsonParseException e)
+        {
+            throw new IOException(fileName + " is no script file: " + Failures.describe(e), e);
+        }
+    }
+
+    private static String textOf(JsonObject json, String name, String otherwise)
+    {
+        JsonElement value = json.get(name);
+        return value == null || !value.isJsonPrimitive() ? otherwise : value.getAsString();
+    }
+
+    /**
+     * Says whether a file is a script, going by its name.
+     *
+     * @param fileName the name of the file
+     * @return whether it has one of the extensions of scripts
+     */
+    public static boolean isScript(String fileName)
+    {
+        return fileName.indexOf('.') >= 0 && EXTENSIONS.contains(extensionOf(fileName));
+    }
+
+    private static String extensionOf(Path file)
+    {
+        return extensionOf(file.getFileName().toString());
+    }
+
+    private static String extensionOf(String fileName)
+    {
+        return fileName.substring(fileName.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Saves a script to a file of the user's choice, which it belongs to from then on. A .js or .groovy file holds only the source.
+     *
+     * @param script the script
+     * @param file the file to create or replace
      * @throws IOException if the file cannot be written
      */
-    public static void saveScript(Script script, File file) throws IOException
+    public static void save(Script script, Path file) throws IOException
     {
-        String json = "{\n" +
-                "  \"name\": " + escapeJson(script.getName()) + ",\n" +
-                "  \"description\": " + escapeJson(script.getDescription()) + ",\n" +
-                "  \"mode\": " + escapeJson(script.getMode().name().toLowerCase()) + ",\n" +
-                "  \"version\": " + escapeJson(script.getVersion()) + ",\n" +
-                "  \"author\": " + escapeJson(script.getAuthor()) + ",\n" +
-                "  \"script\": " + escapeJson(script.getContent()) + "\n" +
-                "}\n";
-
-        Files.write(file.toPath(), json.getBytes(StandardCharsets.UTF_8));
+        String text = PLAIN.containsKey(extensionOf(file)) ? script.getContent() : toJson(script);
+        SafeFiles.write(file, out -> out.write(text.getBytes(StandardCharsets.UTF_8)));
+        script.setFile(file);
+        script.markSaved();
     }
 
     /**
-     * Reads a JSON script file; missing fields take defaults and the name defaults to the file name.
+     * Saves a script where it belongs: to its file when that is not one of the user's scripts, and otherwise as one of them.
      *
-     * @param file the .yabr-script file
-     * @return the script, marked not built in
-     * @throws IOException if the file cannot be read
+     * @param script the script
+     * @throws IOException if the file cannot be written
      */
-    public static Script loadScript(File file) throws IOException
+    public static void save(Script script) throws IOException
     {
-        String json = Files.readString(file.toPath());
-
-        Script script = new Script();
-        script.setName(extractJsonString(json, "name", file.getName()));
-        script.setDescription(extractJsonString(json, "description", ""));
-        script.setMode(parseMode(extractJsonString(json, "mode", "ast")));
-        script.setVersion(extractJsonString(json, "version", "1.0"));
-        script.setAuthor(extractJsonString(json, "author", ""));
-        script.setContent(extractJsonString(json, "script", ""));
-        script.setBuiltIn(false);
-
-        return script;
+        if (script.getFile() != null && !isUserScript(script))
+        {
+            save(script, script.getFile());
+        }
+        else
+        {
+            saveUserScript(script);
+        }
     }
 
     /**
-     * Reads a plain .js script, taking its name and mode from header comments in the content.
+     * Says whether a script is kept with the user's scripts.
      *
-     * @param file the script file
-     * @return the script, marked not built in
-     * @throws IOException if the file cannot be read
+     * @param script the script
+     * @return whether its file is in their directory
      */
-    public static Script loadPlainScript(File file) throws IOException
+    public static boolean isUserScript(Script script)
     {
-        String content = Files.readString(file.toPath());
+        return script.getFile() != null && USER_DIRECTORY.equals(script.getFile().getParent());
+    }
 
-        Script script = new Script();
-        script.setName(Script.parseNameFromContent(content));
-        script.setMode(Script.parseModeFromContent(content));
-        script.setContent(content);
-        script.setBuiltIn(false);
-
-        return script;
+    private static String toJson(Script script)
+    {
+        JsonObject json = new JsonObject();
+        json.addProperty("name", script.getName());
+        json.addProperty("description", script.getDescription());
+        json.addProperty("language", script.getLanguage().name().toLowerCase(Locale.ROOT));
+        json.addProperty("script", script.getContent());
+        return GSON.toJson(json) + "\n";
     }
 
     /**
-     * Loads every .yabr-script and .js file in the user scripts directory, logging and skipping files that fail.
+     * Loads the user's scripts. What cannot be read is reported in the console and left out.
      *
-     * @return the loaded scripts; empty when there are none
+     * @return the scripts by name
      */
     public static List<Script> loadUserScripts()
     {
-        List<Script> scripts = new ArrayList<>();
-        Path dir = getUserScriptsDirectory();
+        return loadAll(USER_DIRECTORY);
+    }
 
-        if (!Files.exists(dir))
+    static List<Script> loadAll(Path directory)
+    {
+        List<Script> scripts = new ArrayList<>();
+        if (!Files.isDirectory(directory))
         {
             return scripts;
         }
-
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, "*.yabr-script"))
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(directory, file -> isScript(file.getFileName().toString()) && Files.isRegularFile(file)))
         {
-            for (Path path : stream)
+            for (Path file : files)
             {
                 try
                 {
-                    Script script = loadScript(path.toFile());
-                    scripts.add(script);
+                    scripts.add(load(file));
                 }
                 catch (IOException e)
                 {
-                    ConsoleLogService.getInstance().error("Failed to load script: " + path + " - " + e.getMessage());
+                    ConsoleLogService.getInstance().error("The script " + file + " could not be read: " + Failures.describe(e));
                 }
             }
         }
         catch (IOException e)
         {
-            ConsoleLogService.getInstance().error("Failed to list scripts directory: " + e.getMessage());
+            ConsoleLogService.getInstance().error("The scripts in " + directory + " could not be listed: " + Failures.describe(e));
         }
-
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, "*.js"))
-        {
-            for (Path path : stream)
-            {
-                try
-                {
-                    Script script = loadPlainScript(path.toFile());
-                    scripts.add(script);
-                }
-                catch (IOException e)
-                {
-                    ConsoleLogService.getInstance().error("Failed to load script: " + path + " - " + e.getMessage());
-                }
-            }
-        }
-        catch (IOException e)
-        {
-        }
-
+        scripts.sort(Comparator.comparing(Script::getName, String.CASE_INSENSITIVE_ORDER));
         return scripts;
     }
 
     /**
-     * Saves a script into the user scripts directory under a file named after the script plus a hash of its exact name, so names differing only in punctuation get separate files; an older file of the same script under the unhashed name is removed.
+     * Saves one of the user's scripts, in place of the one of the same name and of the file it was in before.
      *
-     * @param script the script to save
-     * @throws IOException if the file cannot be written
+     * @param script the script
+     * @throws IOException if a file cannot be written
      */
-    public static void saveToUserDirectory(Script script) throws IOException
+    public static void saveUserScript(Script script) throws IOException
     {
-        saveTo(getUserScriptsDirectory(), script);
+        saveIn(USER_DIRECTORY, script);
     }
 
-    static void saveTo(Path dir, Script script) throws IOException
+    static void saveIn(Path directory, Script script) throws IOException
     {
-        saveScript(script, fileFor(dir, script.getName()).toFile());
-        Path legacy = legacyFileFor(dir, script.getName());
-        if (holds(legacy, script.getName()))
+        List<Path> replaced = new ArrayList<>(filesOf(directory, script.getName()));
+        if (script.getFile() != null && directory.equals(script.getFile().getParent()) && !replaced.contains(script.getFile()))
         {
-            Files.delete(legacy);
+            replaced.add(script.getFile());
         }
-    }
-
-    /**
-     * Deletes a script's file from the user scripts directory, including an older file of the same script under the unhashed name; a failure is logged.
-     *
-     * @param script the script whose file to delete
-     * @return true if a file was deleted, false if none existed or deletion failed
-     */
-    public static boolean deleteFromUserDirectory(Script script)
-    {
-        return deleteFrom(getUserScriptsDirectory(), script);
-    }
-
-    static boolean deleteFrom(Path dir, Script script)
-    {
-        try
+        Path file = replaced.stream().filter(each -> PLAIN.get(extensionOf(each)) == script.getLanguage()).findFirst().orElse(fileFor(directory, script.getName()));
+        save(script, file);
+        for (Path each : replaced)
         {
-            boolean deleted = Files.deleteIfExists(fileFor(dir, script.getName()));
-            Path legacy = legacyFileFor(dir, script.getName());
-            if (holds(legacy, script.getName()))
+            if (!each.equals(file))
             {
-                Files.delete(legacy);
-                deleted = true;
-            }
-            return deleted;
-        }
-        catch (IOException e)
-        {
-            ConsoleLogService.getInstance().error("Failed to delete script: " + e.getMessage());
-            return false;
-        }
-    }
-
-    private static Path fileFor(Path dir, String name)
-    {
-        return dir.resolve(safeName(name) + "-" + String.format("%08x", name.hashCode()) + ".yabr-script");
-    }
-
-    private static Path legacyFileFor(Path dir, String name)
-    {
-        return dir.resolve(safeName(name) + ".yabr-script");
-    }
-
-    private static String safeName(String name)
-    {
-        return name.replaceAll("[^a-zA-Z0-9_-]", "_");
-    }
-
-    private static boolean holds(Path file, String name)
-    {
-        if (!Files.isRegularFile(file))
-        {
-            return false;
-        }
-        try
-        {
-            return name.equals(loadScript(file.toFile()).getName());
-        }
-        catch (IOException unreadable)
-        {
-            return false;
-        }
-    }
-
-    private static Script.Mode parseMode(String mode)
-    {
-        if (mode == null) return Script.Mode.AST;
-        switch (mode.toLowerCase())
-        {
-            case "ir":
-                return Script.Mode.IR;
-            case "both":
-                return Script.Mode.BOTH;
-            default:
-                return Script.Mode.AST;
-        }
-    }
-
-    private static String escapeJson(String s)
-    {
-        if (s == null) return "null";
-        StringBuilder sb = new StringBuilder("\"");
-        for (char c : s.toCharArray())
-        {
-            switch (c)
-            {
-                case '"':
-                    sb.append("\\\"");
-                    break;
-                case '\\':
-                    sb.append("\\\\");
-                    break;
-                case '\n':
-                    sb.append("\\n");
-                    break;
-                case '\r':
-                    sb.append("\\r");
-                    break;
-                case '\t':
-                    sb.append("\\t");
-                    break;
-                default:
-                    if (c < 32)
-                    {
-                        sb.append(String.format("\\u%04x", (int) c));
-                    }
-                    else
-                    {
-                        sb.append(c);
-                    }
+                Files.deleteIfExists(each);
             }
         }
-        sb.append("\"");
-        return sb.toString();
     }
 
-    private static String extractJsonString(String json, String key, String defaultValue)
+    private static List<Path> filesOf(Path directory, String name)
     {
-        Pattern pattern = Pattern.compile("\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
-        Matcher matcher = pattern.matcher(json);
-        if (matcher.find())
-        {
-            return unescapeJson(matcher.group(1));
-        }
-        return defaultValue;
+        return loadAll(directory).stream().filter(script -> name.equals(script.getName())).map(Script::getFile).collect(Collectors.toList());
     }
 
-    private static String unescapeJson(String s)
+    private static Path fileFor(Path directory, String name)
     {
-        if (s == null) return null;
-        StringBuilder sb = new StringBuilder();
-        int i = 0;
-        while (i < s.length())
-        {
-            char c = s.charAt(i);
-            if (c == '\\' && i + 1 < s.length())
-            {
-                char next = s.charAt(i + 1);
-                switch (next)
-                {
-                    case '"':
-                        sb.append('"');
-                        i += 2;
-                        continue;
-                    case '\\':
-                        sb.append('\\');
-                        i += 2;
-                        continue;
-                    case 'n':
-                        sb.append('\n');
-                        i += 2;
-                        continue;
-                    case 'r':
-                        sb.append('\r');
-                        i += 2;
-                        continue;
-                    case 't':
-                        sb.append('\t');
-                        i += 2;
-                        continue;
-                    case 'u':
-                        if (i + 5 < s.length())
-                        {
-                            String hex = s.substring(i + 2, i + 6);
-                            try
-                            {
-                                sb.append((char) Integer.parseInt(hex, 16));
-                                i += 6;
-                                continue;
-                            }
-                            catch (NumberFormatException e)
-                            {
-                            }
-                        }
-                        break;
-                }
-            }
-            sb.append(c);
-            i++;
-        }
-        return sb.toString();
+        return directory.resolve(name.replaceAll("[^a-zA-Z0-9_-]", "_") + "-" + String.format("%08x", name.hashCode()) + "." + EXTENSIONS.get(0));
     }
 }

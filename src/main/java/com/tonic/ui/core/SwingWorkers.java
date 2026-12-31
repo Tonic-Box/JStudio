@@ -1,12 +1,23 @@
 package com.tonic.ui.core;
 
-import javax.swing.SwingWorker;
+import javax.swing.SwingUtilities;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
-/** Helper for running work off the EDT and then handing its result or failure back to the EDT. */
+/** Helper for running work off the EDT and then handing its result or failure back to the EDT. Work never waits for other work to finish. */
 public final class SwingWorkers
 {
+
+    private static final AtomicInteger THREADS = new AtomicInteger();
+    private static final ExecutorService WORKERS = Executors.newCachedThreadPool(work ->
+    {
+        Thread thread = new Thread(work, "background-" + THREADS.incrementAndGet());
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private SwingWorkers()
     {
@@ -18,33 +29,23 @@ public final class SwingWorkers
      * @param <T> the result type
      * @param work the work to run
      * @param onSuccess receives the work's result
-     * @param onError receives what the work threw, unwrapped from the execution exception
+     * @param onError receives what the work threw
      */
     public static <T> void run(Callable<T> work, Consumer<T> onSuccess, Consumer<Throwable> onError)
     {
-        new SwingWorker<T, Void>()
+        WORKERS.execute(() ->
         {
-            @Override
-            protected T doInBackground() throws Exception
+            T value;
+            try
             {
-                return work.call();
+                value = work.call();
             }
-
-            @Override
-            protected void done()
+            catch (Throwable failure)
             {
-                T value;
-                try
-                {
-                    value = get();
-                }
-                catch (Exception e)
-                {
-                    onError.accept(e.getCause() != null ? e.getCause() : e);
-                    return;
-                }
-                onSuccess.accept(value);
+                SwingUtilities.invokeLater(() -> onError.accept(failure));
+                return;
             }
-        }.execute();
+            SwingUtilities.invokeLater(() -> onSuccess.accept(value));
+        });
     }
 }

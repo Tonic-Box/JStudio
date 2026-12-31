@@ -14,22 +14,35 @@ its less obvious choices are recorded here.
 
 - A class is live if it has a reachable method, is referenced as a type by reachable code, or is a user supertype
   of a live class; a live class keeps its user supertypes or the hierarchy breaks.
-- A method that overrides one declared by a JDK or library supertype is kept. User supertypes are walked through
-  their bytecode up to the external boundary; external supertypes are resolved by reflection, which covers the JDK
-  and the classpath whether or not the project's pool loaded JDK classes.
+- A method that overrides one declared by a JDK or library supertype is kept. Supertypes are looked up in the project's
+  pool, which has the JDK and the project's libraries behind its own classes.
 - Compile-time constants (static final primitives and strings) are inlined at their use sites and look
   unreferenced, so they are kept.
 - Removal runs in a fixed order: writers of write-only fields are patched (each store becomes pops) before the
   fields go; then dead methods and fields are removed; then whole dead classes (which rebuilds the pool and fires
-  `ProjectUpdatedEvent`); then decompilation caches of mutated classes that remain are invalidated.
+  `ProjectChangedEvent`); then decompilation caches of mutated classes that remain are invalidated.
 
 ## Projects
 
 - `ProjectModel` bumps a counter on every bytecode mutation; the VM uses it to invalidate its cached class
   snapshot. The class pool is rebuilt from the remaining user classes after classes are removed.
-- The class pool used for execution can include JDK classes so recursive execution can step into JDK methods.
+- The VM runs on the project's own class pool, so JDK and library classes are found there. It is asked for on every run,
+  because setting the libraries gives the project a new pool.
 - Local history reads blobs from the in-memory pending set first and falls back to the store on disk, with one
   zip open for the lot.
+
+## Class and member renaming
+
+- A method is renamed with its whole override family, on the exact descriptor. Renaming one alone would silently cut
+  the override, and the caller cannot know which related methods there are.
+- A rename is refused while classes are missing that might declare or override the member, and names them. The user adds
+  the libraries that have them or renames anyway; the check cannot be skipped by default because the result would only
+  fail when the program runs.
+- The project remembers what everything was called in the source file (`ProjectModel.getRenames`), and every snapshot
+  stores it. That is how comments, bookmarks and breakpoints move back when a snapshot is restored, and how saved ones
+  find their place when the edits are applied on opening.
+- A comment is tied to the member its line is in, counted from the member's end, so it survives a source that is
+  written differently above it. While text is typed it follows the gutter icon instead, which moves with its line.
 
 ## Local variable renaming
 
@@ -38,8 +51,8 @@ its less obvious choices are recorded here.
 
 ## Updates and the CLI
 
-- The updater backs up the current jar best-effort and does not touch it until the new copy has succeeded; a
-  leftover temporary or backup file is harmless.
+- The updater copies the new jar next to the current one and then moves it into place in one step, so the current jar is
+  either the old or the new one, never half of it.
 
 ## More notes
 
@@ -55,9 +68,6 @@ its less obvious choices are recorded here.
   the decompiler's recovered names so the rename persists. The target keeps the clicked occurrence's exact scope,
   which separates variables sharing a slot and name in disjoint regions (three consecutive loops' `i`); the same
   name is allowed in scopes that do not overlap.
-- Synthetic table widening lets a live debugger see named locals anywhere in a method. Only same-typed slots
-  collapse, so a slot reused for different types is never misread, and only the debug attribute changes, leaving
-  bytecode, offsets, frames and breakpoints valid.
 - Runs use a separate JVM so the target's `System.exit`, uncaught exceptions or native crashes cannot take down
   JStudio; run output callbacks fire off the EDT. Export as JAR and Run share `ProjectJarExporter`, so both reflect
   transforms and edits. JDKs are looked for in JAVA_HOME, the Adoptium, Corretto and Zulu install directories,
@@ -77,7 +87,6 @@ its less obvious choices are recorded here.
 - The event bus delivers by exact event class (a handler for a superclass never sees subclasses). Handlers run
   immediately when posted on the EDT and are queued with `invokeLater` otherwise. Renames run on the AI chat worker
   thread, which is why their event is handled on the EDT.
-- The updater runs from the downloaded jar, not the locked running one, and keeps a `.bak` of the target. Copying
-  with retries is the lock probe: on Windows the running JVM holds the jar without write sharing, so the copy fails
-  until it exits; elsewhere it succeeds at once. If the copy never succeeds the target is untouched and the old
-  version relaunches.
+- The updater runs from the downloaded jar, not the locked running one. Moving with retries is the lock probe: on
+  Windows the running JVM holds the jar, so the move fails until it exits; elsewhere it succeeds at once. If the move
+  never succeeds the target is untouched and the old version relaunches.

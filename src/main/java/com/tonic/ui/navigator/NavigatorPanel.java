@@ -4,7 +4,6 @@ import com.tonic.ui.MainFrame;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.ColumnWidths;
 import com.tonic.ui.core.constants.UIConstants;
-import com.tonic.ui.editor.ViewMode;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ClassSelectedEvent;
 import com.tonic.event.events.MethodSelectedEvent;
@@ -16,31 +15,21 @@ import com.tonic.model.ProjectModel;
 import com.tonic.model.ResourceEntryModel;
 import com.tonic.plugin.api.ui.NavigatorActionProvider;
 import com.tonic.service.ProjectService;
+import com.tonic.ui.core.component.Typing;
 import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.theme.ThemeStyles;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
-import javax.swing.JLabel;
-import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.JToolBar;
-import javax.swing.JTree;
-import javax.swing.OverlayLayout;
-import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
-import javax.swing.ToolTipManager;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import javax.swing.tree.TreePath;
-import javax.swing.tree.TreeSelectionModel;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Dimension;
-import java.awt.Font;
-import java.awt.Graphics;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -53,14 +42,8 @@ public class NavigatorPanel extends ThemedJPanel
 {
 
     private final MainFrame mainFrame;
-    private final JTree tree;
-    private final ClassTreeModel treeModel;
+    private final ClassTree tree = new ClassTree();
     private final JTextField searchField;
-    private final JToolBar toolbar;
-    private final JScrollPane scrollPane;
-    private final JPanel loadingOverlay;
-    private final JPanel contentWrapper;
-    private final NavigatorTreeStateManager treeState;
     private final NavigatorContextMenuFactory contextMenuFactory;
     private final List<NavigatorActionProvider> actionProviders = new CopyOnWriteArrayList<>();
 
@@ -75,25 +58,17 @@ public class NavigatorPanel extends ThemedJPanel
         this.mainFrame = mainFrame;
 
         setPreferredSize(new Dimension(ColumnWidths.CLASS_NAME, 0));
+        setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, JStudioTheme.getBorder()));
 
-        toolbar = createToolbar();
+        JToolBar toolbar = createToolbar();
         searchField = createSearchField();
         toolbar.add(searchField);
 
         add(toolbar, BorderLayout.NORTH);
 
-        treeModel = new ClassTreeModel();
-        tree = new JTree(treeModel);
-        treeState = new NavigatorTreeStateManager(tree, treeModel);
-        NavigatorActions actions = new NavigatorActions(this, mainFrame, this::selectClass, this::setLoading);
+        NavigatorActions actions = new NavigatorActions(this, mainFrame, this::selectClass);
         contextMenuFactory = new NavigatorContextMenuFactory(this, mainFrame, actions, actionProviders);
-        tree.setRootVisible(true);
-        tree.setShowsRootHandles(true);
         tree.setToggleClickCount(0);
-        tree.setCellRenderer(new ClassTreeCellRenderer());
-        tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
-
-        ToolTipManager.sharedInstance().registerComponent(tree);
 
         tree.addTreeSelectionListener(e -> handleSelection());
 
@@ -151,74 +126,24 @@ public class NavigatorPanel extends ThemedJPanel
             }
         });
 
-        scrollPane = new JScrollPane(tree);
-        scrollPane.setBorder(null);
+        JScrollPane scrollPane = new JScrollPane(tree);
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
 
-        loadingOverlay = createLoadingOverlay();
-        loadingOverlay.setVisible(false);
-
-        contentWrapper = new JPanel();
-        contentWrapper.setLayout(new OverlayLayout(contentWrapper));
-        loadingOverlay.setAlignmentX(0.5f);
-        loadingOverlay.setAlignmentY(0.5f);
-        scrollPane.setAlignmentX(0.5f);
-        scrollPane.setAlignmentY(0.5f);
-        contentWrapper.add(loadingOverlay);
-        contentWrapper.add(scrollPane);
-
-        add(contentWrapper, BorderLayout.CENTER);
-    }
-
-    private JPanel createLoadingOverlay()
-    {
-        JPanel overlay = new JPanel(new BorderLayout())
-        {
-            @Override
-            protected void paintComponent(Graphics g)
-            {
-                g.setColor(new Color(0, 0, 0, 120));
-                g.fillRect(0, 0, getWidth(), getHeight());
-                super.paintComponent(g);
-            }
-        };
-        overlay.setOpaque(false);
-
-        JLabel label = new JLabel("Renaming...", SwingConstants.CENTER);
-        label.setForeground(Color.WHITE);
-        label.setFont(JStudioTheme.getUIFont(14).deriveFont(Font.BOLD));
-        overlay.add(label, BorderLayout.CENTER);
-
-        return overlay;
-    }
-
-    @Override
-    protected void applyChildThemes()
-    {
-        setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, JStudioTheme.getBorder()));
-        toolbar.setBackground(JStudioTheme.getBgSecondary());
-        toolbar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, JStudioTheme.getBorder()));
-
-        tree.setBackground(JStudioTheme.getBgSecondary());
-
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgSecondary());
-
-        searchField.setBackground(JStudioTheme.getBgTertiary());
-        searchField.setForeground(JStudioTheme.getTextPrimary());
-        searchField.setCaretColor(JStudioTheme.getTextPrimary());
-        searchField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL), BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(UIConstants.SPACING_TINY, UIConstants.SPACING_SMALL, UIConstants.SPACING_TINY, UIConstants.SPACING_SMALL))));
+        add(scrollPane, BorderLayout.CENTER);
     }
 
     private JToolBar createToolbar()
     {
         JToolBar tb = new JToolBar();
         tb.setFloatable(false);
+        tb.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, JStudioTheme.getBorder()));
 
         JButton collapseAllButton = new JButton(Icons.getIcon("close", 12));
         collapseAllButton.setToolTipText("Collapse All");
         collapseAllButton.setFocusable(false);
         collapseAllButton.setBorderPainted(false);
         collapseAllButton.setContentAreaFilled(false);
-        collapseAllButton.addActionListener(e -> collapseAll());
+        collapseAllButton.addActionListener(e -> tree.collapseAll());
         tb.add(collapseAllButton);
 
         JButton expandAllButton = new JButton(Icons.getIcon("open", 12));
@@ -226,7 +151,7 @@ public class NavigatorPanel extends ThemedJPanel
         expandAllButton.setFocusable(false);
         expandAllButton.setBorderPainted(false);
         expandAllButton.setContentAreaFilled(false);
-        expandAllButton.addActionListener(e -> expandAll());
+        expandAllButton.addActionListener(e -> tree.expandAll());
         tb.add(expandAllButton);
 
         JButton refreshButton = new JButton(Icons.getIcon("refresh"));
@@ -244,27 +169,9 @@ public class NavigatorPanel extends ThemedJPanel
     {
         JTextField field = new JTextField();
         field.putClientProperty("JTextField.placeholderText", "Filter classes...");
+        field.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL), ThemeStyles.themedInputBorder(UIConstants.SPACING_TINY, UIConstants.SPACING_SMALL, UIConstants.SPACING_TINY, UIConstants.SPACING_SMALL)));
 
-        field.getDocument().addDocumentListener(new DocumentListener()
-        {
-            @Override
-            public void insertUpdate(DocumentEvent e)
-            {
-                applyFilter();
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent e)
-            {
-                applyFilter();
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent e)
-            {
-                applyFilter();
-            }
-        });
+        Typing.onTyped(field, this::applyFilter);
 
         field.addKeyListener(new KeyAdapter()
         {
@@ -292,19 +199,7 @@ public class NavigatorPanel extends ThemedJPanel
 
     private void applyFilter()
     {
-        String text = searchField.getText().trim();
-        if (text.isEmpty())
-        {
-            treeModel.clearFilter();
-        }
-        else
-        {
-            treeModel.setFilter(text);
-        }
-        if (!text.isEmpty())
-        {
-            expandAll();
-        }
+        tree.setFilter(searchField.getText().trim());
     }
 
     private void handleSelection()
@@ -362,29 +257,14 @@ public class NavigatorPanel extends ThemedJPanel
         else if (node instanceof NavigatorNode.MethodNode)
         {
             MethodEntryModel methodEntry = ((NavigatorNode.MethodNode) node).getMethodEntry();
-            EventBus.getInstance().post(new MethodSelectedEvent(this, methodEntry));
             EventBus.getInstance().post(new ClassSelectedEvent(this, methodEntry.getOwner()));
-            SwingUtilities.invokeLater(() ->
-            {
-                ViewMode currentMode = mainFrame.getEditorPanel().getViewMode();
-                if (currentMode == ViewMode.SOURCE || currentMode == ViewMode.BYTECODE)
-                {
-                    mainFrame.getEditorPanel().scrollToMethod(methodEntry);
-                }
-            });
+            EventBus.getInstance().post(new MethodSelectedEvent(this, methodEntry));
         }
         else if (node instanceof NavigatorNode.FieldNode)
         {
             FieldEntryModel fieldEntry = ((NavigatorNode.FieldNode) node).getFieldEntry();
             EventBus.getInstance().post(new ClassSelectedEvent(this, fieldEntry.getOwner()));
-            SwingUtilities.invokeLater(() ->
-            {
-                ViewMode currentMode = mainFrame.getEditorPanel().getViewMode();
-                if (currentMode == ViewMode.SOURCE || currentMode == ViewMode.BYTECODE)
-                {
-                    mainFrame.getEditorPanel().scrollToField(fieldEntry);
-                }
-            });
+            SwingUtilities.invokeLater(() -> mainFrame.getEditorPanel().scrollToField(fieldEntry));
         }
         else if (node instanceof NavigatorNode.ResourceNode)
         {
@@ -394,46 +274,26 @@ public class NavigatorPanel extends ThemedJPanel
     }
 
     /**
-     * Shows a project with its top level expanded.
+     * Shows a project without a filter.
      *
      * @param project the project to show
      */
     public void loadProject(ProjectModel project)
     {
-        treeModel.loadProject(project);
-        treeState.expandToLevel(1);
+        searchField.setText("");
+        tree.setProject(project);
     }
 
     /** Empties the tree and the search field. */
     public void clear()
     {
-        treeModel.clear();
-        searchField.setText("");
+        loadProject(null);
     }
 
-    /** Reloads the current project, keeping expansion and selection; does nothing without a project. */
+    /** Shows the current project as it is now, keeping what is open and selected. */
     public void refresh()
     {
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project == null)
-        {
-            return;
-        }
-        treeState.capture();
-        treeModel.loadProject(project);
-        treeState.restore();
-    }
-
-    /**
-     * Shows or hides the loading overlay.
-     *
-     * @param loading true to show it
-     */
-    public void setLoading(boolean loading)
-    {
-        loadingOverlay.setVisible(loading);
-        contentWrapper.revalidate();
-        contentWrapper.repaint();
+        tree.setProject(ProjectService.getInstance().getCurrentProject());
     }
 
     /** Focuses the search field and selects its text. */
@@ -450,35 +310,7 @@ public class NavigatorPanel extends ThemedJPanel
      */
     public void selectClass(String className)
     {
-        NavigatorNode.ClassNode node = treeModel.findClassNode(className);
-        if (node != null)
-        {
-            TreePath path = new TreePath(treeModel.getPathToRoot(node));
-            tree.setSelectionPath(path);
-            tree.scrollPathToVisible(path);
-        }
-    }
-
-    /** Collapses every node. */
-    public void collapseAll()
-    {
-        treeState.collapseAll();
-    }
-
-    /** Expands every node. */
-    public void expandAll()
-    {
-        treeState.expandAll();
-    }
-
-    /**
-     * Expands the tree down to a depth.
-     *
-     * @param level how many levels below the root to expand
-     */
-    public void expandToLevel(int level)
-    {
-        treeState.expandToLevel(level);
+        tree.selectClass(className);
     }
 
     private void showContextMenu(MouseEvent e)

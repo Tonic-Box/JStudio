@@ -4,15 +4,14 @@ import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.ui.theme.JStudioTheme;
 import com.tonic.ui.util.QuickAccessManager;
-import lombok.Getter;
 
 import javax.swing.BorderFactory;
-import javax.swing.JMenuItem;
-import javax.swing.JOptionPane;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.ListSelectionModel;
+import javax.swing.RowSorter;
+import javax.swing.SortOrder;
 import javax.swing.table.JTableHeader;
 import javax.swing.table.TableColumn;
 import javax.swing.table.TableRowSorter;
@@ -22,80 +21,84 @@ import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.io.File;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Collectors;
 
-/** The file chooser's sortable file table, with type-ahead search, double-click to open and a context menu for pinning, new folders and deletion. */
-public class FileListPanel extends ThemedJPanel
+/** The file chooser's sortable file table, directories first, with type-ahead search, double-click to open and a context menu for pinning, new folders and deletion. */
+final class FileListPanel extends ThemedJPanel
 {
 
-    /** A callback for file list activity. */
-    public interface FileListListener
+    /** Hears what the user does in the list. */
+    interface FileListListener
     {
         /**
-         * Called when a file, not a directory, is double-clicked.
+         * Called when a file or directory is double-clicked or entered.
          *
-         * @param file the file
+         * @param entry the file or directory
          */
-        void onFileDoubleClicked(File file);
+        void onOpened(FileEntry entry);
+
+        /** Called when several selected files are entered. */
+        void onSelectionEntered();
+
+        /** Called when the selection settles. */
+        void onSelectionChanged();
+
+        /** Called when the user asks for the directory above. */
+        void onUp();
+
+        /** Called when the user asks for a new folder. */
+        void onNewFolder();
 
         /**
-         * Called when the selection settles.
+         * Called when the user asks to delete files.
          *
-         * @param selectedFiles the selected files, empty if none
+         * @param entries the files, never empty
          */
-        void onSelectionChanged(List<File> selectedFiles);
-
-        /**
-         * Called when a directory is opened, or the current one must be relisted after files are deleted.
-         *
-         * @param directory the directory to show
-         */
-        void onDirectoryEntered(File directory);
-
-        /** Called when the user asks for a new folder in the current directory. */
-        void onNewFolderRequested();
+        void onDelete(List<FileEntry> entries);
     }
 
-    /** The table model. */
-    @Getter
-    private final FileListModel model;
-    /** The table. */
-    @Getter
-    private final JTable table;
-    private final TableRowSorter<FileListModel> sorter;
-    private JPopupMenu contextMenu;
+    private static final long serialVersionUID = 1L;
+    private static final int TYPE_AHEAD_TIMEOUT = 1000;
+    private static final Comparator<FileEntry> BY_NAME = Comparator.comparing(FileEntry::getName, String.CASE_INSENSITIVE_ORDER);
 
-    private FileListListener listener;
-    private FileChooserMode mode = FileChooserMode.OPEN_FILE;
-    private File currentDirectory;
+    private final FileListModel model = new FileListModel();
+    private final JTable table = new JTable(model);
+    private final transient TableRowSorter<FileListModel> sorter = new TableRowSorter<>(model);
+    private final transient FileListListener listener;
+    private final boolean editable;
 
-    private final StringBuilder typeAheadBuffer = new StringBuilder();
-    private long lastKeyTime = 0;
-    private static final long TYPE_AHEAD_TIMEOUT = 1000;
+    private final StringBuilder typeAhead = new StringBuilder();
+    private long lastTyped;
 
-    /** Creates an empty list in open-file mode. */
-    public FileListPanel()
+    /**
+     * Creates an empty list.
+     *
+     * @param several whether several files can be selected
+     * @param editable whether folders can be made and files deleted
+     * @param listener told what the user does
+     */
+    FileListPanel(boolean several, boolean editable, FileListListener listener)
     {
         super(BackgroundStyle.TERTIARY, new BorderLayout());
+        this.listener = listener;
+        this.editable = editable;
 
-        model = new FileListModel();
-        table = new JTable(model);
-        sorter = new TableRowSorter<>(model);
-
-        setupTable();
-        setupContextMenu();
+        table.setSelectionMode(several ? ListSelectionModel.MULTIPLE_INTERVAL_SELECTION : ListSelectionModel.SINGLE_SELECTION);
+        setUpTable();
+        setUpSorting();
+        setUpInput();
 
         JScrollPane scrollPane = new JScrollPane(table);
         scrollPane.setBorder(null);
         scrollPane.getViewport().setBackground(JStudioTheme.getBgTertiary());
-
         add(scrollPane, BorderLayout.CENTER);
     }
 
-    private void setupTable()
+    private void setUpTable()
     {
-        table.setRowSorter(sorter);
         table.setShowGrid(false);
         table.setIntercellSpacing(new Dimension(0, 0));
         table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT + 4);
@@ -106,15 +109,16 @@ public class FileListPanel extends ThemedJPanel
         table.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_NORMAL));
         table.setFillsViewportHeight(true);
 
-        table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
-
-        FileListRenderer renderer = new FileListRenderer(model);
-        for (int i = 0; i < table.getColumnCount(); i++)
+        FileListRenderer renderer = new FileListRenderer(new FileIcons(table));
+        int[] widths = {28, 200, 80, 130, 100};
+        for (int i = 0; i < widths.length; i++)
         {
-            table.getColumnModel().getColumn(i).setCellRenderer(renderer);
+            TableColumn column = table.getColumnModel().getColumn(i);
+            column.setCellRenderer(renderer);
+            column.setPreferredWidth(widths[i]);
         }
-
-        setupColumnWidths();
+        table.getColumnModel().getColumn(FileListModel.COL_ICON).setMinWidth(widths[0]);
+        table.getColumnModel().getColumn(FileListModel.COL_ICON).setMaxWidth(widths[0]);
 
         JTableHeader header = table.getTableHeader();
         header.setBackground(JStudioTheme.getBgSecondary());
@@ -122,418 +126,256 @@ public class FileListPanel extends ThemedJPanel
         header.setFont(JStudioTheme.getUIFont(11));
         header.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, JStudioTheme.getBorder()));
         header.setReorderingAllowed(false);
+    }
 
-        header.addMouseListener(new MouseAdapter()
+    private void setUpSorting()
+    {
+        sorter.setSortable(FileListModel.COL_ICON, false);
+        sorter.setComparator(FileListModel.COL_NAME, directoriesFirst(BY_NAME));
+        sorter.setComparator(FileListModel.COL_SIZE, directoriesFirst(Comparator.comparingLong(FileEntry::getSize)));
+        sorter.setComparator(FileListModel.COL_DATE, directoriesFirst(Comparator.comparingLong(FileEntry::getModified)));
+        sorter.setComparator(FileListModel.COL_TYPE, directoriesFirst(Comparator.comparing(FileEntry::getType, String.CASE_INSENSITIVE_ORDER)));
+        sorter.setMaxSortKeys(1);
+        sorter.setSortKeys(List.of(new RowSorter.SortKey(FileListModel.COL_NAME, SortOrder.ASCENDING)));
+        table.setRowSorter(sorter);
+    }
+
+    private Comparator<FileEntry> directoriesFirst(Comparator<FileEntry> order)
+    {
+        Comparator<FileEntry> full = order.thenComparing(BY_NAME);
+        return (a, b) ->
         {
-            @Override
-            public void mouseClicked(MouseEvent e)
+            if (a.isDirectory() == b.isDirectory())
             {
-                int column = header.columnAtPoint(e.getPoint());
-                if (column >= 0 && column != FileListModel.COL_ICON)
-                {
-                    model.sortBy(column);
-                }
+                return full.compare(a, b);
             }
-        });
+            boolean descending = sorter.getSortKeys().get(0).getSortOrder() == SortOrder.DESCENDING;
+            return a.isDirectory() == descending ? 1 : -1;
+        };
+    }
 
+    private void setUpInput()
+    {
         table.addMouseListener(new MouseAdapter()
         {
             @Override
             public void mouseClicked(MouseEvent e)
             {
-                if (e.getClickCount() == 2)
+                int row = table.rowAtPoint(e.getPoint());
+                if (e.getClickCount() == 2 && e.getButton() == MouseEvent.BUTTON1 && row >= 0)
                 {
-                    int row = table.rowAtPoint(e.getPoint());
-                    if (row >= 0)
-                    {
-                        handleDoubleClick(row);
-                    }
+                    listener.onOpened(entryAt(row));
                 }
             }
 
             @Override
             public void mousePressed(MouseEvent e)
             {
-                maybeShowPopup(e);
+                maybeShowMenu(e);
             }
 
             @Override
             public void mouseReleased(MouseEvent e)
             {
-                maybeShowPopup(e);
-            }
-
-            private void maybeShowPopup(MouseEvent e)
-            {
-                if (e.isPopupTrigger())
-                {
-                    int row = table.rowAtPoint(e.getPoint());
-                    if (row >= 0 && !table.isRowSelected(row))
-                    {
-                        table.setRowSelectionInterval(row, row);
-                    }
-                    showContextMenu(e);
-                }
+                maybeShowMenu(e);
             }
         });
-
         table.addKeyListener(new KeyAdapter()
         {
             @Override
             public void keyPressed(KeyEvent e)
             {
-                handleKeyPress(e);
+                handleKey(e);
             }
 
             @Override
             public void keyTyped(KeyEvent e)
             {
-                handleKeyTyped(e);
+                if (!Character.isISOControl(e.getKeyChar()) && !e.isControlDown() && !e.isAltDown())
+                {
+                    typeAhead(e.getKeyChar());
+                }
             }
         });
-
         table.getSelectionModel().addListSelectionListener(e ->
         {
-            if (!e.getValueIsAdjusting() && listener != null)
+            if (!e.getValueIsAdjusting())
             {
-                List<File> selected = getSelectedFiles();
-                listener.onSelectionChanged(selected);
+                listener.onSelectionChanged();
             }
         });
     }
 
-    private void setupColumnWidths()
+    private void maybeShowMenu(MouseEvent e)
     {
-        TableColumn iconCol = table.getColumnModel().getColumn(FileListModel.COL_ICON);
-        iconCol.setMinWidth(28);
-        iconCol.setMaxWidth(28);
-        iconCol.setPreferredWidth(28);
-
-        TableColumn nameCol = table.getColumnModel().getColumn(FileListModel.COL_NAME);
-        nameCol.setPreferredWidth(200);
-
-        TableColumn sizeCol = table.getColumnModel().getColumn(FileListModel.COL_SIZE);
-        sizeCol.setPreferredWidth(80);
-
-        TableColumn dateCol = table.getColumnModel().getColumn(FileListModel.COL_DATE);
-        dateCol.setPreferredWidth(130);
-
-        TableColumn typeCol = table.getColumnModel().getColumn(FileListModel.COL_TYPE);
-        typeCol.setPreferredWidth(100);
-    }
-
-    private void setupContextMenu()
-    {
-        contextMenu = new JPopupMenu();
-        styleMenu(contextMenu);
-    }
-
-    private void showContextMenu(MouseEvent e)
-    {
-        contextMenu.removeAll();
-
-        File selectedFile = getSelectedFile();
-        boolean hasSelection = selectedFile != null;
-        boolean isFolder = hasSelection && selectedFile.isDirectory();
-        QuickAccessManager manager = QuickAccessManager.getInstance();
-
-        if (isFolder)
-        {
-            if (manager.isPinned(selectedFile))
-            {
-                addMenuItem(contextMenu, "Unpin from Quick Access", () -> manager.removePinned(selectedFile));
-            }
-            else
-            {
-                addMenuItem(contextMenu, "Pin to Quick Access", () -> manager.addPinned(selectedFile));
-            }
-            contextMenu.addSeparator();
-        }
-
-        if (mode == FileChooserMode.SAVE_FILE)
-        {
-            addMenuItem(contextMenu, "New Folder", () ->
-            {
-                if (listener != null)
-                {
-                    listener.onNewFolderRequested();
-                }
-            });
-
-            if (hasSelection)
-            {
-                contextMenu.addSeparator();
-                addMenuItem(contextMenu, "Delete", this::deleteSelectedFiles);
-            }
-        }
-
-        if (contextMenu.getComponentCount() > 0)
-        {
-            contextMenu.show(e.getComponent(), e.getX(), e.getY());
-        }
-    }
-
-    private void styleMenu(JPopupMenu menu)
-    {
-        menu.setBackground(JStudioTheme.getBgSecondary());
-        menu.setBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()));
-    }
-
-    private void addMenuItem(JPopupMenu menu, String text, Runnable action)
-    {
-        JMenuItem item = new JMenuItem(text);
-        item.setBackground(JStudioTheme.getBgSecondary());
-        item.setForeground(JStudioTheme.getTextPrimary());
-        item.addActionListener(e -> action.run());
-        menu.add(item);
-    }
-
-    private void handleDoubleClick(int viewRow)
-    {
-        int modelRow = table.convertRowIndexToModel(viewRow);
-        File file = model.getFileAt(modelRow);
-
-        if (file == null)
+        if (!e.isPopupTrigger())
         {
             return;
         }
-
-        if (file.isDirectory())
+        int row = table.rowAtPoint(e.getPoint());
+        if (row < 0)
         {
-            if (listener != null)
-            {
-                listener.onDirectoryEntered(file);
-            }
+            table.clearSelection();
         }
-        else
+        else if (!table.isRowSelected(row))
         {
-            if (listener != null)
-            {
-                listener.onFileDoubleClicked(file);
-            }
+            table.setRowSelectionInterval(row, row);
+        }
+
+        JPopupMenu menu = createMenu();
+        if (menu.getComponentCount() > 0)
+        {
+            menu.show(table, e.getX(), e.getY());
         }
     }
 
-    private void handleKeyPress(KeyEvent e)
+    private JPopupMenu createMenu()
     {
+        JPopupMenu menu = new JPopupMenu();
+        List<FileEntry> selected = getSelected();
+        if (selected.size() == 1 && selected.get(0).isDirectory())
+        {
+            QuickAccessManager manager = QuickAccessManager.getInstance();
+            FileEntry directory = selected.get(0);
+            boolean pinned = manager.isPinned(directory.getFile());
+            menu.add(pinned ? "Unpin from Quick Access" : "Pin to Quick Access").addActionListener(e ->
+            {
+                if (pinned)
+                {
+                    manager.removePinned(directory.getFile());
+                }
+                else
+                {
+                    manager.addPinned(directory.getFile());
+                }
+            });
+        }
+        if (editable)
+        {
+            if (menu.getComponentCount() > 0)
+            {
+                menu.addSeparator();
+            }
+            menu.add("New Folder").addActionListener(e -> listener.onNewFolder());
+            if (!selected.isEmpty())
+            {
+                menu.addSeparator();
+                menu.add("Delete").addActionListener(e -> listener.onDelete(selected));
+            }
+        }
+        return menu;
+    }
+
+    private void handleKey(KeyEvent e)
+    {
+        List<FileEntry> selected = getSelected();
         switch (e.getKeyCode())
         {
             case KeyEvent.VK_ENTER:
-                int[] selectedRows = table.getSelectedRows();
-                if (selectedRows.length == 1)
+                if (selected.size() == 1)
                 {
-                    handleDoubleClick(selectedRows[0]);
+                    listener.onOpened(selected.get(0));
                 }
-                e.consume();
+                else if (!selected.isEmpty())
+                {
+                    listener.onSelectionEntered();
+                }
                 break;
-
             case KeyEvent.VK_BACK_SPACE:
-                if (currentDirectory != null && listener != null)
-                {
-                    File parent = currentDirectory.getParentFile();
-                    if (parent != null)
-                    {
-                        listener.onDirectoryEntered(parent);
-                    }
-                }
-                e.consume();
+                listener.onUp();
                 break;
-
             case KeyEvent.VK_HOME:
-                if (table.getRowCount() > 0)
-                {
-                    table.setRowSelectionInterval(0, 0);
-                    table.scrollRectToVisible(table.getCellRect(0, 0, true));
-                }
-                e.consume();
+                selectRow(0);
                 break;
-
             case KeyEvent.VK_END:
-                if (table.getRowCount() > 0)
-                {
-                    int lastRow = table.getRowCount() - 1;
-                    table.setRowSelectionInterval(lastRow, lastRow);
-                    table.scrollRectToVisible(table.getCellRect(lastRow, 0, true));
-                }
-                e.consume();
+                selectRow(table.getRowCount() - 1);
                 break;
-
             case KeyEvent.VK_DELETE:
-                if (mode == FileChooserMode.SAVE_FILE)
+                if (editable && !selected.isEmpty())
                 {
-                    deleteSelectedFiles();
+                    listener.onDelete(selected);
                 }
-                e.consume();
                 break;
+            default:
+                return;
         }
+        e.consume();
     }
 
-    private void handleKeyTyped(KeyEvent e)
+    private void typeAhead(char typed)
     {
-        char c = e.getKeyChar();
-
-        if (Character.isISOControl(c))
+        long now = System.currentTimeMillis();
+        if (now - lastTyped > TYPE_AHEAD_TIMEOUT)
         {
-            return;
+            typeAhead.setLength(0);
         }
-
-        long currentTime = System.currentTimeMillis();
-        if (currentTime - lastKeyTime > TYPE_AHEAD_TIMEOUT)
+        lastTyped = now;
+        typeAhead.append(typed);
+        String prefix = typeAhead.toString();
+        for (int row = 0; row < table.getRowCount(); row++)
         {
-            typeAheadBuffer.setLength(0);
-        }
-        lastKeyTime = currentTime;
-
-        typeAheadBuffer.append(c);
-        String prefix = typeAheadBuffer.toString();
-
-        int row = model.findByPrefix(prefix);
-        if (row >= 0)
-        {
-            int viewRow = table.convertRowIndexToView(row);
-            table.setRowSelectionInterval(viewRow, viewRow);
-            table.scrollRectToVisible(table.getCellRect(viewRow, 0, true));
-        }
-    }
-
-    private void deleteSelectedFiles()
-    {
-        List<File> selected = getSelectedFiles();
-        if (selected.isEmpty())
-        {
-            return;
-        }
-
-        String message = selected.size() == 1 ?
-                "Delete '" + selected.get(0).getName() + "'?" :
-                "Delete " + selected.size() + " items?";
-
-        int result = JOptionPane.showConfirmDialog(this, message, "Confirm Delete", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-
-        if (result == JOptionPane.YES_OPTION)
-        {
-            for (File file : selected)
+            if (entryAt(row).getName().regionMatches(true, 0, prefix, 0, prefix.length()))
             {
-                if (!file.delete())
-                {
-                    JOptionPane.showMessageDialog(this, "Failed to delete: " + file.getName(), "Error", JOptionPane.ERROR_MESSAGE);
-                }
-            }
-            FileSystemWorker.invalidateCache(currentDirectory);
-            if (listener != null && currentDirectory != null)
-            {
-                listener.onDirectoryEntered(currentDirectory);
+                selectRow(row);
+                return;
             }
         }
     }
 
-    /**
-     * Sets the listener told about list activity, replacing any previous one.
-     *
-     * @param listener the listener
-     */
-    public void setFileListListener(FileListListener listener)
+    private void selectRow(int row)
     {
-        this.listener = listener;
-    }
-
-    /**
-     * Sets the chooser mode, allowing multiple selection only when opening files.
-     *
-     * @param mode the mode
-     */
-    public void setMode(FileChooserMode mode)
-    {
-        this.mode = mode;
-
-        if (mode == FileChooserMode.SELECT_DIRECTORY)
+        if (row >= 0 && row < table.getRowCount())
         {
-            table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        }
-        else if (mode == FileChooserMode.SAVE_FILE)
-        {
-            table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        }
-        else
-        {
-            table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+            table.setRowSelectionInterval(row, row);
+            table.scrollRectToVisible(table.getCellRect(row, 0, true));
         }
     }
 
-    /**
-     * Replaces the listed files, clears the selection and scrolls to the top.
-     *
-     * @param files the files, or null for none
-     * @param directory the directory they belong to
-     */
-    public void setFiles(List<File> files, File directory)
+    private FileEntry entryAt(int row)
     {
-        this.currentDirectory = directory;
-        model.setCurrentDirectory(directory);
-        model.setFiles(files);
-
-        table.clearSelection();
-
-        if (table.getRowCount() > 0)
-        {
-            table.scrollRectToVisible(table.getCellRect(0, 0, true));
-        }
+        return model.getEntry(table.convertRowIndexToModel(row));
     }
 
     /**
-     * The first selected file.
+     * Replaces the files, with none selected and the first in view.
      *
-     * @return the file, or null if nothing is selected
+     * @param entries the files, in any order
      */
-    public File getSelectedFile()
+    void setEntries(List<FileEntry> entries)
     {
-        int viewRow = table.getSelectedRow();
-        if (viewRow < 0)
-        {
-            return null;
-        }
-        int modelRow = table.convertRowIndexToModel(viewRow);
-        return model.getFileAt(modelRow);
+        model.setEntries(entries);
+        table.scrollRectToVisible(table.getCellRect(0, 0, true));
     }
 
     /**
-     * The selected files.
+     * Lists the selected files.
      *
-     * @return a new list in view order, empty if nothing is selected
+     * @return the files as they are ordered on screen, empty if none is selected
      */
-    public List<File> getSelectedFiles()
+    List<FileEntry> getSelected()
     {
-        int[] viewRows = table.getSelectedRows();
-        int[] modelRows = new int[viewRows.length];
-        for (int i = 0; i < viewRows.length; i++)
-        {
-            modelRows[i] = table.convertRowIndexToModel(viewRows[i]);
-        }
-        return model.getFilesAt(modelRows);
+        return Arrays.stream(table.getSelectedRows()).mapToObj(this::entryAt).collect(Collectors.toUnmodifiableList());
     }
 
     /**
-     * Selects and scrolls to the first file with a name, ignoring case; does nothing if none matches.
+     * Selects a file and scrolls to it, if it is listed.
      *
-     * @param name the file name
+     * @param name the file name, in any case
      */
-    public void selectFile(String name)
+    void select(String name)
     {
-        for (int i = 0; i < model.getRowCount(); i++)
+        for (int row = 0; row < table.getRowCount(); row++)
         {
-            FileListModel.FileEntry entry = model.getEntryAt(i);
-            if (entry != null && entry.getName().equalsIgnoreCase(name))
+            if (entryAt(row).getName().equalsIgnoreCase(name))
             {
-                int viewRow = table.convertRowIndexToView(i);
-                table.setRowSelectionInterval(viewRow, viewRow);
-                table.scrollRectToVisible(table.getCellRect(viewRow, 0, true));
-                break;
+                selectRow(row);
+                return;
             }
         }
     }
 
     /** Focuses the table. */
-    public void focusTable()
+    void focusTable()
     {
         table.requestFocusInWindow();
     }

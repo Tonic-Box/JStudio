@@ -2,7 +2,6 @@ package com.tonic.ui.query;
 
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ProjectLoadedEvent;
-import com.tonic.yabr.parser.ClassPool;
 import com.tonic.ui.MainFrame;
 import com.tonic.model.ProjectModel;
 import com.tonic.yabr.analysis.query.exec.QueryBatchRunner;
@@ -10,10 +9,14 @@ import com.tonic.yabr.analysis.query.exec.QueryService;
 import com.tonic.yabr.analysis.query.planner.QueryMatch;
 import com.tonic.yabr.analysis.query.planner.QueryTarget;
 import com.tonic.service.ProjectService;
+import com.tonic.ui.core.component.ThemedJTable;
 import com.tonic.ui.core.component.WrapLayout;
+import com.tonic.ui.editor.view.CodeArea;
+import com.tonic.ui.editor.view.CodeColors;
 import com.tonic.ui.theme.JStudioTheme;
 import com.tonic.ui.theme.SyntaxColors;
-import com.tonic.ui.theme.ThemeManager;
+import com.tonic.util.Html;
+import com.tonic.util.VisibleText;
 import org.fife.ui.rsyntaxtextarea.AbstractTokenMakerFactory;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.SyntaxScheme;
@@ -21,10 +24,8 @@ import org.fife.ui.rsyntaxtextarea.Token;
 import org.fife.ui.rsyntaxtextarea.TokenMakerFactory;
 
 import javax.swing.*;
-import javax.swing.border.TitledBorder;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.JTableHeader;
 import javax.swing.text.Segment;
 import java.awt.*;
 import java.awt.event.KeyEvent;
@@ -57,7 +58,9 @@ public class QueryExplorerPanel extends JPanel
     private TreeResultTableModel tableModel;
 
     private QueryService queryService;
-    private ClassPool boundClassPool;
+
+    /** The bytecode version of the project the service was made for, since it keeps what it computed. */
+    private long boundVersion;
     private volatile boolean running;
     private final MainFrame mainFrame;
 
@@ -70,9 +73,7 @@ public class QueryExplorerPanel extends JPanel
     {
         this.mainFrame = mainFrame;
         initComponents();
-        applyTheme();
         setMinimumSize(new Dimension(0, 0));
-        ThemeManager.getInstance().addThemeChangeListener(t -> SwingUtilities.invokeLater(this::applyTheme));
         EventBus.getInstance().register(ProjectLoadedEvent.class, e -> clearResults());
     }
 
@@ -89,14 +90,15 @@ public class QueryExplorerPanel extends JPanel
         {
             return false;
         }
-        if (queryService == null || project.getClassPool() != boundClassPool)
+        long version = project.getBytecodeVersion();
+        if (queryService == null || version != boundVersion)
         {
             if (queryService != null)
             {
                 queryService.shutdown();
             }
-            boundClassPool = project.getClassPool();
-            queryService = new QueryService(boundClassPool);
+            boundVersion = version;
+            queryService = new QueryService(project.getClassPool());
         }
         return true;
     }
@@ -108,7 +110,6 @@ public class QueryExplorerPanel extends JPanel
 
         JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, createInputPanel(), createResultsPanel());
         split.setResizeWeight(0.4);
-        split.setBorder(null);
         split.setContinuousLayout(true);
         add(split, BorderLayout.CENTER);
 
@@ -118,186 +119,11 @@ public class QueryExplorerPanel extends JPanel
         setupKeyboardShortcuts();
     }
 
-    private void applyTheme()
+    private static void colorTokens(SyntaxScheme scheme)
     {
-        Color bgPrimary = JStudioTheme.getBgPrimary();
-        Color bgSecondary = JStudioTheme.getBgSecondary();
-        Color bgSurface = JStudioTheme.getBgSurface();
-        Color textPrimary = JStudioTheme.getTextPrimary();
-        Color textSecondary = JStudioTheme.getTextSecondary();
-        Color accent = JStudioTheme.getAccent();
-        Color border = JStudioTheme.getBorder();
-        Color selection = JStudioTheme.getSelection();
-
-        setBackground(bgPrimary);
-
-        queryInput.setBackground(JStudioTheme.getBgTertiary());
-        queryInput.setForeground(textPrimary);
-        queryInput.setCaretColor(textPrimary);
-        queryInput.setSelectionColor(selection);
-        queryInput.setSelectedTextColor(textPrimary);
-        queryInput.setCurrentLineHighlightColor(JStudioTheme.getLineHighlight());
-        queryInput.setMatchedBracketBGColor(selection);
-        queryInput.setMatchedBracketBorderColor(accent);
-        queryInput.setFont(JStudioTheme.getCodeFont(13));
-        applyQuerySyntaxScheme();
-
-        resultsTable.setBackground(bgSurface);
-        resultsTable.setForeground(textPrimary);
-        resultsTable.setSelectionBackground(selection);
-        resultsTable.setSelectionForeground(textPrimary);
-        resultsTable.setGridColor(border);
-        resultsTable.setFont(JStudioTheme.getUIFont(12));
-
-        JTableHeader header = resultsTable.getTableHeader();
-        header.setBackground(bgSecondary);
-        header.setForeground(textPrimary);
-        header.setFont(JStudioTheme.getUIFont(12).deriveFont(Font.BOLD));
-
-        resultsTable.getColumnModel().getColumn(0).setCellRenderer(new DefaultTableCellRenderer()
+        for (int token : new int[]{Token.IDENTIFIER, Token.RESERVED_WORD, Token.RESERVED_WORD_2, Token.FUNCTION, Token.DATA_TYPE, Token.OPERATOR, Token.SEPARATOR, Token.LITERAL_STRING_DOUBLE_QUOTE, Token.REGEX, Token.LITERAL_NUMBER_DECIMAL_INT, Token.LITERAL_BOOLEAN})
         {
-            @Override
-            public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column)
-            {
-                super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-                QueryMatch result = tableModel.getResultAt(row);
-                boolean isChildRow = tableModel.isChildRow(row);
-                setBackground(isSelected ? selection : bgSurface);
-                if (isChildRow)
-                {
-                    setForeground(isSelected ? textPrimary : textSecondary);
-                    setFont(getFont().deriveFont(Font.PLAIN));
-                }
-                else
-                {
-                    setForeground(isSelected ? textPrimary : accent);
-                    setFont(getFont().deriveFont(result != null && result.hasEvidence() ? Font.BOLD : Font.PLAIN));
-                }
-                return this;
-            }
-        });
-
-        DefaultTableCellRenderer defaultRenderer = new DefaultTableCellRenderer()
-        {
-            @Override
-            public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column)
-            {
-                super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-                setBackground(isSelected ? selection : bgSurface);
-                setForeground(isSelected ? textPrimary : textSecondary);
-                return this;
-            }
-        };
-        resultsTable.getColumnModel().getColumn(1).setCellRenderer(defaultRenderer);
-        resultsTable.getColumnModel().getColumn(2).setCellRenderer(defaultRenderer);
-
-        statusLabel.setForeground(textSecondary);
-        statusLabel.setFont(JStudioTheme.getUIFont(12));
-
-        applyThemeToPanel(this, bgPrimary, textPrimary, border);
-    }
-
-    private void applyQuerySyntaxScheme()
-    {
-        SyntaxScheme scheme = queryInput.getSyntaxScheme();
-        setTokenStyle(scheme, Token.IDENTIFIER, JStudioTheme.getTextPrimary());
-        setTokenStyle(scheme, Token.RESERVED_WORD, SyntaxColors.getJavaKeyword());
-        setTokenStyle(scheme, Token.RESERVED_WORD_2, SyntaxColors.getJavaMethod());
-        setTokenStyle(scheme, Token.FUNCTION, SyntaxColors.getJavaOperator());
-        setTokenStyle(scheme, Token.DATA_TYPE, SyntaxColors.getJavaType());
-        setTokenStyle(scheme, Token.OPERATOR, SyntaxColors.getJavaOperator());
-        setTokenStyle(scheme, Token.SEPARATOR, JStudioTheme.getTextSecondary());
-        setTokenStyle(scheme, Token.LITERAL_STRING_DOUBLE_QUOTE, SyntaxColors.getJavaString());
-        setTokenStyle(scheme, Token.REGEX, SyntaxColors.getJavaString());
-        setTokenStyle(scheme, Token.LITERAL_NUMBER_DECIMAL_INT, SyntaxColors.getJavaNumber());
-        setTokenStyle(scheme, Token.LITERAL_BOOLEAN, SyntaxColors.getJavaConstant());
-        queryInput.revalidate();
-        queryInput.repaint();
-    }
-
-    private void setTokenStyle(SyntaxScheme scheme, int tokenType, Color color)
-    {
-        if (scheme.getStyle(tokenType) != null)
-        {
-            scheme.getStyle(tokenType).foreground = color;
-        }
-    }
-
-    private void applyThemeToPanel(JPanel panel, Color bg, Color fg, Color borderColor)
-    {
-        panel.setBackground(bg);
-
-        if (panel.getBorder() instanceof TitledBorder)
-        {
-            TitledBorder tb = (TitledBorder) panel.getBorder();
-            tb.setTitleColor(fg);
-            panel.setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(borderColor), tb.getTitle(), TitledBorder.DEFAULT_JUSTIFICATION, TitledBorder.DEFAULT_POSITION, JStudioTheme.getUIFont(12).deriveFont(Font.BOLD), fg));
-        }
-
-        for (Component c : panel.getComponents())
-        {
-            if (c instanceof JPanel)
-            {
-                JPanel jp = (JPanel) c;
-                applyThemeToPanel(jp, bg, fg, borderColor);
-            }
-            else if (c instanceof JSplitPane)
-            {
-                JSplitPane sp = (JSplitPane) c;
-                sp.setBackground(bg);
-                sp.setBorder(null);
-                for (Component child : sp.getComponents())
-                {
-                    if (child instanceof JPanel)
-                    {
-                        applyThemeToPanel((JPanel) child, bg, fg, borderColor);
-                    }
-                }
-            }
-            else if (c instanceof JLabel)
-            {
-                JLabel label = (JLabel) c;
-                label.setForeground(fg);
-                label.setFont(JStudioTheme.getUIFont(12));
-            }
-            else if (c instanceof JButton)
-            {
-                JButton button = (JButton) c;
-                button.setBackground(JStudioTheme.getBgSecondary());
-                button.setForeground(fg);
-                button.setFont(JStudioTheme.getUIFont(12));
-                button.setFocusPainted(false);
-                button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(borderColor), BorderFactory.createEmptyBorder(4, 12, 4, 12)));
-            }
-            else if (c instanceof JSpinner)
-            {
-                JSpinner spinner = (JSpinner) c;
-                spinner.setBackground(JStudioTheme.getBgSurface());
-                spinner.setForeground(fg);
-                spinner.setFont(JStudioTheme.getUIFont(12));
-                JComponent editor = spinner.getEditor();
-                if (editor instanceof JSpinner.DefaultEditor)
-                {
-                    JSpinner.DefaultEditor de = (JSpinner.DefaultEditor) editor;
-                    de.getTextField().setBackground(JStudioTheme.getBgSurface());
-                    de.getTextField().setForeground(fg);
-                    de.getTextField().setCaretColor(fg);
-                }
-            }
-            else if (c instanceof JScrollPane)
-            {
-                JScrollPane sp = (JScrollPane) c;
-                sp.setBackground(bg);
-                sp.getViewport().setBackground(JStudioTheme.getBgSurface());
-                sp.setBorder(BorderFactory.createLineBorder(borderColor));
-            }
-            else if (c instanceof JProgressBar)
-            {
-                JProgressBar pb = (JProgressBar) c;
-                pb.setBackground(JStudioTheme.getBgSecondary());
-                pb.setForeground(JStudioTheme.getAccent());
-                pb.setBorder(BorderFactory.createLineBorder(borderColor));
-            }
+            CodeColors.set(scheme, token, colorFor(token));
         }
     }
 
@@ -306,7 +132,9 @@ public class QueryExplorerPanel extends JPanel
         JPanel panel = new JPanel(new BorderLayout(5, 5));
         panel.setBorder(BorderFactory.createTitledBorder("Query Input"));
 
-        queryInput = new RSyntaxTextArea(6, 40);
+        queryInput = new CodeArea();
+        queryInput.setRows(6);
+        queryInput.setColumns(40);
         queryInput.setSyntaxEditingStyle(SYNTAX_STYLE_QUERY);
         queryInput.setText("FIND methods\nWHERE HAS call\nWHERE (name == \"println\")");
         queryInput.setTabSize(4);
@@ -314,6 +142,9 @@ public class QueryExplorerPanel extends JPanel
         queryInput.setCodeFoldingEnabled(false);
         queryInput.setBracketMatchingEnabled(true);
         queryInput.setHighlightCurrentLine(true);
+        queryInput.setFont(JStudioTheme.getCodeFont(13));
+        CodeColors.apply(queryInput);
+        colorTokens(queryInput.getSyntaxScheme());
         panel.add(new JScrollPane(queryInput), BorderLayout.CENTER);
 
         JPanel configPanel = new JPanel(new WrapLayout(FlowLayout.LEFT, 10, 5));
@@ -351,8 +182,8 @@ public class QueryExplorerPanel extends JPanel
         panel.setBorder(BorderFactory.createTitledBorder("Results"));
 
         tableModel = new TreeResultTableModel();
-        resultsTable = new JTable(tableModel);
-        resultsTable.setRowHeight(24);
+        resultsTable = new ThemedJTable(tableModel);
+        resultsTable.setDefaultRenderer(Object.class, new MatchCell(tableModel));
         resultsTable.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);
 
         resultsTable.getColumnModel().getColumn(0).setPreferredWidth(450);
@@ -390,6 +221,7 @@ public class QueryExplorerPanel extends JPanel
 
         JPanel statusPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
         statusLabel = new JLabel("Enter a query and click Run");
+        statusLabel.setForeground(JStudioTheme.getTextSecondary());
         statusPanel.add(statusLabel);
         panel.add(statusPanel, BorderLayout.SOUTH);
 
@@ -499,8 +331,8 @@ public class QueryExplorerPanel extends JPanel
                         ? "Found " + methodCount + " methods with " + siteCount + " call sites in " +
                         result.executionTimeMs() + "ms (click [+] to expand)"
                         : "Found " + methodCount + " matches in " + result.executionTimeMs() + "ms";
-                statusLabel.setText(statusText);
-                statusLabel.setForeground(JStudioTheme.getSuccess());
+                statusLabel.setText(statusText + leftOut(result));
+                statusLabel.setForeground(result.completed() ? JStudioTheme.getSuccess() : JStudioTheme.getWarning());
             }
         })).exceptionally(ex ->
         {
@@ -515,6 +347,12 @@ public class QueryExplorerPanel extends JPanel
             });
             return null;
         });
+    }
+
+    private static String leftOut(QueryService.QueryResult result)
+    {
+        String unfinished = result.completed() ? "" : "; stopped before everything was searched";
+        return unfinished + (result.unreadable().isEmpty() ? "" : "; " + result.unreadable().size() + " methods could not be read");
     }
 
     private void stopQuery()
@@ -541,25 +379,9 @@ public class QueryExplorerPanel extends JPanel
             return;
         }
 
-        if (mainFrame != null)
-        {
-            boolean success = mainFrame.navigateToTarget(target);
-            if (success)
-            {
-                statusLabel.setText("Navigated to: " + name);
-                statusLabel.setForeground(JStudioTheme.getSuccess());
-            }
-            else
-            {
-                statusLabel.setText("Failed to navigate to: " + name);
-                statusLabel.setForeground(JStudioTheme.getError());
-            }
-        }
-        else
-        {
-            statusLabel.setText("Navigate to: " + name);
-            statusLabel.setForeground(JStudioTheme.getInfo());
-        }
+        boolean opened = mainFrame.getNavigation().open(target);
+        statusLabel.setText((opened ? "Navigated to: " : "Failed to navigate to: ") + name);
+        statusLabel.setForeground(opened ? JStudioTheme.getSuccess() : JStudioTheme.getError());
     }
 
     private static String displayName(QueryMatch match)
@@ -583,11 +405,11 @@ public class QueryExplorerPanel extends JPanel
 
     private void showHelp()
     {
-        String bg = toHex(JStudioTheme.getBgSurface());
-        String fg = toHex(JStudioTheme.getTextPrimary());
-        String accent = toHex(JStudioTheme.getAccent());
-        String muted = toHex(JStudioTheme.getTextSecondary());
-        String codeBg = toHex(JStudioTheme.getBgTertiary());
+        String bg = Html.color(JStudioTheme.getBgSurface());
+        String fg = Html.color(JStudioTheme.getTextPrimary());
+        String accent = Html.color(JStudioTheme.getAccent());
+        String muted = Html.color(JStudioTheme.getTextSecondary());
+        String codeBg = Html.color(JStudioTheme.getBgTertiary());
         String ui = JStudioTheme.getUIFont(13).getFamily();
         String mono = JStudioTheme.getCodeFont(12).getFamily();
 
@@ -691,11 +513,6 @@ public class QueryExplorerPanel extends JPanel
         JOptionPane.showMessageDialog(this, scrollPane, "Query DSL Help", JOptionPane.INFORMATION_MESSAGE);
     }
 
-    private static String toHex(Color c)
-    {
-        return String.format("#%02x%02x%02x", c.getRed(), c.getGreen(), c.getBlue());
-    }
-
     private String buildExampleBoxes()
     {
         String[][] examples =
@@ -732,8 +549,8 @@ public class QueryExplorerPanel extends JPanel
             String lexeme = token.getLexeme();
             if (lexeme != null)
             {
-                sb.append("<span style='color:").append(toHex(colorFor(token.getType()))).append("'>")
-                        .append(escapeHtml(lexeme)).append("</span>");
+                sb.append("<span style='color:").append(Html.color(colorFor(token.getType()))).append("'>")
+                        .append(Html.escape(lexeme)).append("</span>");
             }
             token = token.getNextToken();
         }
@@ -767,17 +584,30 @@ public class QueryExplorerPanel extends JPanel
         }
     }
 
-    private static String escapeHtml(String s)
+    private static final class MatchCell extends DefaultTableCellRenderer
     {
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-    }
+        private final TreeResultTableModel model;
 
-    /** Releases the background query executor; call when the host window is disposed. */
-    public void shutdown()
-    {
-        if (queryService != null)
+        private MatchCell(TreeResultTableModel model)
         {
-            queryService.shutdown();
+            this.model = model;
+            putClientProperty("html.disable", Boolean.TRUE);
+        }
+
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column)
+        {
+            super.getTableCellRendererComponent(table, VisibleText.of(String.valueOf(value)), isSelected, hasFocus, row, column);
+            boolean match = table.convertColumnIndexToModel(column) == 0 && !model.isChildRow(row);
+            if (!isSelected)
+            {
+                setForeground(match ? JStudioTheme.getAccent() : JStudioTheme.getTextSecondary());
+            }
+            if (match && model.getResultAt(row).hasEvidence())
+            {
+                setFont(getFont().deriveFont(Font.BOLD));
+            }
+            return this;
         }
     }
 

@@ -5,7 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.prefs.Preferences;
 
-/** The file chooser's pinned and recent directories, persisted in user preferences; at most ten recent ones are kept. */
+/** The file chooser's pinned and recent directories, persisted in user preferences; at most ten recent ones are kept. They are remembered whether or not they can be found now, as a drive may be missing for a while. Used on the event thread only. */
 public class QuickAccessManager
 {
 
@@ -27,14 +27,14 @@ public class QuickAccessManager
         /**
          * Called after the pinned directories change.
          *
-         * @param pinned the pinned directories that still exist, in order
+         * @param pinned the pinned directories, in order
          */
         void onPinnedChanged(List<File> pinned);
 
         /**
          * Called after the recent directories change.
          *
-         * @param recent the recent directories that still exist, newest first
+         * @param recent the recent directories, newest first
          */
         void onRecentChanged(List<File> recent);
     }
@@ -63,17 +63,12 @@ public class QuickAccessManager
     }
 
     /**
-     * Pins a directory at the end of the list; does nothing for null, a non-directory or one already pinned.
+     * Pins a directory at the end of the list; does nothing for one already pinned.
      *
      * @param dir the directory to pin
      */
     public void addPinned(File dir)
     {
-        if (dir == null || !dir.isDirectory())
-        {
-            return;
-        }
-
         if (isPinned(dir))
         {
             return;
@@ -85,20 +80,13 @@ public class QuickAccessManager
     }
 
     /**
-     * Unpins a directory, matched by absolute path.
+     * Unpins a directory.
      *
-     * @param dir the directory to unpin; null does nothing
+     * @param dir the directory to unpin
      */
     public void removePinned(File dir)
     {
-        if (dir == null)
-        {
-            return;
-        }
-
-        boolean removed = pinnedDirectories.removeIf(f -> f.getAbsolutePath().equals(dir.getAbsolutePath()));
-
-        if (removed)
+        if (pinnedDirectories.remove(dir))
         {
             savePinnedToPreferences();
             notifyPinnedChanged();
@@ -132,7 +120,7 @@ public class QuickAccessManager
      */
     public void movePinnedUp(File dir)
     {
-        int index = indexOfPinned(dir);
+        int index = pinnedDirectories.indexOf(dir);
         if (index > 0)
         {
             reorderPinned(index, index - 1);
@@ -146,76 +134,47 @@ public class QuickAccessManager
      */
     public void movePinnedDown(File dir)
     {
-        int index = indexOfPinned(dir);
+        int index = pinnedDirectories.indexOf(dir);
         if (index >= 0 && index < pinnedDirectories.size() - 1)
         {
             reorderPinned(index, index + 1);
         }
     }
 
-    private int indexOfPinned(File dir)
-    {
-        if (dir == null) return -1;
-        for (int i = 0; i < pinnedDirectories.size(); i++)
-        {
-            if (pinnedDirectories.get(i).getAbsolutePath().equals(dir.getAbsolutePath()))
-            {
-                return i;
-            }
-        }
-        return -1;
-    }
-
     /**
-     * Tells whether a directory is pinned, matched by absolute path.
+     * Tells whether a directory is pinned.
      *
      * @param dir the directory
-     * @return true if pinned; false for null
+     * @return true if pinned
      */
     public boolean isPinned(File dir)
     {
-        if (dir == null) return false;
-        return pinnedDirectories.stream()
-                .anyMatch(f -> f.getAbsolutePath().equals(dir.getAbsolutePath()));
+        return pinnedDirectories.contains(dir);
     }
 
     /**
-     * Lists the pinned directories that still exist.
+     * Lists the pinned directories.
      *
      * @return a new list, in pinned order
      */
     public List<File> getPinnedDirectories()
     {
-        List<File> result = new ArrayList<>();
-        for (File dir : pinnedDirectories)
-        {
-            if (dir.exists() && dir.isDirectory())
-            {
-                result.add(dir);
-            }
-        }
-        return result;
+        return List.copyOf(pinnedDirectories);
     }
 
     /**
-     * Moves a directory to the front of the recent list, dropping the oldest past ten; ignores null, non-directories and pinned directories.
+     * Moves a directory to the front of the recent list, dropping the oldest past ten; ignores pinned directories.
      *
      * @param dir the directory just used
      */
     public void addRecent(File dir)
     {
-        if (dir == null || !dir.isDirectory())
-        {
-            return;
-        }
-
         if (isPinned(dir))
         {
             return;
         }
 
-        recentDirectories.removeIf(f -> f.getAbsolutePath().equals(dir.getAbsolutePath()));
-
+        recentDirectories.remove(dir);
         recentDirectories.add(0, dir);
 
         while (recentDirectories.size() > MAX_RECENT)
@@ -228,20 +187,13 @@ public class QuickAccessManager
     }
 
     /**
-     * Removes a directory from the recent list, matched by absolute path.
+     * Removes a directory from the recent list.
      *
-     * @param dir the directory; null does nothing
+     * @param dir the directory
      */
     public void removeRecent(File dir)
     {
-        if (dir == null)
-        {
-            return;
-        }
-
-        boolean removed = recentDirectories.removeIf(f -> f.getAbsolutePath().equals(dir.getAbsolutePath()));
-
-        if (removed)
+        if (recentDirectories.remove(dir))
         {
             saveRecentToPreferences();
             notifyRecentChanged();
@@ -257,21 +209,13 @@ public class QuickAccessManager
     }
 
     /**
-     * Lists the recent directories that still exist.
+     * Lists the recent directories.
      *
      * @return a new list, newest first
      */
     public List<File> getRecentDirectories()
     {
-        List<File> result = new ArrayList<>();
-        for (File dir : recentDirectories)
-        {
-            if (dir.exists() && dir.isDirectory())
-            {
-                result.add(dir);
-            }
-        }
-        return result;
+        return List.copyOf(recentDirectories);
     }
 
     /**
@@ -306,11 +250,7 @@ public class QuickAccessManager
             String path = prefs.get(PINNED_PREFIX + i, null);
             if (path != null)
             {
-                File dir = new File(path);
-                if (dir.exists() && dir.isDirectory())
-                {
-                    pinnedDirectories.add(dir);
-                }
+                pinnedDirectories.add(new File(path));
             }
         }
 
@@ -321,11 +261,7 @@ public class QuickAccessManager
             String path = prefs.get(RECENT_PREFIX + i, null);
             if (path != null)
             {
-                File dir = new File(path);
-                if (dir.exists() && dir.isDirectory())
-                {
-                    recentDirectories.add(dir);
-                }
+                recentDirectories.add(new File(path));
             }
         }
     }

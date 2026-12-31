@@ -187,20 +187,6 @@ public class StringDecryptionListener extends AbstractListener
             this.methodUsed = methodUsed;
         }
 
-        /**
-         * Returns the id of the IR block holding the call.
-         *
-         * @return the block id, or -1 if the instruction or its block is missing
-         */
-        public int getBlockId()
-        {
-            if (instruction != null && instruction.getBlock() != null)
-            {
-                return instruction.getBlock().getId();
-            }
-            return -1;
-        }
-
         @Override
         public String toString()
         {

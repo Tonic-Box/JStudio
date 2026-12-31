@@ -22,7 +22,6 @@ import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JToolBar;
 import javax.swing.ListSelectionModel;
-import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -40,6 +39,7 @@ public class BookmarksPanel extends ThemedJPanel
     private final JList<Bookmark> bookmarkList;
     private final DefaultListModel<Bookmark> listModel;
     private final JLabel statusLabel;
+    private final ProjectDatabaseService.DatabaseChangeListener refresher = (database, dirty) -> refresh();
 
     /**
      * Builds the toolbar, list and status line.
@@ -59,7 +59,6 @@ public class BookmarksPanel extends ThemedJPanel
         bookmarkList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         bookmarkList.setCellRenderer(new BookmarkCellRenderer());
         bookmarkList.setBackground(JStudioTheme.getBgPrimary());
-        bookmarkList.setForeground(JStudioTheme.getTextPrimary());
 
         bookmarkList.addMouseListener(new MouseAdapter()
         {
@@ -87,22 +86,33 @@ public class BookmarksPanel extends ThemedJPanel
 
         JScrollPane scrollPane = new JScrollPane(bookmarkList);
         scrollPane.setBorder(BorderFactory.createEmptyBorder());
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgPrimary());
         add(scrollPane, BorderLayout.CENTER);
 
         statusLabel = new JLabel("No bookmarks");
         statusLabel.setForeground(JStudioTheme.getTextSecondary());
         statusLabel.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
         add(statusLabel, BorderLayout.SOUTH);
+    }
 
-        ProjectDatabaseService.getInstance().addListener((db, dirty) -> SwingUtilities.invokeLater(this::refresh));
+    @Override
+    public void addNotify()
+    {
+        super.addNotify();
+        ProjectDatabaseService.getInstance().addListener(refresher);
+        refresh();
+    }
+
+    @Override
+    public void removeNotify()
+    {
+        ProjectDatabaseService.getInstance().removeListener(refresher);
+        super.removeNotify();
     }
 
     private JToolBar createToolbar()
     {
         JToolBar toolbar = new JToolBar();
         toolbar.setFloatable(false);
-        toolbar.setBackground(JStudioTheme.getBgSecondary());
         toolbar.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
 
         JButton addBtn = createToolButton("Add Bookmark", "bookmark", e -> addBookmark());
@@ -206,7 +216,6 @@ public class BookmarksPanel extends ThemedJPanel
 
         Bookmark bookmark = new Bookmark(classEntry.getClassName(), name.trim());
         ProjectDatabaseService.getInstance().addBookmark(bookmark);
-        refresh();
     }
 
     private void removeSelected()
@@ -219,7 +228,6 @@ public class BookmarksPanel extends ThemedJPanel
         if (result == JOptionPane.YES_OPTION)
         {
             ProjectDatabaseService.getInstance().removeBookmark(selected.getId());
-            refresh();
         }
     }
 
@@ -257,7 +265,6 @@ public class BookmarksPanel extends ThemedJPanel
             {
                 ProjectDatabaseService.getInstance().getDatabase().getBookmarks().clearQuickSlot(selected.getSlot());
                 ProjectDatabaseService.getInstance().markDirty();
-                refresh();
             });
             menu.add(clearSlot);
         }
@@ -281,20 +288,18 @@ public class BookmarksPanel extends ThemedJPanel
         {
             selected.setName(newName.trim());
             ProjectDatabaseService.getInstance().markDirty();
-            refresh();
         }
     }
 
     private void setQuickSlot(Bookmark bookmark)
     {
         String[] options = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
-        String choice = (String) JOptionPane.showInputDialog(this, "Select quick slot (Ctrl+number to jump):", "Set Quick Slot", JOptionPane.PLAIN_MESSAGE, null, options, bookmark.hasSlot() ? String.valueOf(bookmark.getSlot()) : "1");
+        String choice = (String) JOptionPane.showInputDialog(this, "Number that opens the bookmark together with Alt:", "Set Quick Slot", JOptionPane.PLAIN_MESSAGE, null, options, bookmark.hasSlot() ? String.valueOf(bookmark.getSlot()) : "1");
 
         if (choice != null)
         {
             int slot = Integer.parseInt(choice);
             ProjectDatabaseService.getInstance().setQuickSlot(slot, bookmark);
-            refresh();
         }
     }
 

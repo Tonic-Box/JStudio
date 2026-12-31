@@ -7,6 +7,7 @@ import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.yabr.parser.attribute.CodeAttribute;
+import com.tonic.yabr.util.VisibleText;
 import lombok.Getter;
 
 /** Formats method bytecode for display; YABR's code printer produces the disassembly and this class only indents it. */
@@ -69,17 +70,6 @@ public class BytecodeFormatter
     }
 
     /**
-     * Dumps a whole class's bytecode, verbose, with every method.
-     *
-     * @param classEntry the class
-     * @return each method's name and descriptor followed by its disassembly
-     */
-    public static String formatClass(ClassEntryModel classEntry)
-    {
-        return formatClass(classEntry, false, false);
-    }
-
-    /**
      * Dumps a whole class's bytecode.
      *
      * @param classEntry the class
@@ -99,7 +89,7 @@ public class BytecodeFormatter
                 skipped++;
                 continue;
             }
-            sb.append(method.getName()).append(method.getDesc()).append("\n");
+            sb.append(VisibleText.of(method.getName() + method.getDesc())).append("\n");
             if (method.getCodeAttribute() != null)
             {
                 sb.append(new BytecodeFormatter(method).format(terse));
@@ -130,7 +120,7 @@ public class BytecodeFormatter
         {
             MethodEntry method = methodModel.getMethodEntry();
             CodeAttribute code = method.getCodeAttribute();
-            sb.append("  ").append(method.getName()).append(method.getDesc());
+            sb.append("  ").append(VisibleText.of(method.getName() + method.getDesc()));
             if (code == null || code.getCode() == null)
             {
                 sb.append("  (no code)");

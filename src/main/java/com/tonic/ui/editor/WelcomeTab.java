@@ -1,11 +1,14 @@
 package com.tonic.ui.editor;
 
-import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.MainFrame;
 import com.tonic.model.ClassEntryModel;
-import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
-import com.tonic.ui.theme.*;
+import com.tonic.ui.core.component.CoalescedLoad;
+import com.tonic.ui.theme.Icons;
+import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.theme.ThemeStyles;
+import com.tonic.util.Html;
+import com.tonic.util.VisibleText;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -16,7 +19,6 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
@@ -27,19 +29,18 @@ import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.TreeMap;
-import java.util.TreeSet;
-import javax.swing.SwingUtilities;
+import java.util.concurrent.Callable;
 
 /** The welcome tab: project counts, class file versions, and links to the project's main methods. */
-public class WelcomeTab extends JPanel implements ThemeChangeListener
+public class WelcomeTab extends JPanel
 {
 
+    private static final int MOST_MAIN_CLASSES = 100;
+
     private final MainFrame mainFrame;
+    private final transient CoalescedLoad counting = new CoalescedLoad(this::prepareCount, this::show);
     private ProjectModel projectModel;
 
     private final JPanel contentPanel;
@@ -52,7 +53,6 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
     private JLabel fieldCountLabel;
     private JLabel packageCountLabel;
     private JLabel interfaceCountLabel;
-    private final JScrollPane scrollPane;
 
     /**
      * Creates the tab showing no project.
@@ -84,125 +84,12 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
 
         contentPanel.add(Box.createVerticalGlue());
 
-        scrollPane = new JScrollPane(contentPanel);
-        scrollPane.setBorder(null);
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgTertiary());
+        JScrollPane scrollPane = new JScrollPane(contentPanel);
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
         scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
 
         add(scrollPane, BorderLayout.CENTER);
 
-    }
-
-    @Override
-    public void addNotify()
-    {
-        super.addNotify();
-        ThemeManager.getInstance().addThemeChangeListener(this);
-        onThemeChanged(ThemeManager.getInstance().getCurrentTheme());
-    }
-
-    @Override
-    public void removeNotify()
-    {
-        super.removeNotify();
-        ThemeManager.getInstance().removeThemeChangeListener(this);
-    }
-
-    @Override
-    public void onThemeChanged(Theme newTheme)
-    {
-        SwingUtilities.invokeLater(this::applyTheme);
-    }
-
-    private void applyTheme()
-    {
-        setBackground(JStudioTheme.getBgTertiary());
-        contentPanel.setBackground(JStudioTheme.getBgTertiary());
-        mainMethodsPanel.setBackground(JStudioTheme.getBgTertiary());
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgTertiary());
-
-        if (statsPanel != null)
-        {
-            statsPanel.setBackground(JStudioTheme.getBgSecondary());
-            statsPanel.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder(), 1), BorderFactory.createEmptyBorder(16, 20, 16, 20)));
-        }
-
-        if (versionStatsPanel != null)
-        {
-            versionStatsPanel.setBackground(JStudioTheme.getBgTertiary());
-        }
-
-        applyThemeRecursively(contentPanel);
-        revalidate();
-        repaint();
-    }
-
-    private void applyThemeRecursively(Component component)
-    {
-        if (component instanceof JPanel)
-        {
-            JPanel panel = (JPanel) component;
-            Color bg = panel.getBackground();
-            if (bg != null)
-            {
-                if (panel == statsPanel)
-                {
-                    panel.setBackground(JStudioTheme.getBgSecondary());
-                }
-                else if (isVersionChip(panel))
-                {
-                    panel.setBackground(JStudioTheme.getBgSecondary());
-                    panel.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(2, 8, 2, 8)));
-                }
-                else
-                {
-                    panel.setBackground(JStudioTheme.getBgTertiary());
-                }
-            }
-            for (Component child : panel.getComponents())
-            {
-                applyThemeRecursively(child);
-            }
-        }
-        else if (component instanceof JLabel)
-        {
-            JLabel label = (JLabel) component;
-            Color fg = label.getForeground();
-            if (fg != null && !fg.equals(JStudioTheme.getAccent()))
-            {
-                if (isSecondaryText(label))
-                {
-                    label.setForeground(JStudioTheme.getTextSecondary());
-                }
-                else
-                {
-                    label.setForeground(JStudioTheme.getTextPrimary());
-                }
-            }
-        }
-        else if (component instanceof JButton)
-        {
-            JButton button = (JButton) component;
-            button.setBackground(JStudioTheme.getBgSecondary());
-            button.setForeground(JStudioTheme.getTextPrimary());
-            button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(8, 16, 8, 16)));
-        }
-    }
-
-    private boolean isVersionChip(JPanel panel)
-    {
-        return panel.getComponentCount() == 2
-                && panel.getComponent(0) instanceof JLabel
-                && panel.getComponent(1) instanceof JLabel
-                && panel.getParent() == versionStatsPanel;
-    }
-
-    private boolean isSecondaryText(JLabel label)
-    {
-        String text = label.getText();
-        return text != null && (text.endsWith(":") || text.startsWith("(") || text.equals("No project loaded")
-                || text.equals("No classes loaded") || text.equals("No main() methods found")
-                || text.startsWith(".main("));
     }
 
     private JPanel createHeaderSection()
@@ -238,14 +125,13 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
 
         JLabel headerLabel = new JLabel("Project Statistics");
         headerLabel.setFont(JStudioTheme.getUIFont(14).deriveFont(Font.BOLD));
-        headerLabel.setForeground(JStudioTheme.getTextPrimary());
         headerLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         container.add(headerLabel);
         container.add(Box.createVerticalStrut(12));
 
         statsPanel = new JPanel(new GridBagLayout());
         statsPanel.setBackground(JStudioTheme.getBgSecondary());
-        statsPanel.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder(), 1), BorderFactory.createEmptyBorder(16, 20, 16, 20)));
+        statsPanel.setBorder(ThemeStyles.themedInputBorder(16, 20, 16, 20));
         statsPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
         statsPanel.setMaximumSize(new Dimension(700, 200));
 
@@ -260,7 +146,6 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
         statsPanel.add(createStatLabel("Project:"), gbc);
         gbc.gridx = 1;
         projectNameLabel = new JLabel("No project loaded");
-        projectNameLabel.setForeground(JStudioTheme.getTextPrimary());
         projectNameLabel.setFont(JStudioTheme.getUIFont(12).deriveFont(Font.BOLD));
         statsPanel.add(projectNameLabel, gbc);
 
@@ -268,7 +153,6 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
         statsPanel.add(createStatLabel("Packages:"), gbc);
         gbc.gridx = 3;
         packageCountLabel = new JLabel("0");
-        packageCountLabel.setForeground(JStudioTheme.getTextPrimary());
         statsPanel.add(packageCountLabel, gbc);
 
         row++;
@@ -277,14 +161,12 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
         statsPanel.add(createStatLabel("Classes:"), gbc);
         gbc.gridx = 1;
         classCountLabel = new JLabel("0");
-        classCountLabel.setForeground(JStudioTheme.getTextPrimary());
         statsPanel.add(classCountLabel, gbc);
 
         gbc.gridx = 2;
         statsPanel.add(createStatLabel("Interfaces:"), gbc);
         gbc.gridx = 3;
         interfaceCountLabel = new JLabel("0");
-        interfaceCountLabel.setForeground(JStudioTheme.getTextPrimary());
         statsPanel.add(interfaceCountLabel, gbc);
 
         row++;
@@ -293,14 +175,12 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
         statsPanel.add(createStatLabel("Methods:"), gbc);
         gbc.gridx = 1;
         methodCountLabel = new JLabel("0");
-        methodCountLabel.setForeground(JStudioTheme.getTextPrimary());
         statsPanel.add(methodCountLabel, gbc);
 
         gbc.gridx = 2;
         statsPanel.add(createStatLabel("Fields:"), gbc);
         gbc.gridx = 3;
         fieldCountLabel = new JLabel("0");
-        fieldCountLabel.setForeground(JStudioTheme.getTextPrimary());
         statsPanel.add(fieldCountLabel, gbc);
 
         container.add(statsPanel);
@@ -331,65 +211,9 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
         return label;
     }
 
-    private String majorVersionToJavaVersion(int majorVersion)
+    private static String describeVersion(int major)
     {
-        switch (majorVersion)
-        {
-            case 45:
-                return "Java 1.1";
-            case 46:
-                return "Java 1.2";
-            case 47:
-                return "Java 1.3";
-            case 48:
-                return "Java 1.4";
-            case 49:
-                return "Java 5";
-            case 50:
-                return "Java 6";
-            case 51:
-                return "Java 7";
-            case 52:
-                return "Java 8";
-            case 53:
-                return "Java 9";
-            case 54:
-                return "Java 10";
-            case 55:
-                return "Java 11";
-            case 56:
-                return "Java 12";
-            case 57:
-                return "Java 13";
-            case 58:
-                return "Java 14";
-            case 59:
-                return "Java 15";
-            case 60:
-                return "Java 16";
-            case 61:
-                return "Java 17";
-            case 62:
-                return "Java 18";
-            case 63:
-                return "Java 19";
-            case 64:
-                return "Java 20";
-            case 65:
-                return "Java 21";
-            case 66:
-                return "Java 22";
-            case 67:
-                return "Java 23";
-            case 68:
-                return "Java 24";
-            default:
-                if (majorVersion > 68)
-                {
-                    return "Java " + (majorVersion - 44);
-                }
-                return "v" + majorVersion;
-        }
+        return (major < 49 ? "Java 1." : "Java ") + (major - 44);
     }
 
     private JPanel createMainMethodsSection()
@@ -401,7 +225,6 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
 
         JLabel headerLabel = new JLabel("Entry Points (main methods)");
         headerLabel.setFont(JStudioTheme.getUIFont(14).deriveFont(Font.BOLD));
-        headerLabel.setForeground(JStudioTheme.getTextPrimary());
         headerLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         panel.add(headerLabel);
 
@@ -431,7 +254,6 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
 
         JLabel headerLabel = new JLabel("Quick Actions");
         headerLabel.setFont(JStudioTheme.getUIFont(14).deriveFont(Font.BOLD));
-        headerLabel.setForeground(JStudioTheme.getTextPrimary());
         headerLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         panel.add(headerLabel);
 
@@ -441,9 +263,9 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
         buttonsPanel.setBackground(JStudioTheme.getBgTertiary());
         buttonsPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        buttonsPanel.add(createActionButton("Open File", Icons.getIcon("folder"), mainFrame::showOpenDialog));
-        buttonsPanel.add(createActionButton("Search", Icons.getIcon("search"), mainFrame::showFindInProjectDialog));
-        buttonsPanel.add(createActionButton("Transforms", Icons.getIcon("settings"), mainFrame::showTransformDialog));
+        buttonsPanel.add(createActionButton("Open File", Icons.getIcon("folder"), () -> mainFrame.getCommands().run(mainFrame.getMainCommands().getOpenFile())));
+        buttonsPanel.add(createActionButton("Search", Icons.getIcon("search"), () -> mainFrame.getCommands().run(mainFrame.getMainCommands().getFindInProject())));
+        buttonsPanel.add(createActionButton("Transforms", Icons.getIcon("settings"), () -> mainFrame.getCommands().run(mainFrame.getMainCommands().getTransforms())));
 
         panel.add(buttonsPanel);
 
@@ -453,10 +275,8 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
     private JButton createActionButton(String text, Icon icon, Runnable action)
     {
         JButton button = new JButton(text, icon);
-        button.setBackground(JStudioTheme.getBgSecondary());
-        button.setForeground(JStudioTheme.getTextPrimary());
         button.setFocusPainted(false);
-        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(8, 16, 8, 16)));
+        button.setBorder(ThemeStyles.themedInputBorder(8, 16, 8, 16));
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         button.addActionListener(e -> action.run());
 
@@ -471,7 +291,6 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
             @Override
             public void mouseExited(MouseEvent e)
             {
-                button.setBackground(JStudioTheme.getBgSecondary());
             }
         });
 
@@ -489,70 +308,28 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
         refresh();
     }
 
-    /** Redraws the tab from the current project. */
+    /** Counts anew what the project has. */
     public void refresh()
     {
-        if (projectModel == null)
-        {
-            projectNameLabel.setText("No project loaded");
-            classCountLabel.setText("0");
-            methodCountLabel.setText("0");
-            fieldCountLabel.setText("0");
-            packageCountLabel.setText("0");
-            interfaceCountLabel.setText("0");
-            updateVersionStatsPanel(new TreeMap<>());
-            updateMainMethodsPanel(new ArrayList<>());
-            return;
-        }
+        counting.changed();
+    }
 
-        String projectName = projectModel.getSourceFile() != null
-                ? projectModel.getSourceFile().getName()
-                : "Unknown";
-        projectNameLabel.setText(projectName);
+    private Callable<ProjectSummary> prepareCount()
+    {
+        ProjectModel counted = projectModel;
+        return () -> ProjectSummary.of(counted);
+    }
 
-        List<ClassEntryModel> allClasses = projectModel.getAllClasses();
-
-        int methodCount = 0;
-        int fieldCount = 0;
-        int interfaceCount = 0;
-        int classCount = 0;
-        Set<String> packages = new TreeSet<>();
-        Map<Integer, Integer> versionCounts = new TreeMap<>();
-
-        for (ClassEntryModel cls : allClasses)
-        {
-            methodCount += cls.getMethods().size();
-            fieldCount += cls.getFields().size();
-
-            int access = cls.getClassFile().getAccess();
-            if ((access & 0x0200) != 0)
-            {
-                interfaceCount++;
-            }
-            else
-            {
-                classCount++;
-            }
-
-            String className = cls.getClassName();
-            int lastSlash = className.lastIndexOf('/');
-            String pkg = lastSlash > 0 ? className.substring(0, lastSlash) : "(default)";
-            packages.add(pkg);
-
-            int majorVersion = cls.getClassFile().getMajorVersion();
-            versionCounts.merge(majorVersion, 1, Integer::sum);
-        }
-
-        classCountLabel.setText(String.valueOf(classCount));
-        interfaceCountLabel.setText(String.valueOf(interfaceCount));
-        methodCountLabel.setText(String.valueOf(methodCount));
-        fieldCountLabel.setText(String.valueOf(fieldCount));
-        packageCountLabel.setText(String.valueOf(packages.size()));
-
-        updateVersionStatsPanel(versionCounts);
-
-        List<MainMethodInfo> mainMethods = findMainMethods();
-        updateMainMethodsPanel(mainMethods);
+    private void show(ProjectSummary summary)
+    {
+        projectNameLabel.setText(summary.getName());
+        classCountLabel.setText(String.valueOf(summary.getClasses()));
+        interfaceCountLabel.setText(String.valueOf(summary.getInterfaces()));
+        methodCountLabel.setText(String.valueOf(summary.getMethods()));
+        fieldCountLabel.setText(String.valueOf(summary.getFields()));
+        packageCountLabel.setText(String.valueOf(summary.getPackages().size()));
+        updateVersionStatsPanel(summary.getVersions());
+        updateMainMethodsPanel(summary.getMainClasses());
     }
 
     private void updateVersionStatsPanel(Map<Integer, Integer> versionCounts)
@@ -571,7 +348,7 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
             {
                 int majorVersion = entry.getKey();
                 int count = entry.getValue();
-                String javaVersion = majorVersionToJavaVersion(majorVersion);
+                String javaVersion = describeVersion(majorVersion);
 
                 JPanel chip = createVersionChip(javaVersion, count);
                 versionStatsPanel.add(chip);
@@ -586,7 +363,7 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
     {
         JPanel chip = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
         chip.setBackground(JStudioTheme.getBgSecondary());
-        chip.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(2, 8, 2, 8)));
+        chip.setBorder(ThemeStyles.themedInputBorder(2, 8, 2, 8));
 
         JLabel versionLabel = new JLabel(version);
         versionLabel.setForeground(JStudioTheme.getAccent());
@@ -601,33 +378,11 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
         return chip;
     }
 
-    private List<MainMethodInfo> findMainMethods()
-    {
-        List<MainMethodInfo> result = new ArrayList<>();
-        if (projectModel == null) return result;
-
-        for (ClassEntryModel classEntry : projectModel.getAllClasses())
-        {
-            for (MethodEntryModel methodModel : classEntry.getMethods())
-            {
-                MethodEntry method = methodModel.getMethodEntry();
-                if ("main".equals(method.getName())
-                        && "([Ljava/lang/String;)V".equals(method.getDesc())
-                        && (method.getAccess() & 0x0009) == 0x0009)
-                {
-                    result.add(new MainMethodInfo(classEntry, methodModel));
-                }
-            }
-        }
-
-        return result;
-    }
-
-    private void updateMainMethodsPanel(List<MainMethodInfo> mainMethods)
+    private void updateMainMethodsPanel(List<ClassEntryModel> mainClasses)
     {
         mainMethodsPanel.removeAll();
 
-        if (mainMethods.isEmpty())
+        if (mainClasses.isEmpty())
         {
             JLabel noMainLabel = new JLabel(projectModel == null ? "No project loaded" : "No main() methods found");
             noMainLabel.setForeground(JStudioTheme.getTextSecondary());
@@ -636,10 +391,16 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
         }
         else
         {
-            for (MainMethodInfo info : mainMethods)
+            for (ClassEntryModel mainClass : mainClasses.subList(0, Math.min(MOST_MAIN_CLASSES, mainClasses.size())))
             {
-                mainMethodsPanel.add(createMainMethodLink(info));
+                mainMethodsPanel.add(createMainMethodLink(mainClass));
                 mainMethodsPanel.add(Box.createVerticalStrut(4));
+            }
+            if (mainClasses.size() > MOST_MAIN_CLASSES)
+            {
+                JLabel moreLabel = new JLabel("and " + (mainClasses.size() - MOST_MAIN_CLASSES) + " more");
+                moreLabel.setForeground(JStudioTheme.getTextSecondary());
+                mainMethodsPanel.add(moreLabel);
             }
         }
 
@@ -647,7 +408,7 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
         mainMethodsPanel.repaint();
     }
 
-    private JPanel createMainMethodLink(MainMethodInfo info)
+    private JPanel createMainMethodLink(ClassEntryModel mainClass)
     {
         JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
         panel.setBackground(JStudioTheme.getBgTertiary());
@@ -658,7 +419,7 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
         runButton.setBorderPainted(false);
         runButton.setContentAreaFilled(false);
         runButton.setFocusable(false);
-        runButton.setMargin(new java.awt.Insets(2, 4, 2, 4));
+        runButton.setMargin(new Insets(2, 4, 2, 4));
         runButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         runButton.addMouseListener(new MouseAdapter()
         {
@@ -675,11 +436,11 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
                 runButton.setContentAreaFilled(false);
             }
         });
-        runButton.addActionListener(e -> mainFrame.runMainClass(info.classEntry));
+        runButton.addActionListener(e -> mainFrame.getProgramRuns().run(mainClass));
         panel.add(runButton);
 
-        String safeClassName = sanitize(info.classEntry.getClassName());
-        JLabel classLink = new JLabel(safeClassName);
+        String className = VisibleText.of(mainClass.getClassName());
+        JLabel classLink = new JLabel(className);
         classLink.setForeground(JStudioTheme.getAccent());
         classLink.setFont(JStudioTheme.getCodeFont(12));
         classLink.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -689,19 +450,19 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
             @Override
             public void mouseClicked(MouseEvent e)
             {
-                mainFrame.openClassInEditor(info.classEntry);
+                mainFrame.getNavigation().open(mainClass);
             }
 
             @Override
             public void mouseEntered(MouseEvent e)
             {
-                classLink.setText("<html><u>" + safeClassName + "</u></html>");
+                classLink.setText("<html><u>" + Html.escape(className) + "</u></html>");
             }
 
             @Override
             public void mouseExited(MouseEvent e)
             {
-                classLink.setText(safeClassName);
+                classLink.setText(className);
             }
         });
         panel.add(classLink);
@@ -712,26 +473,5 @@ public class WelcomeTab extends JPanel implements ThemeChangeListener
         panel.add(mainLabel);
 
         return panel;
-    }
-
-    private String sanitize(String text)
-    {
-        if (text == null) return "";
-        return text
-                .replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;");
-    }
-
-    private static class MainMethodInfo
-    {
-        final ClassEntryModel classEntry;
-        final MethodEntryModel methodEntry;
-
-        MainMethodInfo(ClassEntryModel classEntry, MethodEntryModel methodEntry)
-        {
-            this.classEntry = classEntry;
-            this.methodEntry = methodEntry;
-        }
     }
 }

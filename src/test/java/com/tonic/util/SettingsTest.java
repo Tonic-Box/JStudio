@@ -3,6 +3,8 @@ package com.tonic.util;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.awt.Rectangle;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class SettingsTest
@@ -47,63 +49,13 @@ class SettingsTest
     }
 
     @Test
-    void testDefaultWindowDimensions()
+    void testWindowBoundsAreNullUntilSaved()
     {
-        int width = settings.getWindowWidth();
-        int height = settings.getWindowHeight();
-        assertTrue(width > 0);
-        assertTrue(height > 0);
-    }
+        assertNull(settings.getWindowBounds());
 
-    @Test
-    void testSetAndGetWindowBounds()
-    {
-        int origX = settings.getWindowX();
-        int origY = settings.getWindowY();
-        int origW = settings.getWindowWidth();
-        int origH = settings.getWindowHeight();
-        boolean origMax = settings.isWindowMaximized();
+        settings.setWindowBounds(new Rectangle(-1200, 40, 800, 600));
 
-        try
-        {
-            settings.saveWindowBounds(100, 200, 800, 600, false);
-            assertEquals(100, settings.getWindowX());
-            assertEquals(200, settings.getWindowY());
-            assertEquals(800, settings.getWindowWidth());
-            assertEquals(600, settings.getWindowHeight());
-            assertFalse(settings.isWindowMaximized());
-        }
-        finally
-        {
-            settings.saveWindowBounds(origX, origY, origW, origH, origMax);
-        }
-    }
-
-    @Test
-    void testDefaultNavigatorWidth()
-    {
-        int width = settings.getNavigatorWidth();
-        assertTrue(width >= 0);
-    }
-
-    @Test
-    void testSetAndGetDividerPositions()
-    {
-        int origNav = settings.getNavigatorWidth();
-        int origProps = settings.getPropertiesWidth();
-        int origConsole = settings.getConsoleHeight();
-
-        try
-        {
-            settings.saveDividerPositions(300, 350, 200);
-            assertEquals(300, settings.getNavigatorWidth());
-            assertEquals(350, settings.getPropertiesWidth());
-            assertEquals(200, settings.getConsoleHeight());
-        }
-        finally
-        {
-            settings.saveDividerPositions(origNav, origProps, origConsole);
-        }
+        assertEquals(new Rectangle(-1200, 40, 800, 600), settings.getWindowBounds());
     }
 
     @Test
@@ -196,44 +148,6 @@ class SettingsTest
         finally
         {
             settings.setLastDirectory(original);
-        }
-    }
-
-    @Test
-    void testRestoreSessionEnabled()
-    {
-        boolean original = settings.isRestoreSessionEnabled();
-        try
-        {
-            settings.setRestoreSessionEnabled(true);
-            assertTrue(settings.isRestoreSessionEnabled());
-            settings.setRestoreSessionEnabled(false);
-            assertFalse(settings.isRestoreSessionEnabled());
-        }
-        finally
-        {
-            settings.setRestoreSessionEnabled(original);
-        }
-    }
-
-    @Test
-    void testLastProject()
-    {
-        String original = settings.getLastProject();
-        try
-        {
-            settings.setLastProject("/path/to/project.jar");
-            assertEquals("/path/to/project.jar", settings.getLastProject());
-
-            settings.setLastProject(null);
-            assertNull(settings.getLastProject());
-        }
-        finally
-        {
-            if (original != null)
-            {
-                settings.setLastProject(original);
-            }
         }
     }
 }

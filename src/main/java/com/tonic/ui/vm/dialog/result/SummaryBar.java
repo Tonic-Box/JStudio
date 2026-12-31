@@ -1,7 +1,9 @@
 package com.tonic.ui.vm.dialog.result;
 
 import com.tonic.ui.theme.JStudioTheme;
-import com.tonic.ui.vm.model.ExecutionResult;
+import com.tonic.ui.theme.ThemeStyles;
+import com.tonic.service.vm.model.ExecutionResult;
+import com.tonic.util.DescriptorParser;
 
 import javax.swing.*;
 import java.awt.*;
@@ -9,6 +11,8 @@ import java.awt.*;
 /** A one-row summary of a run: success or failure, return value or exception, time, instruction and call counts, with an expandable stack trace. */
 public class SummaryBar extends JPanel
 {
+
+    private static final int LONGEST_SUMMARY = 60;
 
     private final JLabel statusIcon;
     private final JLabel statusLabel;
@@ -39,7 +43,7 @@ public class SummaryBar extends JPanel
     {
         setLayout(new BorderLayout());
         setBackground(JStudioTheme.getBgSecondary());
-        setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 1, 1, 1, JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(8, 10, 8, 10)));
+        setBorder(ThemeStyles.themedInputBorder(8, 10, 8, 10));
 
         JPanel mainRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 15, 0));
         mainRow.setOpaque(false);
@@ -99,7 +103,6 @@ public class SummaryBar extends JPanel
     {
         JLabel label = new JLabel();
         label.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        label.setForeground(JStudioTheme.getTextPrimary());
         return label;
     }
 
@@ -107,7 +110,6 @@ public class SummaryBar extends JPanel
     {
         JSeparator sep = new JSeparator(SwingConstants.VERTICAL);
         sep.setPreferredSize(new Dimension(1, 16));
-        sep.setForeground(JStudioTheme.getBorder());
         return sep;
     }
 
@@ -159,10 +161,7 @@ public class SummaryBar extends JPanel
             statusLabel.setForeground(JStudioTheme.getSuccess());
             setBackground(successBg());
 
-            String returnValue = result.getFormattedReturnValue();
-            String returnType = formatReturnType(result.getReturnType());
-            returnLabel.setText("Return: " + returnValue + " (" + returnType + ")");
-
+            showSummary("Return: " + result.getSummary(), " (" + DescriptorParser.formatFieldDescriptor(result.getReturnType()) + ")");
             expandButton.setVisible(false);
             stackTracePanel.setVisible(false);
         }
@@ -174,30 +173,10 @@ public class SummaryBar extends JPanel
             statusLabel.setForeground(JStudioTheme.getError());
             setBackground(failureBg());
 
-            Throwable ex = result.getException();
-            if (ex != null)
-            {
-                String exName = ex.getClass().getSimpleName();
-                String exMsg = ex.getMessage();
-                if (exMsg != null && exMsg.length() > 40)
-                {
-                    exMsg = exMsg.substring(0, 37) + "...";
-                }
-                returnLabel.setText(exName + (exMsg != null ? ": " + exMsg : ""));
-
-                StringBuilder sb = new StringBuilder();
-                for (StackTraceElement ste : ex.getStackTrace())
-                {
-                    sb.append("  at ").append(ste.toString()).append("\n");
-                }
-                stackTraceArea.setText(sb.toString());
-                expandButton.setVisible(true);
-            }
-            else
-            {
-                returnLabel.setText("Execution failed");
-                expandButton.setVisible(false);
-            }
+            showSummary(result.getSummary(), "");
+            stackTraceArea.setText(result.getFailure());
+            stackTraceArea.setCaretPosition(0);
+            expandButton.setVisible(result.getThrownClass() != null);
         }
 
         timeLabel.setText(result.getExecutionTimeMs() + "ms");
@@ -215,7 +194,7 @@ public class SummaryBar extends JPanel
         int callCount = result.getMethodCalls().size();
         if (callCount > 0)
         {
-            callsLabel.setText(callCount + " calls");
+            callsLabel.setText(callCount + (result.isTraceCut() ? "+" : "") + " calls");
         }
         else
         {
@@ -230,6 +209,13 @@ public class SummaryBar extends JPanel
         repaint();
     }
 
+    private void showSummary(String summary, String suffix)
+    {
+        boolean cut = summary.length() > LONGEST_SUMMARY;
+        returnLabel.setText((cut ? summary.substring(0, LONGEST_SUMMARY) + "..." : summary) + suffix);
+        returnLabel.setToolTipText(cut ? summary : null);
+    }
+
     private void toggleStackTrace()
     {
         expanded = !expanded;
@@ -237,43 +223,5 @@ public class SummaryBar extends JPanel
         expandButton.setText(expanded ? "Hide stack trace" : "Show stack trace");
         revalidate();
         repaint();
-    }
-
-    private String formatReturnType(String type)
-    {
-        if (type == null) return "?";
-        switch (type)
-        {
-            case "V":
-                return "void";
-            case "Z":
-                return "boolean";
-            case "B":
-                return "byte";
-            case "C":
-                return "char";
-            case "S":
-                return "short";
-            case "I":
-                return "int";
-            case "J":
-                return "long";
-            case "F":
-                return "float";
-            case "D":
-                return "double";
-            default:
-                if (type.startsWith("L") && type.endsWith(";"))
-                {
-                    String className = type.substring(1, type.length() - 1);
-                    int lastSlash = className.lastIndexOf('/');
-                    return lastSlash >= 0 ? className.substring(lastSlash + 1) : className;
-                }
-                if (type.startsWith("["))
-                {
-                    return formatReturnType(type.substring(1)) + "[]";
-                }
-                return type;
-        }
     }
 }

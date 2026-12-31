@@ -31,26 +31,6 @@ public class JdkClassFilter
         return isJdkClassByPrefix(className);
     }
 
-    /**
-     * Tells whether a class is the user's: one of the open project's own classes, or with no project, outside the JDK packages.
-     *
-     * @param className the class's internal name, with slashes
-     * @return true for a user class; false for null
-     */
-    public static boolean isUserClass(String className)
-    {
-        if (className == null)
-        {
-            return false;
-        }
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project != null)
-        {
-            return project.isUserClass(className);
-        }
-        return !isJdkClassByPrefix(className);
-    }
-
     private static boolean isJdkClassByPrefix(String className)
     {
         return className.startsWith("java/") ||

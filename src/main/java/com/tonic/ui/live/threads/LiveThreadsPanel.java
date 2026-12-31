@@ -1,15 +1,17 @@
 package com.tonic.ui.live.threads;
 
-import com.tonic.live.LiveSession;
 import com.tonic.live.protocol.StackFrame;
 import com.tonic.live.protocol.ThreadStack;
-import com.tonic.ui.MainFrame;
+import com.tonic.service.live.LiveProject;
 import com.tonic.ui.core.SwingWorkers;
+import com.tonic.ui.core.component.Showing;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.component.ThemedJScrollPane;
-import com.tonic.ui.live.LiveAttachService;
+import com.tonic.ui.live.LiveTools;
 import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.util.DescriptorParser;
+import com.tonic.util.Failures;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JTree;
@@ -31,7 +33,8 @@ public final class LiveThreadsPanel extends ThemedJPanel
 
     private static final int MAX_DEPTH = 64;
 
-    private final MainFrame mainFrame;
+    private final LiveProject live;
+    private final LiveTools tools;
     private final JButton refreshButton;
     private final JLabel statusLabel = new JLabel("Refresh to sample threads.");
     private final DefaultMutableTreeNode root = new DefaultMutableTreeNode("Threads");
@@ -41,12 +44,14 @@ public final class LiveThreadsPanel extends ThemedJPanel
     /**
      * Builds the panel with an empty thread tree.
      *
-     * @param mainFrame the main window, used to open a frame's source
+     * @param live the JVM and its project
+     * @param tools opens a frame's source
      */
-    public LiveThreadsPanel(MainFrame mainFrame)
+    public LiveThreadsPanel(LiveProject live, LiveTools tools)
     {
         super(BackgroundStyle.SECONDARY, new BorderLayout());
-        this.mainFrame = mainFrame;
+        this.live = live;
+        this.tools = tools;
 
         ThemedJPanel topBar = new ThemedJPanel(BackgroundStyle.PRIMARY, new FlowLayout(FlowLayout.LEFT, 8, 4));
         refreshButton = new JButton("Refresh", Icons.getIcon("refresh"));
@@ -59,7 +64,6 @@ public final class LiveThreadsPanel extends ThemedJPanel
 
         tree.setRootVisible(false);
         tree.setShowsRootHandles(true);
-        tree.setBackground(JStudioTheme.getBgSecondary());
         tree.setFont(JStudioTheme.getCodeFont(12));
         tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
         tree.setCellRenderer(new FrameTreeRenderer());
@@ -75,29 +79,29 @@ public final class LiveThreadsPanel extends ThemedJPanel
             }
         });
         add(new ThemedJScrollPane(tree), BorderLayout.CENTER);
+        Showing.onShown(this, this::refreshOnce);
 
         ThemedJPanel south = new ThemedJPanel(BackgroundStyle.PRIMARY, new FlowLayout(FlowLayout.LEFT, 8, 2));
         south.add(statusLabel);
         add(south, BorderLayout.SOUTH);
     }
 
-    /** Samples the threads' stacks off the EDT and rebuilds the tree; clears it if not attached. */
-    public void refresh()
+    private void refreshOnce()
     {
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        if (session == null)
+        if (root.isLeaf())
         {
-            root.removeAllChildren();
-            treeModel.reload();
-            statusLabel.setText("Not attached.");
-            return;
+            refresh();
         }
+    }
+
+    private void refresh()
+    {
         refreshButton.setEnabled(false);
         statusLabel.setText("Sampling threads...");
-        SwingWorkers.run(() -> session.getThreadStacks(MAX_DEPTH), this::populate, err ->
+        SwingWorkers.run(() -> live.getSession().getThreadStacks(MAX_DEPTH), this::populate, err ->
         {
             refreshButton.setEnabled(true);
-            statusLabel.setText("Failed: " + err.getMessage());
+            statusLabel.setText("Failed: " + Failures.describe(err));
         });
     }
 
@@ -132,12 +136,22 @@ public final class LiveThreadsPanel extends ThemedJPanel
             if (userObject instanceof StackFrame)
             {
                 StackFrame frame = (StackFrame) userObject;
-                mainFrame.openLiveFrame(frame.getDeclaringClass(), frame.getMethod());
+                tools.openFrame(frame.getDeclaringClass(), frame.getMethod());
             }
         }
     }
 
-    private static final class FrameTreeRenderer extends DefaultTreeCellRenderer
+    /** Writes the line of a frame. The JVM does not name the file of a method that was running when its class was read. */
+    private static String placeOf(StackFrame frame)
+    {
+        if (frame.getLine() < 0)
+        {
+            return frame.getFile().isEmpty() ? "()" : "(" + frame.getFile() + ")";
+        }
+        return frame.getFile().isEmpty() ? "(line " + frame.getLine() + ")" : "(" + frame.getFile() + ":" + frame.getLine() + ")";
+    }
+
+    private final class FrameTreeRenderer extends DefaultTreeCellRenderer
     {
         @Override
         public Component getTreeCellRendererComponent(JTree tree, Object value, boolean selected, boolean expanded, boolean leaf, int row, boolean hasFocus)
@@ -155,15 +169,14 @@ public final class LiveThreadsPanel extends ThemedJPanel
                 setText("\"" + t.getName() + "\"  [" + t.getStateEnum() + "]");
                 if (!selected)
                 {
-                    setTextNonSelectionColor(JStudioTheme.getAccent());
+                    setForeground(JStudioTheme.getAccent());
                 }
             }
             else if (userObject instanceof StackFrame)
             {
                 StackFrame f = (StackFrame) userObject;
-                String cls = f.getDeclaringClass().substring(f.getDeclaringClass().lastIndexOf('/') + 1);
-                String where = f.getLine() >= 0 ? ":" + f.getLine() : "";
-                setText(cls + "." + f.getMethod() + "(" + f.getFile() + where + ")");
+                String cls = live.getNames().toProject().classAfter(f.getDeclaringClass());
+                setText(DescriptorParser.extractSimpleName(cls) + "." + live.getNames().methodInProject(f.getDeclaringClass(), f.getMethod()) + placeOf(f));
             }
             setIcon(null);
             return this;

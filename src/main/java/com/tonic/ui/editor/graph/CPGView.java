@@ -1,27 +1,26 @@
 package com.tonic.ui.editor.graph;
 
+import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ClassPools;
+import com.tonic.model.MethodEntryModel;
+import com.tonic.ui.editor.graph.render.CPGVertexRenderer;
+import com.tonic.ui.graph.diagram.Diagram;
+import com.tonic.ui.graph.diagram.EdgeStyle;
 import com.tonic.yabr.analysis.cpg.CPGBuilder;
 import com.tonic.yabr.analysis.cpg.CodePropertyGraph;
 import com.tonic.yabr.analysis.cpg.edge.CPGEdge;
-import com.tonic.yabr.analysis.cpg.node.CPGNode;
+import com.tonic.yabr.analysis.cpg.edge.CPGEdgeType;
 import com.tonic.yabr.analysis.graph.export.CPGDOTExporter;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.ClassPool;
-import com.tonic.ui.editor.graph.render.CPGVertexRenderer;
-import com.tonic.ui.editor.graph.render.GraphVertex;
-import com.tonic.model.ClassEntryModel;
+import com.tonic.yabr.parser.MethodEntry;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.io.IOException;
+import java.util.ArrayList;
 
-/** The code property graph view of a class. */
-public class CPGView extends BaseGraphView
+/** The code property graph view: the graph of all methods of a class, or of one of them alone. */
+public class CPGView extends AbstractGraphView
 {
-
-    private CodePropertyGraph cpg;
-    private String prepareError = null;
-    private final CPGVertexRenderer renderer = new CPGVertexRenderer();
 
     /**
      * Creates the view.
@@ -30,94 +29,48 @@ public class CPGView extends BaseGraphView
      */
     public CPGView(ClassEntryModel classEntry)
     {
-        super(classEntry);
-        hideMethodFilter();
+        super(classEntry, true);
     }
 
     @Override
-    protected void prepareGraphData()
+    protected Drawing prepare(MethodEntryModel chosen)
     {
-        cpg = null;
-        prepareError = null;
-
-        ClassFile classFile = classEntry.getClassFile();
-
-        try
-        {
-            ClassPool pool = ClassPools.withCopyOf(classFile);
-            cpg = CPGBuilder.forClassPool(pool)
-                    .withCallGraph()
-                    .withPDG()
-                    .build();
-        }
-        catch (Exception e)
-        {
-            prepareError = "Failed to build CPG: " + e.getMessage();
-        }
+        MethodEntry method = chosen == null ? null : chosen.getMethodEntry();
+        return diagram -> draw(method, diagram);
     }
 
-    @Override
-    protected void rebuildGraph()
+    private String draw(MethodEntry chosen, Diagram diagram) throws IOException
     {
-        clearGraph();
-
-        if (prepareError != null)
+        ClassPool pool = ClassPools.withCopyOf(classEntry.getClassFile());
+        if (chosen != null)
         {
-            showError(prepareError);
-            return;
+            keepOnly(pool.get(classEntry.getClassName()), chosen);
         }
 
-        if (cpg == null)
+        CodePropertyGraph graph = CPGBuilder.forClassPool(pool).withCallGraph().withPDG().build();
+        diagram.stopIfCancelled();
+        diagram.addVertices(graph.getAllNodes(), new CPGVertexRenderer());
+        for (CPGEdge edge : graph.getAllEdges())
         {
-            return;
+            diagram.addEdge(edge.getSource(), edge.getTarget(), labelOf(edge.getType()), styleOf(edge.getType()).getStyle());
         }
-
-        graph.getModel().beginUpdate();
-        try
-        {
-            renderCPG();
-            applyHierarchicalLayout();
-        }
-        finally
-        {
-            graph.getModel().endUpdate();
-        }
+        return new CPGDOTExporter().export(graph);
     }
 
-    private void renderCPG()
+    private static void keepOnly(ClassFile classFile, MethodEntry kept)
     {
-        if (cpg == null) return;
-
-        Object parent = graph.getDefaultParent();
-        Map<CPGNode, Object> nodeMap = new HashMap<>();
-
-        for (CPGNode node : cpg.getAllNodes())
+        for (MethodEntry method : new ArrayList<>(classFile.getMethods()))
         {
-            GraphVertex<CPGNode> vertex = new GraphVertex<>(node, renderer);
-            String style = vertex.getStyle();
-
-            Object cell = graph.insertVertex(parent, null, vertex, 0, 0, 150, 60, style);
-            graph.updateCellSize(cell);
-            nodeMap.put(node, cell);
-        }
-
-        for (CPGEdge edge : cpg.getAllEdges())
-        {
-            Object source = nodeMap.get(edge.getSource());
-            Object target = nodeMap.get(edge.getTarget());
-
-            if (source != null && target != null)
+            if (!method.getName().equals(kept.getName()) || !method.getDesc().equals(kept.getDesc()))
             {
-                String edgeLabel = getEdgeLabel(edge);
-                String edgeStyle = getEdgeStyle(edge);
-                graph.insertEdge(parent, null, edgeLabel, source, target, edgeStyle);
+                classFile.removeMethod(method.getName(), method.getDesc());
             }
         }
     }
 
-    private String getEdgeLabel(CPGEdge edge)
+    private static String labelOf(CPGEdgeType type)
     {
-        switch (edge.getType())
+        switch (type)
         {
             case CFG_TRUE:
                 return "T";
@@ -130,39 +83,12 @@ public class CPGView extends BaseGraphView
         }
     }
 
-    private String getEdgeStyle(CPGEdge edge)
+    private static EdgeStyle styleOf(CPGEdgeType type)
     {
-        if (edge.getType().isCFGEdge())
+        if (type.isCFGEdge())
         {
-            return "CFG";
+            return EdgeStyle.FLOW;
         }
-        if (edge.getType().isDataFlowEdge())
-        {
-            return "DATA";
-        }
-        if (edge.getType().isControlDependenceEdge())
-        {
-            return "CONTROL";
-        }
-        return "DATA";
-    }
-
-    @Override
-    protected String generateDOT()
-    {
-        if (cpg == null)
-        {
-            return "// No CPG data available\n// Build the graph first by switching to this view";
-        }
-
-        try
-        {
-            CPGDOTExporter exporter = new CPGDOTExporter();
-            return exporter.export(cpg);
-        }
-        catch (Exception e)
-        {
-            return "// Error generating DOT: " + e.getMessage();
-        }
+        return type.isControlDependenceEdge() ? EdgeStyle.CONTROL : EdgeStyle.DATA;
     }
 }

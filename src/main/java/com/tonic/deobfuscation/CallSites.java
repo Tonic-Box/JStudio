@@ -21,11 +21,13 @@ import com.tonic.yabr.analysis.ssa.value.Value;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.service.ConsoleLogService;
-import com.tonic.ui.vm.model.MethodCall;
+import com.tonic.live.value.ValueParser;
 import com.tonic.util.DescriptorParser;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Collectors;
 import lombok.Getter;
 
 /** Finds the calls a class makes to a method and recovers each call's arguments when they are constants or array literals built right before the call. */
@@ -33,6 +35,7 @@ public final class CallSites
 {
 
     private static final Object UNRESOLVED = new Object();
+    private static final int LONGEST_ARGUMENT = 50;
 
     private CallSites()
     {
@@ -52,6 +55,7 @@ public final class CallSites
         @Getter
         private final int offset;
         private final Object[] arguments;
+        private final byte[] code;
         /**
          * @return why the arguments could not be recovered, or null when they were
          */
@@ -63,7 +67,18 @@ public final class CallSites
             this.caller = caller;
             this.offset = offset;
             this.arguments = arguments;
+            this.code = caller.getCodeAttribute().getCode().clone();
             this.unresolvedReason = unresolvedReason;
+        }
+
+        /**
+         * Tells whether the call is still where it was found.
+         *
+         * @return true while the code of the calling method is the same
+         */
+        public boolean isCurrent()
+        {
+            return caller.getCodeAttribute() != null && Arrays.equals(code, caller.getCodeAttribute().getCode());
         }
 
         /**
@@ -97,16 +112,7 @@ public final class CallSites
             {
                 return "(" + unresolvedReason + ")";
             }
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < arguments.length; i++)
-            {
-                if (i > 0)
-                {
-                    sb.append(", ");
-                }
-                sb.append(MethodCall.formatValue(arguments[i]));
-            }
-            return sb.toString();
+            return Arrays.stream(arguments).map(argument -> ValueParser.describe(argument, LONGEST_ARGUMENT)).collect(Collectors.joining(", "));
         }
     }
 

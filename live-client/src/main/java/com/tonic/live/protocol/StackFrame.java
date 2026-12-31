@@ -1,5 +1,6 @@
 package com.tonic.live.protocol;
 
+import java.io.IOException;
 import lombok.Getter;
 
 /** One frame of a thread's live stack: declaring class (internal name), method, source file, and line. */
@@ -27,4 +28,25 @@ public final class StackFrame
         this.line = line;
     }
 
+    /**
+     * Writes the values in the order read expects them.
+     *
+     * @param to receives them
+     */
+    public void write(WireWriter to)
+    {
+        to.string(declaringClass).string(method).string(file).i32(line);
+    }
+
+    /**
+     * Reads what write wrote.
+     *
+     * @param from holds it
+     * @return the values
+     * @throws IOException if the message ends too early
+     */
+    public static StackFrame read(WireReader from) throws IOException
+    {
+        return new StackFrame(from.string(), from.string(), from.string(), from.i32());
+    }
 }

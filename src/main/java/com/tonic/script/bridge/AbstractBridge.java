@@ -1,52 +1,48 @@
 package com.tonic.script.bridge;
 
-import com.tonic.model.ProjectModel;
-import com.tonic.script.engine.ScriptInterpreter;
+import com.tonic.script.engine.ScriptObject;
 import com.tonic.script.engine.ScriptValue;
+import lombok.Getter;
 
-import java.util.function.Consumer;
-
-/** The base of script bridges that expose one project-backed global object, with an optional log callback. */
+/** Something scripts can use, reached by a name of its own. */
+@Getter
 public abstract class AbstractBridge
 {
 
-    protected final ProjectModel projectModel;
-    protected final ScriptInterpreter interpreter;
-    protected Consumer<String> logCallback;
+    private final String name;
 
-    protected AbstractBridge(ProjectModel projectModel)
+    /**
+     * Creates the bridge.
+     *
+     * @param name the name scripts reach it by
+     */
+    protected AbstractBridge(String name)
     {
-        this(null, projectModel);
-    }
-
-    protected AbstractBridge(ScriptInterpreter interpreter, ProjectModel projectModel)
-    {
-        this.interpreter = interpreter;
-        this.projectModel = projectModel;
+        this.name = name;
     }
 
     /**
-     * Sets where the bridge's log messages go.
+     * Makes the object scripts see.
      *
-     * @param callback receives each log message, or null to drop them
+     * @return the object
      */
-    public void setLogCallback(Consumer<String> callback)
+    public final ScriptValue createObject()
     {
-        this.logCallback = callback;
-    }
-
-    protected void log(String message)
-    {
-        if (logCallback != null)
-        {
-            logCallback.accept(message);
-        }
+        ScriptObject object = new ScriptObject(this);
+        addMembers(object);
+        return ScriptValue.of(object);
     }
 
     /**
-     * Builds the object this bridge exposes to scripts.
+     * Adds what scripts can use.
      *
-     * @return the object, ready to bind as a global
+     * @param object the object to add it to
      */
-    public abstract ScriptValue createBridgeObject();
+    protected abstract void addMembers(ScriptObject object);
+
+    @Override
+    public String toString()
+    {
+        return "[" + name + "]";
+    }
 }

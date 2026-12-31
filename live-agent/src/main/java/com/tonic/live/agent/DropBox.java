@@ -1,13 +1,20 @@
 package com.tonic.live.agent;
 
-/** The hand-off slot where the JDI debugger parks object references over JDWP for the in-process agent, which clears it after each consume. */
+/** Where the debugger puts objects it found, for the agent to take. */
 public final class DropBox
 {
 
-    /** References parked by JDI for the agent to consume; null when empty. */
+    /** The objects, or null when there are none. */
     public static volatile Object[] BOX;
 
     private DropBox()
     {
+    }
+
+    static Object[] take()
+    {
+        Object[] objects = BOX;
+        BOX = null;
+        return objects == null ? new Object[0] : objects;
     }
 }

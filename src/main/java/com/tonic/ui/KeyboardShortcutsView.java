@@ -1,5 +1,8 @@
 package com.tonic.ui;
 
+import com.tonic.ui.command.Command;
+import com.tonic.ui.command.CommandList;
+import com.tonic.ui.command.KeyNames;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.theme.JStudioTheme;
 
@@ -17,21 +20,23 @@ import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
 import java.awt.Insets;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
-/** The keyboard-shortcuts reference tab; each category is a block, and the blocks are packed greedily into balanced columns. */
+/** The page of keyboard shortcuts, a block for each menu, spread over columns of about the same height. */
 public final class KeyboardShortcutsView extends ThemedJPanel
 {
 
     private static final int COLUMNS = 3;
 
-    /** Builds the reference, using Cmd or Ctrl as the modifier name depending on the platform. */
-    public KeyboardShortcutsView()
+    /**
+     * Creates the page.
+     *
+     * @param commands the commands whose keys are shown
+     */
+    public KeyboardShortcutsView(CommandList commands)
     {
         super(ThemedJPanel.BackgroundStyle.PRIMARY, new BorderLayout());
-        String mod = System.getProperty("os.name").toLowerCase().contains("mac") ? "Cmd" : "Ctrl";
-
         JPanel grid = new JPanel(new GridLayout(1, COLUMNS, 18, 0));
         grid.setOpaque(false);
         grid.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
@@ -46,8 +51,13 @@ public final class KeyboardShortcutsView extends ThemedJPanel
             grid.add(columns[i]);
         }
 
-        for (Category category : categories(mod))
+        for (String menu : commands.getMenus().keySet())
         {
+            List<Command> withKeys = commands.getCommands(menu).stream().filter(command -> command.getKey() != null).collect(Collectors.toList());
+            if (withKeys.isEmpty())
+            {
+                continue;
+            }
             int target = 0;
             for (int i = 1; i < COLUMNS; i++)
             {
@@ -56,9 +66,9 @@ public final class KeyboardShortcutsView extends ThemedJPanel
                     target = i;
                 }
             }
-            columns[target].add(categoryBlock(category));
+            columns[target].add(createBlock(menu, withKeys));
             columns[target].add(Box.createVerticalStrut(16));
-            weights[target] += category.rows.length + 2;
+            weights[target] += withKeys.size() + 2;
         }
         for (JPanel column : columns)
         {
@@ -66,14 +76,14 @@ public final class KeyboardShortcutsView extends ThemedJPanel
         }
 
         JScrollPane scroll = new JScrollPane(grid);
-        scroll.setBorder(null);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.setOpaque(false);
         scroll.getViewport().setOpaque(false);
         scroll.getVerticalScrollBar().setUnitIncrement(24);
         add(scroll, BorderLayout.CENTER);
     }
 
-    private JComponent categoryBlock(Category category)
+    private JComponent createBlock(String title, List<Command> listed)
     {
         JPanel block = new JPanel(new GridBagLayout());
         block.setOpaque(false);
@@ -85,20 +95,20 @@ public final class KeyboardShortcutsView extends ThemedJPanel
         c.gridwidth = 2;
         c.anchor = GridBagConstraints.WEST;
         c.insets = new Insets(0, 0, 5, 0);
-        JLabel header = new JLabel(category.name);
+        JLabel header = new JLabel(title);
         header.setForeground(JStudioTheme.getAccent());
         header.setFont(JStudioTheme.getUIFont(13).deriveFont(Font.BOLD));
         block.add(header, c);
 
         int row = 1;
-        for (String[] entry : category.rows)
+        for (Command command : listed)
         {
             c.gridx = 0;
             c.gridy = row;
             c.gridwidth = 1;
             c.weightx = 0;
             c.insets = new Insets(1, 0, 1, 16);
-            JLabel key = new JLabel(entry[0]);
+            JLabel key = new JLabel(KeyNames.of(command.getKey()));
             key.setForeground(JStudioTheme.getInfo());
             key.setFont(JStudioTheme.getCodeFont(12));
             block.add(key, c);
@@ -106,8 +116,7 @@ public final class KeyboardShortcutsView extends ThemedJPanel
             c.gridx = 1;
             c.weightx = 1;
             c.insets = new Insets(1, 0, 1, 0);
-            JLabel desc = new JLabel(entry[1]);
-            desc.setForeground(JStudioTheme.getTextPrimary());
+            JLabel desc = new JLabel(command.getTitle() + (command.isOverriding() ? ", while a program is paused" : ""));
             desc.setFont(JStudioTheme.getUIFont(12));
             block.add(desc, c);
             row++;
@@ -115,32 +124,5 @@ public final class KeyboardShortcutsView extends ThemedJPanel
 
         block.setMaximumSize(new Dimension(Integer.MAX_VALUE, block.getPreferredSize().height));
         return block;
-    }
-
-    private static List<Category> categories(String mod)
-    {
-        List<Category> list = new ArrayList<>();
-        list.add(new Category("File", new String[][]{{mod + "+O", "Open JAR/Class"}, {mod + "+Shift+O", "Open Recent"}, {mod + "+S", "Save Project"}, {mod + "+Shift+S", "Save Project As"}, {mod + "+Alt+E", "Export Class"}, {mod + "+Shift+J", "Export as JAR"}, {mod + "+W", "Close Tab"}, {mod + "+Shift+W", "Close Project"}, {mod + "+Q", "Exit"},}));
-        list.add(new Category("Navigation", new String[][]{{mod + "+G", "Go to Class"}, {mod + "+L", "Go to Line"}, {"Alt+Left", "Navigate Back"}, {"Alt+Right", "Navigate Forward"},}));
-        list.add(new Category("Edit", new String[][]{{mod + "+C", "Copy"}, {mod + "+F", "Find in File"}, {mod + "+Shift+F", "Find in Project"}, {mod + "+B", "Add Bookmark"}, {mod + "+Shift+B", "View Bookmarks"}, {mod + "+;", "Add Comment"}, {mod + "+,", "Preferences"},}));
-        list.add(new Category("Views", new String[][]{{"F5", "Source View"}, {"F6", "Bytecode View"}, {"F7", "IR View"}, {"F8", "Hex View"}, {mod + "+F5", "Refresh"}, {"Alt+Z", "Word Wrap"},}));
-        list.add(new Category("Panels", new String[][]{{mod + "+1", "Toggle Navigator"}, {mod + "+2", "Toggle Properties"}, {mod + "+3", "Toggle Console"},}));
-        list.add(new Category("Font", new String[][]{{mod + "+=", "Increase Font"}, {mod + "+-", "Decrease Font"}, {mod + "+0", "Reset Font"},}));
-        list.add(new Category("Analysis", new String[][]{{"F9", "Run Analysis"}, {"F10", "Simulation Analysis"}, {mod + "+Shift+G", "Call Graph"},}));
-        list.add(new Category("Transform", new String[][]{{mod + "+Shift+T", "Apply Transforms"}, {mod + "+Alt+S", "Script Editor"}, {mod + "+Shift+D", "String Deobfuscation"},}));
-        list.add(new Category("VM", new String[][]{{"F11", "Bytecode Debugger"}, {mod + "+Shift+C", "VM Console"}, {mod + "+Shift+E", "Execute Method"}, {mod + "+Shift+H", "Heap Forensics"},}));
-        return list;
-    }
-
-    private static final class Category
-    {
-        final String name;
-        final String[][] rows;
-
-        Category(String name, String[][] rows)
-        {
-            this.name = name;
-            this.rows = rows;
-        }
     }
 }

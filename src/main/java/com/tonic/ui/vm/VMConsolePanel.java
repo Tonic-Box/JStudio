@@ -1,14 +1,19 @@
 package com.tonic.ui.vm;
 
+import com.tonic.service.vm.VMExecutionService;
 import com.tonic.yabr.parser.ClassFile;
 import com.tonic.yabr.parser.MethodEntry;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.service.ConsoleLogService;
 import com.tonic.service.ProjectService;
+import com.tonic.ui.core.SwingWorkers;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.ui.theme.ThemeStyles;
 import com.tonic.ui.util.JdkClassFilter;
-import com.tonic.ui.vm.model.ExecutionResult;
+import com.tonic.service.vm.arguments.CallResolver;
+import com.tonic.service.vm.model.ExecutionResult;
+import com.tonic.util.Failures;
 import lombok.Getter;
 
 import javax.swing.*;
@@ -27,11 +32,9 @@ public class VMConsolePanel extends ThemedJPanel
     private JButton runButton;
     private JButton stopButton;
 
-    private final CommandParser parser;
     private final List<String> commandHistory;
     private int historyIndex;
     @Getter
-    private boolean isExecuting;
 
     private Style defaultStyle;
     private Style errorStyle;
@@ -43,10 +46,8 @@ public class VMConsolePanel extends ThemedJPanel
     public VMConsolePanel()
     {
         super(BackgroundStyle.PRIMARY, new BorderLayout());
-        this.parser = new CommandParser();
         this.commandHistory = new ArrayList<>();
         this.historyIndex = -1;
-        this.isExecuting = false;
 
         initializeComponents();
         initializeStyles();
@@ -58,7 +59,6 @@ public class VMConsolePanel extends ThemedJPanel
         outputPane = new JTextPane();
         outputPane.setEditable(false);
         outputPane.setBackground(JStudioTheme.getBgSecondary());
-        outputPane.setForeground(JStudioTheme.getTextPrimary());
         outputPane.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_NORMAL));
         outputPane.setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL));
 
@@ -67,7 +67,6 @@ public class VMConsolePanel extends ThemedJPanel
         scrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
 
         JPanel inputPanel = new JPanel(new BorderLayout(UIConstants.SPACING_SMALL, 0));
-        inputPanel.setBackground(JStudioTheme.getBgPrimary());
         inputPanel.setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL, UIConstants.SPACING_SMALL));
 
         JLabel promptLabel = new JLabel(">>> ");
@@ -76,10 +75,8 @@ public class VMConsolePanel extends ThemedJPanel
 
         inputField = new JTextField();
         inputField.setBackground(JStudioTheme.getBgSecondary());
-        inputField.setForeground(JStudioTheme.getTextPrimary());
-        inputField.setCaretColor(JStudioTheme.getTextPrimary());
         inputField.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_NORMAL));
-        inputField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(UIConstants.SPACING_TINY, UIConstants.SPACING_SMALL, UIConstants.SPACING_TINY, UIConstants.SPACING_SMALL)));
+        inputField.setBorder(ThemeStyles.themedInputBorder(UIConstants.SPACING_TINY, UIConstants.SPACING_SMALL, UIConstants.SPACING_TINY, UIConstants.SPACING_SMALL));
 
         inputField.addActionListener(e -> executeCommand());
         inputField.addKeyListener(new KeyAdapter()
@@ -101,7 +98,6 @@ public class VMConsolePanel extends ThemedJPanel
         });
 
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
-        buttonPanel.setBackground(JStudioTheme.getBgPrimary());
 
         runButton = createButton("Run", e -> executeCommand());
         stopButton = createButton("Stop", e -> stopExecution());
@@ -124,10 +120,8 @@ public class VMConsolePanel extends ThemedJPanel
     private JButton createButton(String text, ActionListener action)
     {
         JButton button = new JButton(text);
-        button.setBackground(JStudioTheme.getBgSecondary());
-        button.setForeground(JStudioTheme.getTextPrimary());
         button.setFocusPainted(false);
-        button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()), BorderFactory.createEmptyBorder(3, 10, 3, 10)));
+        button.setBorder(ThemeStyles.themedInputBorder(3, 10, 3, 10));
         button.addActionListener(action);
         return button;
     }
@@ -174,21 +168,17 @@ public class VMConsolePanel extends ThemedJPanel
         appendText(">>> " + input + "\n", promptStyle);
         inputField.setText("");
 
-        CommandParser.ParseResult result = parser.parse(input);
-
+        CommandParser.ParseResult result = CommandParser.parse(input);
         switch (result.getType())
         {
             case COMMAND:
-                handleCommand(result.getCommand(), result.getCommandArgs());
+                handleCommand(result.getCommand(), result.getCommandArguments());
                 break;
             case METHOD_CALL:
                 handleMethodCall(result);
                 break;
-            case ERROR:
-                appendText("Error: " + result.getErrorMessage() + "\n", errorStyle);
-                break;
-            case EMPTY:
-                break;
+            default:
+                appendText("Error: Type a call as ClassName.methodName(arguments), or /help\n", errorStyle);
         }
     }
 
@@ -240,11 +230,13 @@ public class VMConsolePanel extends ThemedJPanel
         appendText("    MyClass.calculate(42, 3.14)\n", defaultStyle);
         appendText("\nArgument Types:\n", infoStyle);
         appendText("  Strings: \"hello\"\n", defaultStyle);
-        appendText("  Integers: 42, 0xFF\n", defaultStyle);
+        appendText("  Integers: 42, 0xFF, 0b101\n", defaultStyle);
         appendText("  Longs: 42L\n", defaultStyle);
         appendText("  Floats: 3.14f\n", defaultStyle);
         appendText("  Doubles: 3.14, 3.14d\n", defaultStyle);
+        appendText("  Characters: 'a'\n", defaultStyle);
         appendText("  Booleans: true, false\n", defaultStyle);
+        appendText("  Arrays: {1, 2, 3}\n", defaultStyle);
         appendText("  Null: null\n\n", defaultStyle);
     }
 
@@ -363,80 +355,49 @@ public class VMConsolePanel extends ThemedJPanel
         appendText("\n", defaultStyle);
     }
 
-    private void handleMethodCall(CommandParser.ParseResult result)
+    private void handleMethodCall(CommandParser.ParseResult call)
     {
-        if (!VMExecutionService.getInstance().isInitialized())
-        {
-            appendText("VM not initialized. Initializing...\n", infoStyle);
-            try
-            {
-                VMExecutionService.getInstance().initialize();
-                appendText("VM initialized successfully\n", successStyle);
-            }
-            catch (Exception e)
-            {
-                appendText("Failed to initialize VM: " + e.getMessage() + "\n", errorStyle);
-                return;
-            }
-        }
-
-        String className = result.getClassName();
-        String methodName = result.getMethodName();
-        Object[] args = result.getMethodArgs();
-
-        appendText("Executing: " + className.replace('/', '.') + "." + methodName + "...\n", infoStyle);
-
+        appendText("Executing: " + call.getClassName().replace('/', '.') + "." + call.getMethodName() + "...\n", infoStyle);
         setExecuting(true);
-
-        SwingWorker<ExecutionResult, Void> worker = new SwingWorker<>()
+        VMExecutionService service = VMExecutionService.getInstance();
+        SwingWorkers.run(() -> service.execute(CallResolver.resolve(service.getClassPool(), call.getClassName(), call.getMethodName(), call.getArguments())), result ->
         {
-            @Override
-            protected ExecutionResult doInBackground()
-            {
-                return VMExecutionService.getInstance().executeStaticMethod(className, methodName, null, args);
-            }
-
-            @Override
-            protected void done()
-            {
-                setExecuting(false);
-                try
-                {
-                    ExecutionResult execResult = get();
-                    displayResult(execResult);
-                }
-                catch (Exception e)
-                {
-                    appendText("Execution failed: " + e.getMessage() + "\n", errorStyle);
-                }
-            }
-        };
-
-        worker.execute();
+            setExecuting(false);
+            displayResult(result);
+        }, failure ->
+        {
+            setExecuting(false);
+            appendText("Error: " + Failures.describe(failure) + "\n", errorStyle);
+        });
     }
 
     private void displayResult(ExecutionResult result)
     {
+        appendOutput(result.getStandardOutput(), defaultStyle);
+        appendOutput(result.getStandardError(), errorStyle);
         if (result.isSuccess())
         {
-            appendText("Result: " + result.getFormattedReturnValue() + "\n", successStyle);
+            appendText("Result: " + result.getSummary() + "\n", successStyle);
         }
         else
         {
-            appendText("Execution failed\n", errorStyle);
-            if (result.getException() != null)
-            {
-                appendText("  " + result.getException().getMessage() + "\n", errorStyle);
-            }
+            appendText("Execution failed: " + result.getFailure() + "\n", errorStyle);
         }
         appendText(result.getFormattedStatistics() + "\n\n", infoStyle);
+    }
+
+    private void appendOutput(String text, Style style)
+    {
+        if (!text.isEmpty())
+        {
+            appendText(text.endsWith("\n") ? text : text + "\n", style);
+        }
     }
 
     private void stopExecution()
     {
         VMExecutionService.getInstance().interrupt();
-        appendText("Execution interrupted\n", errorStyle);
-        setExecuting(false);
+        stopButton.setEnabled(false);
     }
 
     private void clearOutput()
@@ -447,7 +408,6 @@ public class VMConsolePanel extends ThemedJPanel
 
     private void setExecuting(boolean executing)
     {
-        this.isExecuting = executing;
         runButton.setEnabled(!executing);
         stopButton.setEnabled(executing);
         inputField.setEnabled(!executing);

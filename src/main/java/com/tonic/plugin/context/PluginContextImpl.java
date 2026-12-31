@@ -1,51 +1,70 @@
 package com.tonic.plugin.context;
 
-import com.tonic.plugin.api.*;
-import com.tonic.plugin.result.ResultCollector;
 import com.tonic.model.ProjectModel;
+import com.tonic.plugin.analyses.AnalysisApiImpl;
+import com.tonic.plugin.api.AnalysisApi;
+import com.tonic.plugin.api.LiveApi;
+import com.tonic.plugin.api.PluginConfig;
+import com.tonic.plugin.api.PluginContext;
+import com.tonic.plugin.api.PluginLogger;
+import com.tonic.plugin.api.ProjectApi;
+import com.tonic.plugin.api.RefactorApi;
+import com.tonic.plugin.api.ScriptApi;
+import com.tonic.plugin.api.VmDebugApi;
+import com.tonic.plugin.api.YabrAccess;
+import com.tonic.plugin.result.ResultCollector;
+import com.tonic.yabr.parser.ClassPool;
 
 import java.io.File;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
-/** The PluginContext for headless runs from the CLI and REPL, bound to one fixed project with its APIs built once. */
-public class PluginContextImpl implements PluginContext
+/** The PluginContext of one plugin; its project APIs follow the project it is given to look at. */
+public final class PluginContextImpl implements PluginContext
 {
 
-    private final ConsolePluginLogger logger;
-    private final MapPluginConfig config;
-    private final ProjectApiImpl projectApi;
-    private final AnalysisApiImpl analysisApi;
-    private final YabrAccessImpl yabrAccess;
-    private final VmDebugApiImpl vmDebugApi;
-    private final LiveApiImpl liveApi;
-    private final ScriptApiImpl scriptApi;
-    private final RefactorApiImpl refactorApi;
+    private final Supplier<ProjectModel> project;
+    private final PluginLogger logger;
+    private final PluginConfig config;
+    private final File exportDir;
     private final ResultCollector results;
+    private final VmDebugApi vmDebug = new VmDebugApiImpl();
+    private final LiveApi live = new LiveApiImpl();
+    private final ScriptApi script;
+    private final RefactorApi refactor;
     private final Map<String, Object> environment = new ConcurrentHashMap<>();
-    private File exportDir;
+    private ProjectApis apis;
 
     /**
-     * Creates a context over a project with empty configuration.
+     * Creates a context.
      *
-     * @param projectModel the project the plugin works on
-     * @param pluginName the name that prefixes log lines
      * @param pluginId the id stamped on the plugin's findings
+     * @param project gives the project to work on, or null while there is none
+     * @param logger the plugin's logger
+     * @param config the plugin's settings
+     * @param exportDir the directory the plugin may write to, or null for none
      */
-    public PluginContextImpl(ProjectModel projectModel, String pluginName, String pluginId)
+    public PluginContextImpl(String pluginId, Supplier<ProjectModel> project, PluginLogger logger, PluginConfig config, File exportDir)
     {
-        this.logger = new ConsolePluginLogger(pluginName);
-        this.config = new MapPluginConfig();
-        this.projectApi = new ProjectApiImpl(projectModel);
-        this.analysisApi = new AnalysisApiImpl(projectModel);
-        this.yabrAccess = new YabrAccessImpl(projectModel);
-        this.vmDebugApi = new VmDebugApiImpl();
-        this.liveApi = new LiveApiImpl();
-        this.scriptApi = new ScriptApiImpl();
-        this.refactorApi = new RefactorApiImpl(() -> projectModel);
+        this.project = project;
+        this.logger = logger;
+        this.config = config;
+        this.exportDir = exportDir;
         this.results = new ResultCollector(pluginId);
+        this.refactor = new RefactorApiImpl(project);
+        this.script = new ScriptApiImpl(pluginId, project);
+    }
+
+    private synchronized ProjectApis apis()
+    {
+        ProjectModel current = project.get();
+        if (apis == null || apis.project != current)
+        {
+            apis = new ProjectApis(current);
+        }
+        return apis;
     }
 
     @Override
@@ -63,55 +82,49 @@ public class PluginContextImpl implements PluginContext
     @Override
     public ProjectApi getProject()
     {
-        return projectApi;
+        return apis().access;
     }
 
     @Override
     public AnalysisApi getAnalysis()
     {
-        return analysisApi;
+        return apis().analysis;
     }
 
     @Override
     public YabrAccess getYabr()
     {
-        return yabrAccess;
+        return apis().yabr;
     }
 
     @Override
     public VmDebugApi getVmDebug()
     {
-        return vmDebugApi;
+        return vmDebug;
     }
 
     @Override
     public LiveApi getLive()
     {
-        return liveApi;
+        return live;
     }
 
     @Override
     public ScriptApi getScript()
     {
-        return scriptApi;
+        return script;
     }
 
     @Override
     public RefactorApi getRefactor()
     {
-        return refactorApi;
+        return refactor;
     }
 
     @Override
     public ResultCollector getResults()
     {
         return results;
-    }
-
-    @Override
-    public Optional<Object> getService(String name)
-    {
-        return Optional.empty();
     }
 
     @Override
@@ -132,13 +145,27 @@ public class PluginContextImpl implements PluginContext
         return exportDir;
     }
 
-    /**
-     * Sets the directory getExportDir reports.
-     *
-     * @param exportDir the output directory, or null for none
-     */
-    public void setExportDir(File exportDir)
+    private static final class ProjectApis
     {
-        this.exportDir = exportDir;
+        private final ProjectModel project;
+        private final ProjectApi access;
+        private final AnalysisApi analysis;
+        private final YabrAccess yabr;
+
+        private ProjectApis(ProjectModel project)
+        {
+            this.project = project;
+            ProjectModel shown = project != null ? project : empty();
+            this.access = new ProjectApiImpl(shown);
+            this.analysis = new AnalysisApiImpl(shown);
+            this.yabr = new YabrAccessImpl(shown);
+        }
+
+        private static ProjectModel empty()
+        {
+            ProjectModel empty = new ProjectModel();
+            empty.setClassPool(new ClassPool());
+            return empty;
+        }
     }
 }

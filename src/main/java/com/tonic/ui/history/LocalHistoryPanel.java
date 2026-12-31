@@ -1,20 +1,29 @@
 package com.tonic.ui.history;
 
-import com.tonic.yabr.analysis.source.decompile.ClassDecompiler;
+import java.util.Set;
+import java.util.stream.Collectors;
+import com.tonic.ui.file.ProjectLifecycle;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.model.Snapshot;
 import com.tonic.yabr.parser.ClassFile;
+import com.tonic.service.ClassSources;
+import com.tonic.service.ProjectEdits;
 import com.tonic.service.ProjectService;
+import com.tonic.service.history.HistoryDifference;
+import com.tonic.service.history.LocalHistory;
 import com.tonic.service.history.LocalHistoryService;
 import com.tonic.ui.MainFrame;
+import com.tonic.ui.core.SwingWorkers;
 import com.tonic.ui.core.component.ThemedJPanel;
+import com.tonic.ui.core.task.BackgroundEdit;
+import com.tonic.ui.core.task.BackgroundTask;
 import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.util.Failures;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
-import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
@@ -22,8 +31,6 @@ import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JToolBar;
 import javax.swing.JTree;
-import javax.swing.SwingUtilities;
-import javax.swing.SwingWorker;
 import javax.swing.event.TreeExpansionEvent;
 import javax.swing.event.TreeWillExpandListener;
 import javax.swing.tree.DefaultMutableTreeNode;
@@ -39,11 +46,10 @@ import java.awt.event.ActionListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
-import java.util.Map;
-import java.util.TreeSet;
 
 /** The local history browser: snapshots newest first, each expanding to the classes it changed, with diff, restore and delete. */
 public final class LocalHistoryPanel extends ThemedJPanel
@@ -51,14 +57,22 @@ public final class LocalHistoryPanel extends ThemedJPanel
 
     private static final String LOADING = "Loading...";
     private static final String NO_DIFF = "(no differences from current)";
+    private static final String ADDED = " (added since)";
+    private static final String REMOVED = " (removed since)";
 
+    private final MainFrame mainFrame;
     private final JTree tree;
     private final JLabel statusLabel;
 
-    /** Builds the toolbar, snapshot tree and status line. */
-    public LocalHistoryPanel()
+    /**
+     * Builds the toolbar, snapshot tree and status line.
+     *
+     * @param mainFrame the window that opens the diffs and creates the checkpoints
+     */
+    public LocalHistoryPanel(MainFrame mainFrame)
     {
         super(BackgroundStyle.PRIMARY, new BorderLayout());
+        this.mainFrame = mainFrame;
 
         add(buildToolbar(), BorderLayout.NORTH);
 
@@ -126,7 +140,6 @@ public final class LocalHistoryPanel extends ThemedJPanel
 
         JScrollPane scroll = new JScrollPane(tree);
         scroll.setBorder(BorderFactory.createEmptyBorder());
-        scroll.getViewport().setBackground(JStudioTheme.getBgPrimary());
         add(scroll, BorderLayout.CENTER);
 
         statusLabel = new JLabel();
@@ -142,9 +155,8 @@ public final class LocalHistoryPanel extends ThemedJPanel
     {
         JToolBar toolbar = new JToolBar();
         toolbar.setFloatable(false);
-        toolbar.setBackground(JStudioTheme.getBgSecondary());
         toolbar.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
-        toolbar.add(toolButton("Create Checkpoint", "save", e -> createCheckpoint()));
+        toolbar.add(toolButton("Create Checkpoint", "save", e -> mainFrame.getProjectLifecycle().createCheckpoint()));
         toolbar.add(toolButton("Restore selected snapshot", "undo", e -> restoreSelected()));
         toolbar.add(toolButton("Delete selected snapshot", "delete", e -> deleteSelected()));
         toolbar.addSeparator();
@@ -166,8 +178,8 @@ public final class LocalHistoryPanel extends ThemedJPanel
 
     private void refresh()
     {
-        LocalHistoryService service = LocalHistoryService.getInstance();
-        List<Snapshot> snapshots = service.list();
+        LocalHistory history = LocalHistoryService.getInstance().getCurrent();
+        List<Snapshot> snapshots = history == null ? List.of() : history.list();
         DefaultMutableTreeNode root = new DefaultMutableTreeNode();
         for (Snapshot snapshot : snapshots)
         {
@@ -177,9 +189,9 @@ public final class LocalHistoryPanel extends ThemedJPanel
         }
         tree.setModel(new DefaultTreeModel(root));
 
-        if (!service.isEnabled())
+        if (history == null)
         {
-            statusLabel.setText("History unavailable - open a project from a file to enable it.");
+            statusLabel.setText("No project is open.");
         }
         else if (snapshots.isEmpty())
         {
@@ -199,39 +211,35 @@ public final class LocalHistoryPanel extends ThemedJPanel
 
     private void populateSnapshot(DefaultMutableTreeNode node, Snapshot snapshot)
     {
-        node.removeAllChildren();
-        Map<String, String> current = LocalHistoryService.getInstance().currentClassHashes();
-        for (String name : new TreeSet<>(snapshot.getClasses().keySet()))
+        ProjectModel project = ProjectService.getInstance().getCurrentProject();
+        SwingWorkers.run(() -> ProjectEdits.differenceFrom(project, snapshot), difference -> showDifference(node, snapshot, project, difference), failure -> showOnly(node, "(could not be compared: " + Failures.describe(failure) + ")"));
+    }
+
+    private void showDifference(DefaultMutableTreeNode node, Snapshot snapshot, ProjectModel project, HistoryDifference difference)
+    {
+        if (difference.isEmpty())
         {
-            if (!snapshot.getClasses().get(name).equals(current.get(name)))
-            {
-                node.add(new DefaultMutableTreeNode(new ClassRow(snapshot, name)));
-            }
+            showOnly(node, NO_DIFF);
+            return;
         }
-        if (node.getChildCount() == 0)
+        node.removeAllChildren();
+        for (String name : difference.getClasses())
         {
-            node.add(new DefaultMutableTreeNode(NO_DIFF));
+            String since = !snapshot.getClasses().containsKey(name) ? ADDED : project.getClass(name) == null ? REMOVED : "";
+            node.add(new DefaultMutableTreeNode(new ClassRow(snapshot, name, since)));
+        }
+        for (String path : difference.getResources())
+        {
+            node.add(new DefaultMutableTreeNode(path + (!snapshot.getResources().containsKey(path) ? ADDED : project.getResource(path) == null ? REMOVED : "")));
         }
         ((DefaultTreeModel) tree.getModel()).nodeStructureChanged(node);
     }
 
-    private void createCheckpoint()
+    private void showOnly(DefaultMutableTreeNode node, String text)
     {
-        if (!ensureEnabled())
-        {
-            return;
-        }
-        String name = JOptionPane.showInputDialog(this, "Checkpoint name:", "Create Checkpoint", JOptionPane.PLAIN_MESSAGE);
-        if (name == null)
-        {
-            return;
-        }
-        String label = name.trim().isEmpty() ? Snapshot.Trigger.MANUAL.getDefaultLabel() : name.trim();
-        Snapshot created = LocalHistoryService.getInstance().snapshot(label, Snapshot.Trigger.MANUAL);
-        if (created == null)
-        {
-            JOptionPane.showMessageDialog(this, "No changes since the last snapshot.", "Create Checkpoint", JOptionPane.INFORMATION_MESSAGE);
-        }
+        node.removeAllChildren();
+        node.add(new DefaultMutableTreeNode(text));
+        ((DefaultTreeModel) tree.getModel()).nodeStructureChanged(node);
     }
 
     private void restoreSelected()
@@ -242,21 +250,27 @@ public final class LocalHistoryPanel extends ThemedJPanel
             JOptionPane.showMessageDialog(this, "Select a snapshot to restore.", "Restore", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        int choice = JOptionPane.showConfirmDialog(this, "Restore the whole project to \"" + snapshot.getLabel() + "\" (" + time(snapshot) + ")?\n" + "Current state is snapshotted first.", "Restore Snapshot", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        int choice = JOptionPane.showConfirmDialog(this, "Restore the whole project to \"" + snapshot.getLabel() + "\" (" + time(snapshot) + ")?\nThe project as it is now stays in the history.", "Restore Snapshot", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
         if (choice != JOptionPane.YES_OPTION)
         {
             return;
         }
-        LocalHistoryService service = LocalHistoryService.getInstance();
-        service.snapshot("Before restore to " + snapshot.getLabel(), Snapshot.Trigger.MANUAL);
-        if (service.restore(snapshot))
+        Set<String> removed = ProjectService.getInstance().getCurrentProject().getUserClassNames().stream().filter(name -> !snapshot.getClasses().containsKey(name)).collect(Collectors.toSet());
+        if (!ProjectLifecycle.confirmsRemoving(mainFrame, removed))
         {
-            refreshProjectUi();
+            return;
         }
-        else
+        LocalHistory history = LocalHistoryService.getInstance().getCurrent();
+        restore("Restore " + snapshot.getLabel(), project ->
         {
-            JOptionPane.showMessageDialog(this, "Restore failed - see the console.", "Restore", JOptionPane.ERROR_MESSAGE);
-        }
+            history.restore(snapshot);
+            return null;
+        });
+    }
+
+    private void restore(String label, ProjectEdits.Edit<Void, IOException> edit)
+    {
+        BackgroundEdit.start(this, ProjectService.getInstance().getCurrentProject(), label, Snapshot.Trigger.RESTORE, edit, restored -> mainFrame.getStatusBar().setMessage(label + ": done"));
     }
 
     private void deleteSelected()
@@ -269,7 +283,7 @@ public final class LocalHistoryPanel extends ThemedJPanel
         int choice = JOptionPane.showConfirmDialog(this, "Delete snapshot \"" + snapshot.getLabel() + "\" (" + time(snapshot) + ")?", "Delete Snapshot", JOptionPane.YES_NO_OPTION);
         if (choice == JOptionPane.YES_OPTION)
         {
-            LocalHistoryService.getInstance().delete(snapshot);
+            LocalHistoryService.getInstance().getCurrent().delete(snapshot);
         }
     }
 
@@ -289,7 +303,7 @@ public final class LocalHistoryPanel extends ThemedJPanel
             JMenuItem diff = new JMenuItem("Show Diff vs Current");
             diff.addActionListener(ev -> openDiff(row.snapshot, row.internalName));
             menu.add(diff);
-            JMenuItem restore = new JMenuItem("Restore This Class");
+            JMenuItem restore = new JMenuItem(row.since.equals(ADDED) ? "Remove This Class" : "Restore This Class");
             restore.addActionListener(ev -> restoreClass(row.snapshot, row.internalName));
             menu.add(restore);
         }
@@ -310,94 +324,39 @@ public final class LocalHistoryPanel extends ThemedJPanel
 
     private void restoreClass(Snapshot snapshot, String internalName)
     {
-        LocalHistoryService service = LocalHistoryService.getInstance();
-        service.snapshot("Before restore " + simpleName(internalName), Snapshot.Trigger.MANUAL);
-        if (service.restoreClass(snapshot, internalName))
+        if (!snapshot.getClasses().containsKey(internalName) && !ProjectLifecycle.confirmsRemoving(mainFrame, Set.of(internalName)))
         {
-            refreshProjectUi();
+            return;
         }
+        LocalHistory history = LocalHistoryService.getInstance().getCurrent();
+        restore("Restore class " + simpleName(internalName), project ->
+        {
+            history.restoreClass(snapshot, internalName);
+            return null;
+        });
     }
 
     private void openDiff(Snapshot snapshot, String internalName)
     {
-        MainFrame frame = mainFrame();
-        if (frame == null)
+        LocalHistory history = LocalHistoryService.getInstance().getCurrent();
+        ClassEntryModel current = ProjectService.getInstance().getCurrentProject().getClass(internalName);
+        BackgroundTask.start("Comparing " + simpleName(internalName), progress ->
         {
-            return;
-        }
-        byte[] oldBytes = LocalHistoryService.getInstance().classBytes(snapshot, internalName);
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        ClassEntryModel current = project != null ? project.getClass(internalName) : null;
-        new SwingWorker<String[], Void>()
+            byte[] oldBytes = history.classBytes(snapshot, internalName);
+            String oldSource = oldBytes != null ? decompile(new ClassFile(new ByteArrayInputStream(oldBytes))) : "// (class not present in this snapshot)";
+            String newSource = current != null ? decompile(current.getClassFile()) : "// (class not present in the current project)";
+            return new HistoryDiffView.Comparison(oldSource, newSource);
+        }, comparison ->
         {
-            @Override
-            protected String[] doInBackground()
-            {
-                String oldSource = oldBytes != null ? decompile(oldBytes) : "// (class not present in this snapshot)";
-                String newSource = current == null
-                        ? "// (class not present in the current project)"
-                        : decompile(current.getClassFile());
-                return new String[]{oldSource, newSource};
-            }
-
-            @Override
-            protected void done()
-            {
-                try
-                {
-                    String[] sources = get();
-                    JComponent view = new HistoryDiffView("Snapshot " + time(snapshot), "Current", sources[0], sources[1]);
-                    frame.getEditorPanel().openCustomView("history-diff:" + snapshot.getId() + ":" + internalName, "Diff: " + simpleName(internalName), Icons.getIcon("undo"), view);
-                }
-                catch (Throwable t)
-                {
-                    com.tonic.service.ConsoleLogService.getInstance().error("History: diff failed for " + internalName, t);
-                }
-            }
-        }.execute();
-    }
-
-    private static String decompile(byte[] bytes)
-    {
-        try
-        {
-            return decompile(new ClassFile(new ByteArrayInputStream(bytes)));
-        }
-        catch (Exception e)
-        {
-            return "// decompile failed: " + e.getMessage();
-        }
+            String id = "history-diff:" + snapshot.getId() + ":" + internalName;
+            mainFrame.getEditorPanel().closeCustomView(id);
+            mainFrame.getEditorPanel().openCustomView(id, "Diff: " + simpleName(internalName), Icons.getIcon("undo"), new HistoryDiffView("Snapshot " + time(snapshot), "Current", comparison));
+        }, failure -> mainFrame.showError("The versions of " + simpleName(internalName) + " cannot be compared: " + Failures.describe(failure)));
     }
 
     private static String decompile(ClassFile classFile)
     {
-        try
-        {
-            return new ClassDecompiler(classFile).decompile();
-        }
-        catch (Exception e)
-        {
-            return "// decompile failed: " + e.getMessage();
-        }
-    }
-
-    private boolean ensureEnabled()
-    {
-        if (LocalHistoryService.getInstance().isEnabled())
-        {
-            return true;
-        }
-        JOptionPane.showMessageDialog(this, "History is unavailable for this project (no backing file).", "Local History", JOptionPane.INFORMATION_MESSAGE);
-        return false;
-    }
-
-    private void refreshProjectUi()
-    {
-        MainFrame frame = mainFrame();
-        if (frame != null)
-        {
-            frame.refreshAfterProjectChange();
-        }
+        return ClassSources.writeAlone(classFile, () -> false).getText();
     }
 
     private Snapshot selectedSnapshot()
@@ -430,23 +389,6 @@ public final class LocalHistoryPanel extends ThemedJPanel
         return userObject instanceof ClassRow ? (ClassRow) userObject : null;
     }
 
-    private MainFrame mainFrame()
-    {
-        java.awt.Window window = SwingUtilities.getWindowAncestor(this);
-        if (window instanceof MainFrame)
-        {
-            return (MainFrame) window;
-        }
-        for (java.awt.Window candidate : java.awt.Window.getWindows())
-        {
-            if (candidate instanceof MainFrame)
-            {
-                return (MainFrame) candidate;
-            }
-        }
-        return null;
-    }
-
     private static String simpleName(String internalName)
     {
         int slash = internalName.lastIndexOf('/');
@@ -472,11 +414,13 @@ public final class LocalHistoryPanel extends ThemedJPanel
     {
         final Snapshot snapshot;
         final String internalName;
+        final String since;
 
-        ClassRow(Snapshot snapshot, String internalName)
+        ClassRow(Snapshot snapshot, String internalName, String since)
         {
             this.snapshot = snapshot;
             this.internalName = internalName;
+            this.since = since;
         }
     }
 
@@ -499,7 +443,7 @@ public final class LocalHistoryPanel extends ThemedJPanel
             }
             else if (userObject instanceof ClassRow)
             {
-                setText(simpleName(((ClassRow) userObject).internalName));
+                setText(simpleName(((ClassRow) userObject).internalName) + ((ClassRow) userObject).since);
                 setIcon(null);
                 if (!selected)
                 {

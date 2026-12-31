@@ -1,12 +1,18 @@
 package com.tonic.ui.editor;
 
+import java.util.function.Predicate;
+import java.util.Collection;
 import com.tonic.ui.MainFrame;
 import com.tonic.ui.editor.resource.ResourceEditorTab;
 import com.tonic.model.ClassEntryModel;
+import com.tonic.model.CodePlace;
+import com.tonic.model.Comment;
 import com.tonic.model.FieldEntryModel;
 import com.tonic.model.MethodEntryModel;
+import com.tonic.model.ProjectChange;
 import com.tonic.model.ProjectModel;
 import com.tonic.model.ResourceEntryModel;
+import com.tonic.ui.file.ProjectLifecycle;
 import com.tonic.ui.layout.Stacks;
 import com.tonic.ui.layout.TabLook;
 import com.tonic.ui.layout.ViewHost;
@@ -15,23 +21,41 @@ import com.tonic.ui.layout.ViewSpec;
 import com.tonic.ui.layout.Views;
 import com.tonic.ui.theme.Icons;
 import com.tonic.ui.theme.RunnableOverlayIcon;
+import com.tonic.util.Settings;
+import lombok.Getter;
 
 import javax.swing.Icon;
 import javax.swing.JComponent;
 import javax.swing.JOptionPane;
 import java.awt.Component;
+import java.awt.KeyboardFocusManager;
 import java.awt.event.MouseEvent;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Collectors;
 
 /** The owner of the document tabs: classes, resources and plugin views, and which tab shows what. */
 public class EditorPanel
 {
 
+    private final MainFrame mainFrame;
+    private final SourceActions sourceActions;
     private final TabRegistry registry;
     private ProjectModel projectModel;
     private final WelcomeTab welcomeTab;
     private final TabContextMenu contextMenu;
 
     private ViewHost host;
+    private Component lastUsed;
+
+    @Getter
+    private ViewMode viewMode = ViewMode.SOURCE;
+    @Getter
+    private int fontSize = Settings.getInstance().getFontSize();
+    @Getter
+    private boolean wordWrap = Settings.getInstance().isWordWrapEnabled();
+    private boolean usageLensEnabled = Settings.getInstance().isUsageLensEnabled();
+    @Getter
     private boolean omitAnnotations = false;
 
     /**
@@ -42,7 +66,9 @@ public class EditorPanel
     public EditorPanel(MainFrame mainFrame)
     {
         registry = new TabRegistry();
-        contextMenu = new TabContextMenu(registry, this::closeTab, this::closeResourceTab, this::closeCustomView);
+        contextMenu = new TabContextMenu(registry, this::askToCloseTab, this::closeResourceTab, this::closeCustomView);
+        this.mainFrame = mainFrame;
+        this.sourceActions = new WindowSourceActions(mainFrame);
         welcomeTab = new WelcomeTab(mainFrame);
         registry.setWelcomeTab(welcomeTab);
     }
@@ -63,16 +89,77 @@ public class EditorPanel
             {
                 contextMenu.showFor(view, event);
             }
+
+            @Override
+            public void viewSelected(ViewId view)
+            {
+                host.bodyOf(view).ifPresent(EditorPanel.this::use);
+            }
+
+            @Override
+            public void headerPressed(ViewId view, boolean inFront)
+            {
+                host.bodyOf(view).ifPresent(EditorPanel.this::use);
+            }
         });
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addPropertyChangeListener("permanentFocusOwner", event -> useAround((Component) event.getNewValue()));
         value.open(new ViewSpec(Views.WELCOME, TabLook.of("Welcome", Icons.getIcon("home")).pinned(), ViewSpec.Kind.DOCUMENT, Stacks.DOCUMENTS, welcomeTab, () ->
         {
         }));
+    }
+
+    private void useAround(Component focused)
+    {
+        Component around = focused;
+        while (around != null && registry.classify(around) == TabRegistry.Kind.NONE)
+        {
+            around = around.getParent();
+        }
+        if (around != null)
+        {
+            use(around);
+        }
+    }
+
+    private void use(Component document)
+    {
+        if (document != lastUsed && registry.classify(document) != TabRegistry.Kind.NONE)
+        {
+            lastUsed = document;
+            showViewMode();
+        }
+    }
+
+    private void showViewMode()
+    {
+        EditorTab tab = getCurrentTab();
+        if (tab != null)
+        {
+            viewMode = tab.getViewMode();
+        }
+        mainFrame.showViewMode(viewMode);
     }
 
     private static Icon classIcon(ClassEntryModel classEntry)
     {
         final Icon icon = Icons.getIcon(classEntry.getIconKey());
         return classEntry.hasMainMethod() ? new RunnableOverlayIcon(icon) : icon;
+    }
+
+    /**
+     * Brings a class's tab forward as it is, or opens one in the view mode of the tab in use.
+     *
+     * @param classEntry the class
+     */
+    public void openClass(ClassEntryModel classEntry)
+    {
+        EditorTab existingTab = registry.getClassTab(classEntry);
+        if (existingTab != null)
+        {
+            select(existingTab);
+            return;
+        }
+        openClass(classEntry, viewMode);
     }
 
     /**
@@ -85,24 +172,49 @@ public class EditorPanel
     {
         String key = classEntry.getClassName();
 
-        EditorTab existingTab = registry.getClassTab(key);
+        EditorTab existingTab = registry.getClassTab(classEntry);
         if (existingTab != null)
         {
-            host.select(ViewId.forClass(key));
+            select(existingTab);
             existingTab.setViewMode(viewMode);
             return;
         }
 
-        EditorTab tab = new EditorTab(classEntry);
-        tab.setViewMode(viewMode);
+        EditorTab tab = new EditorTab(classEntry, sourceActions);
+        tab.setFontSize(fontSize);
+        tab.setWordWrap(wordWrap);
+        tab.setUsageLensEnabled(usageLensEnabled);
         tab.setOmitAnnotations(omitAnnotations);
         if (projectModel != null)
         {
             tab.setProjectModel(projectModel);
         }
+        tab.setViewMode(viewMode);
+        tab.setViewModeListener(this::showViewMode);
         registry.putClassTab(key, tab);
 
-        host.open(ViewSpec.document(ViewId.forClass(key), TabLook.of(tab.getTitle(), classIcon(classEntry)).withTooltip(tab.getTooltip()), tab).closedBy(() -> closeTab(tab)));
+        host.open(ViewSpec.document(freeViewFor(key), lookOf(tab), tab).closedBy(() -> askToCloseTab(tab)));
+    }
+
+    private static TabLook lookOf(EditorTab tab)
+    {
+        return TabLook.of(tab.getTitle(), classIcon(tab.getClassEntry())).withTooltip(tab.getTooltip());
+    }
+
+    private ViewId freeViewFor(String className)
+    {
+        ViewId view = ViewId.forClass(className);
+        for (int number = 2; host.isOpen(view); number++)
+        {
+            view = ViewId.forClass(className + "#" + number);
+        }
+        return view;
+    }
+
+    private void select(JComponent body)
+    {
+        host.viewOf(body).ifPresent(host::select);
+        use(body);
     }
 
     /**
@@ -117,18 +229,20 @@ public class EditorPanel
         ResourceEditorTab existingTab = registry.getResourceTab(key);
         if (existingTab != null)
         {
-            host.select(ViewId.forResource(key));
+            select(existingTab);
             return;
         }
 
         ResourceEditorTab tab = new ResourceEditorTab(resource);
+        tab.setFontSize(fontSize);
+        tab.setWordWrap(wordWrap);
         registry.putResourceTab(key, tab);
 
         host.open(ViewSpec.document(ViewId.forResource(key), TabLook.of(tab.getTitle(), Icons.getIcon(resource.getIconKey())).withTooltip(tab.getTooltip()), tab).closedBy(() -> closeResourceTab(tab)));
     }
 
     /**
-     * Closes a resource tab, showing Welcome when no class or resource tab is left.
+     * Closes a resource tab, showing Welcome when no tab is left.
      *
      * @param tab the tab
      */
@@ -141,7 +255,7 @@ public class EditorPanel
         }
         registry.removeResourceTab(path);
         close(ViewId.forResource(path));
-        if (registry.noClassOrResourceTabs())
+        if (registry.isEmpty())
         {
             showWelcomeTab();
         }
@@ -157,44 +271,19 @@ public class EditorPanel
      */
     public void openCustomView(String id, String title, Icon icon, JComponent view)
     {
-        openCustomView(id, title, icon, view, null);
-    }
-
-    /**
-     * Opens a plugin's document tab with an action to run when it closes, or brings it forward where it is already open.
-     *
-     * @param id the plugin's id for the view
-     * @param title the tab's title
-     * @param icon the tab's icon, or null
-     * @param view the panel
-     * @param onClose run when the tab closes by any route, or null
-     */
-    public void openCustomView(String id, String title, Icon icon, JComponent view, Runnable onClose)
-    {
         JComponent existing = registry.getCustomView(id);
         if (existing != null)
         {
-            host.select(ViewId.custom(id));
+            select(existing);
             return;
         }
 
-        registry.putCustomView(id, view, onClose);
+        registry.putCustomView(id, view);
         host.open(ViewSpec.document(ViewId.custom(id), TabLook.of(title, icon).withTooltip(title), view).closedBy(() -> closeCustomView(id)));
     }
 
     /**
-     * Tells whether a plugin's document tab is open.
-     *
-     * @param id the plugin's id for the view
-     * @return true while a tab with that id is open
-     */
-    public boolean hasCustomView(String id)
-    {
-        return registry.getCustomView(id) != null;
-    }
-
-    /**
-     * Closes a plugin's document tab and runs its close action; an id that is not open is ignored.
+     * Closes a plugin's document tab; an id that is not open is ignored.
      *
      * @param id the plugin's id for the view
      */
@@ -205,33 +294,45 @@ public class EditorPanel
         {
             return;
         }
-        Runnable onClose = registry.removeCustomView(id);
+        registry.removeCustomView(id);
         close(ViewId.custom(id));
         if (registry.isEmpty())
         {
             showWelcomeTab();
         }
-        if (onClose != null)
+    }
+
+    /** Closes the front class tab, asking first when source was typed in it and not compiled. */
+    public void askToCloseCurrentTab()
+    {
+        EditorTab tab = getCurrentTab();
+        if (tab != null)
         {
-            onClose.run();
+            askToCloseTab(tab);
+        }
+    }
+
+    private void askToCloseTab(EditorTab tab)
+    {
+        if (!tab.isDirty() || ProjectLifecycle.confirmsDiscarding(mainFrame, List.of(tab.getClassEntry().getSimpleName())))
+        {
+            closeTab(tab);
         }
     }
 
     /**
-     * Closes a class tab, showing Welcome when no class tab is left.
+     * Closes a class tab with anything typed in it, showing Welcome when no tab is left.
      *
      * @param tab the tab
      */
     public void closeTab(EditorTab tab)
     {
-        final String className = tab.getClassEntry().getClassName();
-        if (registry.getClassTab(className) == null)
+        if (!registry.removeClassTab(tab))
         {
             return;
         }
-        registry.removeClassTab(className);
-        close(ViewId.forClass(className));
-        if (registry.noClassTabs())
+        host.viewOf(tab).ifPresent(host::close);
+        if (registry.isEmpty())
         {
             showWelcomeTab();
         }
@@ -273,46 +374,75 @@ public class EditorPanel
         }
     }
 
-    /** Closes every document tab except Welcome, wherever each has been dragged. */
+    /** Closes every document tab except Welcome, wherever each has been dragged, with anything typed in them. */
     public void closeAllTabs()
     {
+        registry.classTabs().forEach(this::closeTab);
         contextMenu.closeAllTabs();
     }
 
     /**
-     * Closes every closable tab beside one, in the pane it is in.
+     * Names the classes with source that was typed in a tab and not compiled.
      *
-     * @param keepTab the tab body to keep
+     * @return their simple names, empty when there are none
      */
-    public void closeOtherTabs(Component keepTab)
+    public List<String> getUncompiledClasses()
     {
-        contextMenu.closeOtherTabs(keepTab);
+        return uncompiled(tab -> true);
     }
 
     /**
-     * Closes every closable tab to the left of one, in the pane it is in.
+     * Names those of some classes with source that was typed in a tab and not compiled.
      *
-     * @param referenceTab the tab body to count from
+     * @param classNames the internal names of the classes
+     * @return their simple names, empty when there are none
      */
-    public void closeTabsToLeft(Component referenceTab)
+    public List<String> getUncompiledClasses(Collection<String> classNames)
     {
-        contextMenu.closeTabsToLeft(referenceTab);
+        return uncompiled(tab -> classNames.contains(tab.getClassEntry().getClassName()));
+    }
+
+    private List<String> uncompiled(Predicate<EditorTab> which)
+    {
+        return registry.classTabs().stream().filter(EditorTab::isDirty).filter(which).map(tab -> tab.getClassEntry().getSimpleName()).sorted().collect(Collectors.toList());
     }
 
     /**
-     * Closes every closable tab to the right of one, in the pane it is in.
+     * Follows a change of the project: closes the tabs of what is gone, gives renamed classes' tabs their new names and shows affected classes again.
      *
-     * @param referenceTab the tab body to count from
+     * @param change what was changed
      */
-    public void closeTabsToRight(Component referenceTab)
+    public void showChange(ProjectChange change)
     {
-        contextMenu.closeTabsToRight(referenceTab);
+        change.getRemovedClasses().forEach(this::closeTabForClass);
+        registry.classesRenamed(change.getRenames().getClasses());
+        change.getRemovedResources().forEach(this::closeTabForResource);
+        change.getAddedResources().forEach(this::replaceTabForResource);
+        for (EditorTab tab : registry.classTabs())
+        {
+            if (change.affects(tab.getClassEntry().getClassName()))
+            {
+                tab.showChange();
+                host.viewOf(tab).ifPresent(view -> host.relook(view, lookOf(tab)));
+            }
+        }
+    }
+
+    private void replaceTabForResource(String path)
+    {
+        ResourceEditorTab shown = registry.getResourceTab(path);
+        ResourceEntryModel now = projectModel.getResource(path);
+        if (shown != null && now != null && shown.getResource() != now)
+        {
+            closeResourceTab(shown);
+            openResource(now);
+        }
     }
 
     /**
-     * Finds the class tab in front of the documents stack.
+     * Finds the class tab last used, wherever it has been dragged, as long as it is still in front of its pane.
      *
-     * @return the tab, or null where the front tab is not a class or nothing is open
+     * @return the tab, or null where the document last used is not a class or nothing is open
      */
     public EditorTab getCurrentTab()
     {
@@ -320,10 +450,18 @@ public class EditorPanel
         {
             return null;
         }
-        final Component selected = host.frontOf(Stacks.DOCUMENTS)
-                .flatMap(host::bodyOf)
-                .orElse(null);
-        return selected instanceof EditorTab ? (EditorTab) selected : null;
+        Component current = isInFront(lastUsed) ? lastUsed : host.frontOf(Stacks.DOCUMENTS).flatMap(host::bodyOf).orElse(null);
+        return current instanceof EditorTab ? (EditorTab) current : null;
+    }
+
+    private boolean isInFront(Component document)
+    {
+        if (!(document instanceof JComponent))
+        {
+            return false;
+        }
+        Optional<ViewId> view = host.viewOf((JComponent) document);
+        return view.isPresent() && view.equals(view.flatMap(host::stackOf).flatMap(host::frontOf));
     }
 
     /**
@@ -338,31 +476,29 @@ public class EditorPanel
     }
 
     /**
-     * Switches every open class tab to a view mode.
+     * Switches the class tab in use to a view mode, which is also the one classes opened next start in.
      *
      * @param mode the view mode
      */
     public void setViewMode(ViewMode mode)
     {
-        for (EditorTab tab : registry.classTabs())
+        viewMode = mode;
+        EditorTab tab = getCurrentTab();
+        if (tab != null)
         {
             tab.setViewMode(mode);
         }
+        mainFrame.showViewMode(mode);
     }
 
-    /**
-     * Finds the view mode of the front class tab.
-     *
-     * @return its view mode, or SOURCE where no class tab is in front
-     */
-    public ViewMode getViewMode()
+    /** Switches every tab that shows the attached JVM back to source, for use once it is detached. */
+    public void leaveLiveViews()
     {
-        EditorTab current = getCurrentTab();
-        if (current != null)
+        if (viewMode.isLive())
         {
-            return current.getViewMode();
+            setViewMode(ViewMode.SOURCE);
         }
-        return ViewMode.SOURCE;
+        registry.classTabs().stream().filter(tab -> tab.getViewMode().isLive()).forEach(tab -> tab.setViewMode(ViewMode.SOURCE));
     }
 
     /**
@@ -380,25 +516,16 @@ public class EditorPanel
     }
 
     /**
-     * Turns usage-count lenses on or off in every open class tab.
+     * Turns usage-count lenses on or off, in open tabs and tabs opened later.
      *
      * @param enabled true to show the lenses
      */
     public void setUsageLensEnabled(boolean enabled)
     {
+        this.usageLensEnabled = enabled;
         for (EditorTab tab : registry.classTabs())
         {
             tab.setUsageLensEnabled(enabled);
-        }
-    }
-
-    /** Reloads the showing view of the front class tab. */
-    public void refreshCurrentTab()
-    {
-        EditorTab tab = getCurrentTab();
-        if (tab != null)
-        {
-            tab.reloadCurrentView();
         }
     }
 
@@ -408,15 +535,6 @@ public class EditorPanel
         for (EditorTab tab : registry.classTabs())
         {
             tab.reload();
-        }
-    }
-
-    /** Redraws the breakpoint gutters of every open class tab. */
-    public void refreshBreakpointGutters()
-    {
-        for (EditorTab tab : registry.classTabs())
-        {
-            tab.refreshBreakpointGutters();
         }
     }
 
@@ -511,6 +629,20 @@ public class EditorPanel
     }
 
     /**
+     * Shows the line a comment is on in the source of the class tab in front.
+     *
+     * @param comment a comment on that class
+     */
+    public void showComment(Comment comment)
+    {
+        EditorTab tab = getCurrentTab();
+        if (tab != null && comment.getLineNumber() > 0)
+        {
+            tab.showComment(comment);
+        }
+    }
+
+    /**
      * Moves the front class tab to a line and highlights it; lines below 1 are ignored.
      *
      * @param line the line number, from 1
@@ -525,29 +657,27 @@ public class EditorPanel
     }
 
     /**
-     * Sets the font size of every open class tab.
+     * Sets the font size of open tabs and tabs opened later.
      *
      * @param size the font size in points
      */
     public void setFontSize(int size)
     {
-        for (EditorTab tab : registry.classTabs())
-        {
-            tab.setFontSize(size);
-        }
+        this.fontSize = size;
+        registry.classTabs().forEach(tab -> tab.setFontSize(size));
+        registry.resourceTabs().forEach(tab -> tab.setFontSize(size));
     }
 
     /**
-     * Turns word wrap on or off in every open class tab.
+     * Turns word wrap on or off, in open tabs and tabs opened later.
      *
      * @param enabled true to wrap
      */
     public void setWordWrap(boolean enabled)
     {
-        for (EditorTab tab : registry.classTabs())
-        {
-            tab.setWordWrap(enabled);
-        }
+        this.wordWrap = enabled;
+        registry.classTabs().forEach(tab -> tab.setWordWrap(enabled));
+        registry.resourceTabs().forEach(tab -> tab.setWordWrap(enabled));
     }
 
     /**
@@ -582,7 +712,7 @@ public class EditorPanel
     {
         if (host != null)
         {
-            host.select(Views.WELCOME);
+            select(welcomeTab);
         }
     }
 
@@ -599,12 +729,29 @@ public class EditorPanel
     {
         openClass(classEntry, ViewMode.BYTECODE);
 
-        EditorTab tab = registry.getClassTab(classEntry.getClassName());
+        EditorTab tab = registry.getClassTab(classEntry);
         if (tab != null)
         {
             return tab.navigateToPC(methodName, methodDesc, pc);
         }
         return false;
+    }
+
+    /**
+     * Shows an instruction in a tab that shows its class, or in a new one. A tab keeps its view, and the keyboard stays where it is.
+     *
+     * @param classEntry the class that has the instruction
+     * @param place the instruction
+     */
+    public void showPlace(ClassEntryModel classEntry, CodePlace place)
+    {
+        EditorTab front = getCurrentTab();
+        if (front == null || !front.shows(classEntry.getClassName()))
+        {
+            openClass(classEntry);
+            front = registry.getClassTab(classEntry);
+        }
+        front.showPlace(place);
     }
 
     /**
@@ -621,7 +768,7 @@ public class EditorPanel
     {
         openClass(classEntry, ViewMode.SOURCE);
 
-        EditorTab tab = registry.getClassTab(classEntry.getClassName());
+        EditorTab tab = registry.getClassTab(classEntry);
         if (tab != null)
         {
             return tab.navigateToSourceOffset(methodName, methodDesc, pc, selectToken);
@@ -630,7 +777,7 @@ public class EditorPanel
     }
 
     /**
-     * Opens a class and scrolls to a method.
+     * Opens a class in a view mode and scrolls to a method.
      *
      * @param classEntry the class containing the method
      * @param methodName the method's name
@@ -641,23 +788,20 @@ public class EditorPanel
     public boolean navigateToMethod(ClassEntryModel classEntry, String methodName, String methodDesc, ViewMode viewMode)
     {
         openClass(classEntry, viewMode);
-
-        EditorTab tab = registry.getClassTab(classEntry.getClassName());
-        if (tab != null)
-        {
-            return tab.navigateToMethod(methodName, methodDesc);
-        }
-        return false;
+        return registry.getClassTab(classEntry).navigateToMethod(methodName, methodDesc);
     }
 
     /**
-     * Finds the open tab of a class.
+     * Opens a class, or brings its tab forward as it is, and scrolls to a method.
      *
-     * @param className the class's name
-     * @return its tab, or null where it is not open
+     * @param classEntry the class containing the method
+     * @param methodName the method's name
+     * @param methodDesc the method's descriptor, or null to match by name
+     * @return true where the method was found
      */
-    public EditorTab getTab(String className)
+    public boolean navigateToMethod(ClassEntryModel classEntry, String methodName, String methodDesc)
     {
-        return registry.getClassTab(className);
+        openClass(classEntry);
+        return registry.getClassTab(classEntry).navigateToMethod(methodName, methodDesc);
     }
 }

@@ -2,12 +2,9 @@ package com.tonic.ui.editor.resource;
 
 import com.tonic.model.ResourceEntryModel;
 import com.tonic.ui.editor.view.AbstractTextView;
-import com.tonic.ui.theme.JStudioTheme;
-import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import com.tonic.ui.editor.view.TextDocuments;
 import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
-import org.fife.ui.rtextarea.RTextScrollPane;
 
-import javax.swing.BorderFactory;
 import java.awt.BorderLayout;
 import java.nio.charset.StandardCharsets;
 
@@ -18,38 +15,29 @@ public class TextResourceView extends AbstractTextView
     private final ResourceEntryModel resource;
 
     /**
-     * Creates the view and loads the resource's text.
+     * Creates the view; the text is decoded on refresh.
      *
      * @param resource the resource to show
      */
     public TextResourceView(ResourceEntryModel resource)
     {
+        super(detectSyntaxStyle(resource.getName()));
         this.resource = resource;
-
-        textArea = new RSyntaxTextArea();
-        textArea.setEditable(false);
-        textArea.setCodeFoldingEnabled(true);
-        textArea.setAntiAliasingEnabled(true);
-        textArea.setFont(JStudioTheme.getCodeFont(12));
-        textArea.setSyntaxEditingStyle(detectSyntaxStyle(resource.getName()));
-
-        scrollPane = new RTextScrollPane(textArea);
-        scrollPane.setLineNumbersEnabled(true);
-        scrollPane.setBorder(null);
-
-        add(scrollPane, BorderLayout.CENTER);
-
-        loadContent();
+        add(loadingOverlay.over(scrollPane), BorderLayout.CENTER);
     }
 
-    private void loadContent()
+    @Override
+    protected void startLoading()
     {
-        String content = new String(resource.getData(), StandardCharsets.UTF_8);
-        textArea.setText(content);
-        textArea.setCaretPosition(0);
+        String style = textArea.getSyntaxEditingStyle();
+        load("Reading the resource...", load ->
+        {
+            String text = new String(resource.getData(), StandardCharsets.UTF_8);
+            return TextDocuments.create(TextDocuments.breakLongLines(text), style);
+        }, this::showDocument);
     }
 
-    private String detectSyntaxStyle(String fileName)
+    private static String detectSyntaxStyle(String fileName)
     {
         String lower = fileName.toLowerCase();
         if (lower.endsWith(".xml") || lower.endsWith(".xsd") || lower.endsWith(".xsl"))
@@ -93,21 +81,5 @@ public class TextResourceView extends AbstractTextView
             return SyntaxConstants.SYNTAX_STYLE_SQL;
         }
         return SyntaxConstants.SYNTAX_STYLE_NONE;
-    }
-
-    @Override
-    protected void applyChildThemes()
-    {
-        setBackground(JStudioTheme.getBgTertiary());
-        textArea.setBackground(JStudioTheme.getBgTertiary());
-        textArea.setForeground(JStudioTheme.getTextPrimary());
-        textArea.setCaretColor(JStudioTheme.getTextPrimary());
-        textArea.setCurrentLineHighlightColor(JStudioTheme.getBgSecondary());
-        textArea.setSelectionColor(JStudioTheme.getSelection());
-
-        scrollPane.getGutter().setBackground(JStudioTheme.getBgSecondary());
-        scrollPane.getGutter().setLineNumberColor(JStudioTheme.getTextSecondary());
-        scrollPane.getGutter().setBorderColor(JStudioTheme.getBorder());
-        scrollPane.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 0, JStudioTheme.getBorder()));
     }
 }

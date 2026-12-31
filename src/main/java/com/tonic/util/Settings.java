@@ -1,5 +1,6 @@
 package com.tonic.util;
 
+import java.awt.Rectangle;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -10,28 +11,24 @@ import java.util.stream.Collectors;
 public class Settings
 {
 
+    /** The most calls of a traced method that can be asked for in a second. */
+    public static final int MOST_TRACED_CALLS_PER_SECOND = 20_000;
+
     private static final String PREF_WINDOW_X = "window.x";
     private static final String PREF_WINDOW_Y = "window.y";
     private static final String PREF_WINDOW_WIDTH = "window.width";
     private static final String PREF_WINDOW_HEIGHT = "window.height";
     private static final String PREF_WINDOW_MAXIMIZED = "window.maximized";
 
-    private static final String PREF_NAV_WIDTH = "divider.navigator";
-    private static final String PREF_PROPS_WIDTH = "divider.properties";
-    private static final String PREF_CONSOLE_HEIGHT = "divider.console";
-
     private static final String PREF_FONT_SIZE = "editor.fontSize";
     private static final String PREF_FONT_FAMILY = "editor.fontFamily";
     private static final String PREF_WORD_WRAP = "editor.wordWrap";
     private static final String PREF_USAGE_LENS = "editor.usageLens";
-    private static final String PREF_LIVE_AGENT_PATH = "live.agentPath";
     private static final String PREF_LAST_DIR = "file.lastDirectory";
 
-    private static final String PREF_RESTORE_SESSION = "session.restore";
-    private static final String PREF_LAST_PROJECT = "session.lastProject";
     private static final String PREF_THEME = "appearance.theme";
-    private static final String PREF_LOAD_JDK_CLASSES = "classpool.loadJdk";
     private static final String PREF_DEBUG_SUSPEND_ALL = "debug.suspendAll";
+    private static final String PREF_TRACED_CALLS = "trace.callsPerSecond";
 
     private static final String PREF_UPDATE_CHECK = "update.checkOnStartup";
     private static final String PREF_UPDATE_SKIPPED = "update.skippedVersion";
@@ -46,6 +43,11 @@ public class Settings
     private static final String PREF_RUN_JDK = "run.jdkHome";
 
     private static final String PREF_PLUGINS_DISABLED = "plugins.disabled";
+
+    private static final String PREF_VM_CALL_DEPTH = "vm.callDepth";
+    private static final String PREF_VM_INSTRUCTIONS = "vm.instructions";
+    private static final int DEFAULT_VM_CALL_DEPTH = 1000;
+    private static final long DEFAULT_VM_INSTRUCTIONS = 10_000_000;
 
     private static Settings instance;
     private final Preferences prefs;
@@ -70,83 +72,30 @@ public class Settings
     }
 
     /**
-     * Reads the saved window x position.
+     * Reads where the window was when it was last closed unmaximized.
      *
-     * @return the window x position, or -1 if none is saved
+     * @return its bounds, or null if none are saved
      */
-    public int getWindowX()
+    public Rectangle getWindowBounds()
     {
-        return prefs.getInt(PREF_WINDOW_X, -1);
+        if (prefs.get(PREF_WINDOW_X, null) == null || prefs.get(PREF_WINDOW_Y, null) == null)
+        {
+            return null;
+        }
+        return new Rectangle(prefs.getInt(PREF_WINDOW_X, 0), prefs.getInt(PREF_WINDOW_Y, 0), prefs.getInt(PREF_WINDOW_WIDTH, 0), prefs.getInt(PREF_WINDOW_HEIGHT, 0));
     }
 
     /**
-     * Saves the saved window x position.
+     * Saves where the window is while it is not maximized.
      *
-     * @param x the x position
+     * @param bounds its bounds
      */
-    public void setWindowX(int x)
+    public void setWindowBounds(Rectangle bounds)
     {
-        prefs.putInt(PREF_WINDOW_X, x);
-    }
-
-    /**
-     * Reads the saved window y position.
-     *
-     * @return the window y position, or -1 if none is saved
-     */
-    public int getWindowY()
-    {
-        return prefs.getInt(PREF_WINDOW_Y, -1);
-    }
-
-    /**
-     * Saves the saved window y position.
-     *
-     * @param y the y position
-     */
-    public void setWindowY(int y)
-    {
-        prefs.putInt(PREF_WINDOW_Y, y);
-    }
-
-    /**
-     * Reads the saved window width.
-     *
-     * @return the window width, 1400 by default
-     */
-    public int getWindowWidth()
-    {
-        return prefs.getInt(PREF_WINDOW_WIDTH, 1400);
-    }
-
-    /**
-     * Saves the saved window width.
-     *
-     * @param width the width
-     */
-    public void setWindowWidth(int width)
-    {
-        prefs.putInt(PREF_WINDOW_WIDTH, width);
-    }
-
-    /**
-     * Reads the saved window height.
-     *
-     * @return the window height, 900 by default
-     */
-    public int getWindowHeight()
-    {
-        return prefs.getInt(PREF_WINDOW_HEIGHT, 900);
-    }
-
-    /**
-     * Saves the saved window height.
-     *
-     * @param height the height
-     */
-    public void setWindowHeight(int height)
-    {
-        prefs.putInt(PREF_WINDOW_HEIGHT, height);
+        prefs.putInt(PREF_WINDOW_X, bounds.x);
+        prefs.putInt(PREF_WINDOW_Y, bounds.y);
+        prefs.putInt(PREF_WINDOW_WIDTH, bounds.width);
+        prefs.putInt(PREF_WINDOW_HEIGHT, bounds.height);
     }
 
     /**
@@ -167,66 +116,6 @@ public class Settings
     public void setWindowMaximized(boolean maximized)
     {
         prefs.putBoolean(PREF_WINDOW_MAXIMIZED, maximized);
-    }
-
-    /**
-     * Reads the saved navigator panel width.
-     *
-     * @return the navigator width, 250 by default
-     */
-    public int getNavigatorWidth()
-    {
-        return prefs.getInt(PREF_NAV_WIDTH, 250);
-    }
-
-    /**
-     * Saves the saved navigator panel width.
-     *
-     * @param width the width
-     */
-    public void setNavigatorWidth(int width)
-    {
-        prefs.putInt(PREF_NAV_WIDTH, width);
-    }
-
-    /**
-     * Reads the saved properties panel width.
-     *
-     * @return the properties panel width, 300 by default
-     */
-    public int getPropertiesWidth()
-    {
-        return prefs.getInt(PREF_PROPS_WIDTH, 300);
-    }
-
-    /**
-     * Saves the saved properties panel width.
-     *
-     * @param width the width
-     */
-    public void setPropertiesWidth(int width)
-    {
-        prefs.putInt(PREF_PROPS_WIDTH, width);
-    }
-
-    /**
-     * Reads the saved console panel height.
-     *
-     * @return the console height, 150 by default
-     */
-    public int getConsoleHeight()
-    {
-        return prefs.getInt(PREF_CONSOLE_HEIGHT, 150);
-    }
-
-    /**
-     * Saves the saved console panel height.
-     *
-     * @param height the height
-     */
-    public void setConsoleHeight(int height)
-    {
-        prefs.putInt(PREF_CONSOLE_HEIGHT, height);
     }
 
     /**
@@ -307,26 +196,6 @@ public class Settings
     public void setUsageLensEnabled(boolean enabled)
     {
         prefs.putBoolean(PREF_USAGE_LENS, enabled);
-    }
-
-    /**
-     * Reads the live agent jar path.
-     *
-     * @return the agent path, or empty if unset
-     */
-    public String getLiveAgentPath()
-    {
-        return prefs.get(PREF_LIVE_AGENT_PATH, "");
-    }
-
-    /**
-     * Saves the live agent jar path.
-     *
-     * @param path the path, or null to clear it
-     */
-    public void setLiveAgentPath(String path)
-    {
-        prefs.put(PREF_LIVE_AGENT_PATH, path != null ? path : "");
     }
 
     /**
@@ -518,47 +387,6 @@ public class Settings
     }
 
     /**
-     * Reads whether the last project reopens on startup.
-     *
-     * @return whether session restore is on, false by default
-     */
-    public boolean isRestoreSessionEnabled()
-    {
-        return prefs.getBoolean(PREF_RESTORE_SESSION, false);
-    }
-
-    /**
-     * Saves whether the last project reopens on startup.
-     *
-     * @param enabled whether to restore
-     */
-    public void setRestoreSessionEnabled(boolean enabled)
-    {
-        prefs.putBoolean(PREF_RESTORE_SESSION, enabled);
-    }
-
-    /**
-     * Reads the last opened project.
-     *
-     * @return the project path, or null when none is saved
-     */
-    public String getLastProject()
-    {
-        String path = prefs.get(PREF_LAST_PROJECT, null);
-        return path == null || path.isEmpty() ? null : path;
-    }
-
-    /**
-     * Saves the last opened project.
-     *
-     * @param path the path, or null to clear it
-     */
-    public void setLastProject(String path)
-    {
-        putOrRemove(PREF_LAST_PROJECT, path);
-    }
-
-    /**
      * Reads the UI theme name.
      *
      * @return the theme name, jstudio-dark by default
@@ -591,58 +419,6 @@ public class Settings
     }
 
     /**
-     * Saves the window bounds and maximized state.
-     *
-     * @param x the x position
-     * @param y the y position
-     * @param width the width
-     * @param height the height
-     * @param maximized whether the window is maximized
-     */
-    public void saveWindowBounds(int x, int y, int width, int height, boolean maximized)
-    {
-        setWindowX(x);
-        setWindowY(y);
-        setWindowWidth(width);
-        setWindowHeight(height);
-        setWindowMaximized(maximized);
-    }
-
-    /**
-     * Saves the main window's divider positions.
-     *
-     * @param navWidth the navigator width
-     * @param propsWidth the properties panel width
-     * @param consoleHeight the console height
-     */
-    public void saveDividerPositions(int navWidth, int propsWidth, int consoleHeight)
-    {
-        setNavigatorWidth(navWidth);
-        setPropertiesWidth(propsWidth);
-        setConsoleHeight(consoleHeight);
-    }
-
-    /**
-     * Reads whether JDK classes are loaded into the class pool.
-     *
-     * @return whether JDK classes load, true by default
-     */
-    public boolean isLoadJdkClassesEnabled()
-    {
-        return prefs.getBoolean(PREF_LOAD_JDK_CLASSES, true);
-    }
-
-    /**
-     * Saves whether JDK classes are loaded into the class pool.
-     *
-     * @param enabled whether to load them
-     */
-    public void setLoadJdkClassesEnabled(boolean enabled)
-    {
-        prefs.putBoolean(PREF_LOAD_JDK_CLASSES, enabled);
-    }
-
-    /**
      * Reads whether a breakpoint suspends all threads rather than one.
      *
      * @return whether all threads suspend, true by default
@@ -660,6 +436,26 @@ public class Settings
     public void setDebuggerSuspendAll(boolean enabled)
     {
         prefs.putBoolean(PREF_DEBUG_SUSPEND_ALL, enabled);
+    }
+
+    /**
+     * Reads how many calls of traced methods are reported in a second.
+     *
+     * @return the most calls of each method, 100 by default
+     */
+    public int getTracedCallsPerSecond()
+    {
+        return Math.max(1, Math.min(MOST_TRACED_CALLS_PER_SECOND, prefs.getInt(PREF_TRACED_CALLS, 100)));
+    }
+
+    /**
+     * Saves how many calls of traced methods are reported in a second.
+     *
+     * @param most the most calls of each method
+     */
+    public void setTracedCallsPerSecond(int most)
+    {
+        prefs.putInt(PREF_TRACED_CALLS, most);
     }
 
     /**
@@ -700,5 +496,45 @@ public class Settings
     public void setSkippedVersion(String version)
     {
         prefs.put(PREF_UPDATE_SKIPPED, version != null ? version : "");
+    }
+
+    /**
+     * Reads how deep calls may nest in the bytecode VM.
+     *
+     * @return the most activations, 1000 unless it was changed
+     */
+    public int getVmCallDepth()
+    {
+        return prefs.getInt(PREF_VM_CALL_DEPTH, DEFAULT_VM_CALL_DEPTH);
+    }
+
+    /**
+     * Saves how deep calls may nest in the bytecode VM.
+     *
+     * @param callDepth the most activations
+     */
+    public void setVmCallDepth(int callDepth)
+    {
+        prefs.putInt(PREF_VM_CALL_DEPTH, callDepth);
+    }
+
+    /**
+     * Reads how many instructions one run in the bytecode VM may take.
+     *
+     * @return the most instructions, ten million unless it was changed
+     */
+    public long getVmInstructions()
+    {
+        return prefs.getLong(PREF_VM_INSTRUCTIONS, DEFAULT_VM_INSTRUCTIONS);
+    }
+
+    /**
+     * Saves how many instructions one run in the bytecode VM may take.
+     *
+     * @param instructions the most instructions
+     */
+    public void setVmInstructions(long instructions)
+    {
+        prefs.putLong(PREF_VM_INSTRUCTIONS, instructions);
     }
 }

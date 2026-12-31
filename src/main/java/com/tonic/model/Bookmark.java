@@ -1,32 +1,31 @@
 package com.tonic.model;
 
+import com.google.gson.annotations.SerializedName;
 import lombok.Getter;
 import lombok.Setter;
 
 import java.util.UUID;
 
-/** A user bookmark on a class, member or line, optionally bound to one of the ten quick slots. */
+/** A user's bookmark on a class, which may have one of ten quick slots. */
 @Getter
 @Setter
 public class Bookmark
 {
 
     public static final int NO_SLOT = -1;
+    public static final int SLOTS = 10;
 
     private String id;
     private String name;
+    @SerializedName("class")
     private String className;
-    private String memberName;
-    private int lineNumber;
     private int slot;
     private long timestamp;
-    private String notes;
 
     /** Creates an unnamed, unslotted bookmark with a fresh id and the current time. */
     public Bookmark()
     {
         this.id = UUID.randomUUID().toString();
-        this.lineNumber = -1;
         this.slot = NO_SLOT;
         this.timestamp = System.currentTimeMillis();
     }
@@ -51,32 +50,13 @@ public class Bookmark
      */
     public boolean hasSlot()
     {
-        return slot >= 0 && slot <= 9;
-    }
-
-    /**
-     * Builds the location key: the class, empty when unset, then #member and :line when set.
-     *
-     * @return the location key
-     */
-    public String getLocationKey()
-    {
-        StringBuilder key = new StringBuilder(className != null ? className : "");
-        if (memberName != null && !memberName.isEmpty())
-        {
-            key.append("#").append(memberName);
-        }
-        if (lineNumber >= 0)
-        {
-            key.append(":").append(lineNumber);
-        }
-        return key.toString();
+        return slot >= 0 && slot < SLOTS;
     }
 
     /**
      * The name shown in lists.
      *
-     * @return the user's label, or else the simple class name, empty when unset, with #member when a member is set
+     * @return the user's label, or else the simple class name, empty when unset
      */
     public String getDisplayName()
     {
@@ -84,12 +64,7 @@ public class Bookmark
         {
             return name;
         }
-        String simple = className != null ? className.substring(className.lastIndexOf('/') + 1) : "";
-        if (memberName != null && !memberName.isEmpty())
-        {
-            return simple + "#" + memberName;
-        }
-        return simple;
+        return className == null ? "" : className.substring(className.lastIndexOf('/') + 1);
     }
 
     @Override

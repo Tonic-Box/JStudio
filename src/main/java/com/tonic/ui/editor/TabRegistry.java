@@ -1,5 +1,6 @@
 package com.tonic.ui.editor;
 
+import com.tonic.model.ClassEntryModel;
 import com.tonic.ui.editor.resource.ResourceEditorTab;
 
 import javax.swing.JComponent;
@@ -18,7 +19,6 @@ final class TabRegistry
     private final Map<String, EditorTab> openTabs = new HashMap<>();
     private final Map<String, ResourceEditorTab> openResourceTabs = new HashMap<>();
     private final Map<String, JComponent> customViews = new HashMap<>();
-    private final Map<String, Runnable> customViewCloseHooks = new HashMap<>();
     private Component welcomeTab;
 
     void setWelcomeTab(Component welcomeTab)
@@ -31,19 +31,43 @@ final class TabRegistry
         return openTabs.get(className);
     }
 
+    EditorTab getClassTab(ClassEntryModel entry)
+    {
+        return openTabs.values().stream().filter(tab -> tab.getClassEntry() == entry).findFirst().orElseGet(() -> openTabs.get(entry.getClassName()));
+    }
+
     void putClassTab(String className, EditorTab tab)
     {
         openTabs.put(className, tab);
     }
 
-    void removeClassTab(String className)
+    boolean removeClassTab(EditorTab tab)
     {
-        openTabs.remove(className);
+        return openTabs.values().remove(tab);
     }
 
-    Iterable<EditorTab> classTabs()
+    void classesRenamed(Map<String, String> oldToNewNames)
     {
-        return openTabs.values();
+        Map<String, EditorTab> renamed = new HashMap<>();
+        oldToNewNames.forEach((oldName, newName) ->
+        {
+            EditorTab tab = openTabs.remove(oldName);
+            if (tab != null)
+            {
+                renamed.put(newName, tab);
+            }
+        });
+        openTabs.putAll(renamed);
+    }
+
+    List<EditorTab> classTabs()
+    {
+        return new ArrayList<>(openTabs.values());
+    }
+
+    List<ResourceEditorTab> resourceTabs()
+    {
+        return new ArrayList<>(openResourceTabs.values());
     }
 
     ResourceEditorTab getResourceTab(String path)
@@ -66,44 +90,19 @@ final class TabRegistry
         return customViews.get(id);
     }
 
-    void putCustomView(String id, JComponent view, Runnable onClose)
+    void putCustomView(String id, JComponent view)
     {
         customViews.put(id, view);
-        if (onClose != null)
-        {
-            customViewCloseHooks.put(id, onClose);
-        }
     }
 
-    Runnable removeCustomView(String id)
+    void removeCustomView(String id)
     {
         customViews.remove(id);
-        return customViewCloseHooks.remove(id);
     }
 
     boolean isEmpty()
     {
         return openTabs.isEmpty() && openResourceTabs.isEmpty() && customViews.isEmpty();
-    }
-
-    boolean noClassOrResourceTabs()
-    {
-        return openTabs.isEmpty() && openResourceTabs.isEmpty();
-    }
-
-    boolean noClassTabs()
-    {
-        return openTabs.isEmpty();
-    }
-
-    List<Runnable> clearAll()
-    {
-        openTabs.clear();
-        openResourceTabs.clear();
-        List<Runnable> hooks = new ArrayList<>(customViewCloseHooks.values());
-        customViewCloseHooks.clear();
-        customViews.clear();
-        return hooks;
     }
 
     List<Component> bodies()

@@ -1,6 +1,8 @@
 package com.tonic.live.protocol;
 
-/** Wire-protocol constants shared by the JStudio Live agent and its client; framing is described in docs/live.md. */
+import java.util.Arrays;
+
+/** The messages between JStudio and its agent. Each body is written and read by the type it is named after, or in the order given here; an empty request is not mentioned. */
 public final class LiveProtocol
 {
 
@@ -8,91 +10,106 @@ public final class LiveProtocol
     {
     }
 
-    /** Response: u32 version, u32 capability bits, u32 class count. */
+    /** What both sides must agree on; raised with every change to a message. */
+    public static final int VERSION = 2;
+
+    /** The environment variable that hands the access token to an agent named on the command line, which others can read. */
+    public static final String TOKEN_VARIABLE = "JSTUDIO_LIVE_TOKEN";
+
+    /** The first message of each side: the agent sends its AgentInfo, JStudio answers with its half of the access token as a string. */
     public static final int MSG_HELLO = 0x01;
 
-    /** Response: u32 count, then per class a string name and u16 access flags. */
+    /** Reply: a list of LoadedClass. */
     public static final int MSG_LIST_CLASSES = 0x02;
 
-    /** Request: string name. Response: u32 length, then the class bytes. */
-    public static final int MSG_GET_CLASS_BYTES = 0x03;
+    /** Request: a list of internal names. Reply: a list of ClassBytes for the first of them, at least one, as many as fit into a message. */
+    public static final int MSG_GET_CLASSES = 0x03;
 
-    /** Response: u32 count, then per thread a u64 id, string name and u32 state. */
-    public static final int MSG_GET_THREADS = 0x04;
+    /** Request: string internal name, bytes class file. Reply: nothing. */
+    public static final int MSG_REDEFINE_CLASS = 0x04;
 
-    /** Request: string name, u32 length, class bytes. Response: u8 ok. */
-    public static final int MSG_REDEFINE_CLASS = 0x0B;
+    /** Request: bool on. Reply: nothing; while on, EVT_CLASS_LOADED is sent for each class that is loaded. */
+    public static final int MSG_SET_CAPTURE_LOADS = 0x05;
 
-    /** Request: u8 on. Response: u8 ok; while on, EVT_CLASS_LOADED is pushed for each load. */
-    public static final int MSG_SET_CAPTURE_LOADS = 0x0E;
+    /** Reply: a list of ContentionEdge, one for each blocked thread. */
+    public static final int MSG_GET_CONTENTION = 0x10;
 
-    /** Response: u32 count, then per blocked thread a u64 id, string thread name, string monitor class, u64 owner id and string owner name. */
-    public static final int MSG_GET_CONTENTION = 0x16;
+    /** Request: i32 most frames of each thread. Reply: a list of ThreadStack. */
+    public static final int MSG_GET_THREAD_STACKS = 0x11;
 
-    /** Request: empty. Response: string path of a HotSpot heap dump. */
-    public static final int MSG_HEAP_DUMP = 0x17;
+    /** Reply: a MetricsSnapshot. */
+    public static final int MSG_GET_METRICS = 0x12;
 
-    /** Request: string class. Response: u32 count, then per field a string name, string type descriptor, string value and u8 kind (STATIC_*). */
+    /** Request: string internal name. Reply: a list of StaticField. */
     public static final int MSG_GET_STATICS = 0x18;
 
-    /** Request: string class, string field, u8 is-null, string value. Response: string new value. */
+    /** Request: string internal name, string field, string type descriptor or empty, string value. Reply: string new value. */
     public static final int MSG_SET_STATIC = 0x19;
 
-    /** Request: string class. Response: u32 count, then per method a string name and string descriptor. */
+    /** Request: string internal name. Reply: a list of StaticMethod. */
     public static final int MSG_LIST_STATIC_METHODS = 0x1A;
 
-    /** Request: string class, string name, string descriptor, u32 argument count, then each argument as a string. Response: string result. */
+    /** Request: string internal name, string method, string descriptor, list of string arguments. Reply: a CodeResult. */
     public static final int MSG_INVOKE_STATIC = 0x1B;
 
-    /** Request: u32 max depth. Response: u32 count, then per thread a u64 id, string name, u32 state, u32 frame count and per frame a string class, string method, string file and i32 line. */
-    public static final int MSG_GET_THREAD_STACKS = 0x1C;
+    /** Request: list of ClassBytes with binary names, string binary name of the class to run, string internal name of the context class. Reply: a CodeResult. */
+    public static final int MSG_EVAL = 0x1C;
 
-    /** Request: empty. Response: a VM metrics snapshot, as read by MetricsSnapshot. */
-    public static final int MSG_GET_METRICS = 0x1D;
+    /** Request: i32 number of the MSG_EVAL or MSG_INVOKE_STATIC to interrupt. No reply of its own. */
+    public static final int MSG_CANCEL = 0x1D;
 
-    /** Request: u32 class count, then per class a string name, u32 length and bytes, then string main class and string context class. Response: string output. */
-    public static final int MSG_EVAL = 0x1E;
+    /** Request: string profile, i32 categories (JFR_CAT_*), i32 largest size in MB. Reply: nothing. */
+    public static final int MSG_JFR_START = 0x20;
 
-    /** Request: string profile, u32 category mask (JFR_CAT_*), u32 max size in MB. Response: u8 ok. */
-    public static final int MSG_JFR_START = 0x1F;
+    /** Reply: string path of the recording, which ends. */
+    public static final int MSG_JFR_STOP = 0x21;
 
-    /** Request: empty. Response: string path of the recording, which is stopped and cleared. */
-    public static final int MSG_JFR_STOP = 0x20;
+    /** Reply: string path of a copy of the recording, which goes on. */
+    public static final int MSG_JFR_SNAPSHOT = 0x22;
 
-    /** Request: empty. Response: string path of a dump of the recording, which keeps running. */
-    public static final int MSG_JFR_SNAPSHOT = 0x21;
-
-    /** Request: u8 value type, u8 scan kind, string value, string value2, string package filter, u32 max visited, u32 max matches, u32 limit, u8 user classes only, u8 use dropbox, u8 roots only. Response: a page. */
+    /** Request: a ScanQuery. Reply: a ScanPage. */
     public static final int MSG_SCAN_FIRST = 0x30;
 
-    /** Request: u8 comparator, string value, string value2, u32 offset, u32 limit. Response: a page. */
+    /** Request: i32 comparator, string value, string upper value, i32 page size. Reply: a ScanPage. */
     public static final int MSG_SCAN_NEXT = 0x31;
 
-    /** Request: u8 pinned only, u32 offset, u32 limit. Response: a page. */
+    /** Request: bool pinned only, i32 page size. Reply: a ScanPage. */
     public static final int MSG_SCAN_READ = 0x32;
 
-    /** Request: u64 id, u8 is-null, string value. Response: string new value. */
+    /** Request: i64 location, string value. Reply: string new value. */
     public static final int MSG_SCAN_WRITE = 0x33;
 
-    /** Request: u64 id, u8 on, string value. Response: u8 ok. */
+    /** Request: i64 location, bool on, string value when on. Reply: nothing. */
     public static final int MSG_SCAN_FREEZE = 0x34;
 
-    /** Request: u64 id, u8 on. Response: u8 ok. */
+    /** Request: i64 location, bool on. Reply: nothing. */
     public static final int MSG_SCAN_PIN = 0x35;
 
-    /** Request: empty. Response: u8 ok. */
+    /** Reply: nothing. */
     public static final int MSG_SCAN_CLEAR = 0x36;
 
-    /** Request: string class, u32 max instances, u32 max visited, u8 from dropbox. Response: u32 count, then per instance a u64 handle id and string label. */
-    public static final int MSG_LIST_INSTANCES = 0x37;
+    /** Request: string internal name, bool with subclasses, i32 most instances, i32 most objects to look at, bool from the dropbox. Reply: an InstancePage. */
+    public static final int MSG_LIST_INSTANCES = 0x38;
 
-    /** Request: u64 handle id. Response: u32 count, then per field a string name, string type descriptor, string display, u64 reference id and u8 editable. */
-    public static final int MSG_INSTANCE_FIELDS = 0x38;
+    /** Request: i64 handle, i32 first element, i32 most elements. Reply: a FieldPage. */
+    public static final int MSG_INSTANCE_FIELDS = 0x39;
 
-    /** Request: u64 handle id, string field, u8 is-null, string value. Response: string new value. */
-    public static final int MSG_SET_INSTANCE_FIELD = 0x39;
+    /** Request: i64 handle, string declaring class, string field or element, string type descriptor, string value. Reply: string new value. */
+    public static final int MSG_SET_INSTANCE_FIELD = 0x3A;
 
-    /** Response only: string message, answering the request in flight. */
+    /** Request: bytes of the class traced code calls, i32 most calls of each method to report in a second, list of ClassBytes with the code that is to run. Reply: list of ClassBytes with the reason for each class that goes on as it is. */
+    public static final int MSG_TRACE = 0x3C;
+
+    /** Request: list of string internal names, the classes that are to run untraced again. Reply: empty. */
+    public static final int MSG_UNTRACE = 0x3D;
+
+    /** Event: a ClassBytes for a class that is being loaded. */
+    public static final int EVT_CLASS_LOADED = 0x40;
+
+    /** Event: a TracedCalls. */
+    public static final int EVT_CALLS = 0x41;
+
+    /** A reply in place of the expected one: string message. */
     public static final int MSG_ERROR = 0x7F;
 
     public static final int SCAN_INT = 0;
@@ -107,6 +124,8 @@ public final class LiveProtocol
 
     /** Any numeric field; a match is recorded under its real type. */
     public static final int SCAN_NUMBER = 9;
+
+    private static final String[] SCAN_DESCRIPTORS = {"I", "J", "S", "B", "C", "F", "D", "Z", "Ljava/lang/String;"};
 
     public static final int SCANKIND_EXACT = 0;
     public static final int SCANKIND_GREATER = 1;
@@ -137,21 +156,14 @@ public final class LiveProtocol
     /** A primitive field, editable as parsed text. */
     public static final int STATIC_PRIMITIVE = 1;
 
-    /** A String field, editable as text or null. */
+    /** A String or boxed field, editable as parsed text or null. */
     public static final int STATIC_STRING = 2;
 
     /** An object field, which can only be set to null. */
     public static final int STATIC_REFERENCE = 3;
 
-    /** Event: string name, u32 length, class bytes, for a class captured as it loads. */
-    public static final int EVT_CLASS_LOADED = 0x43;
-
-    public static final int CAP_REDEFINE = 1;
-    public static final int CAP_RETRANSFORM = 1 << 1;
-    public static final int CAP_BYTECODES = 1 << 2;
-
     /** The agent can drive Flight Recorder through the MSG_JFR_* messages. */
-    public static final int CAP_JFR = 1 << 3;
+    public static final int CAP_JFR = 1;
 
     /** Execution sampling. */
     public static final int JFR_CAT_CPU = 1;
@@ -164,4 +176,26 @@ public final class LiveProtocol
 
     /** Thrown exceptions and errors. */
     public static final int JFR_CAT_EXCEPTIONS = 1 << 3;
+
+    /**
+     * Names the type of value a scan looks for.
+     *
+     * @param scanType one of the SCAN_ constants
+     * @return the type's descriptor, or null for SCAN_NUMBER, which stands for several
+     */
+    public static String scanDescriptor(int scanType)
+    {
+        return scanType < SCAN_DESCRIPTORS.length ? SCAN_DESCRIPTORS[scanType] : null;
+    }
+
+    /**
+     * Finds the scan for values of a type.
+     *
+     * @param descriptor the type's descriptor
+     * @return one of the SCAN_ constants, or -1 when values of the type cannot be looked for
+     */
+    public static int scanTypeOf(String descriptor)
+    {
+        return Arrays.asList(SCAN_DESCRIPTORS).indexOf(descriptor);
+    }
 }

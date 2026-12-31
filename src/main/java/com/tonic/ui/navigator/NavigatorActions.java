@@ -1,32 +1,32 @@
 package com.tonic.ui.navigator;
 
-import com.tonic.yabr.parser.ClassFile;
-import com.tonic.yabr.parser.ClassPool;
-import com.tonic.yabr.renamer.Renamer;
-import com.tonic.yabr.renamer.exception.RenameException;
-import com.tonic.ui.MainFrame;
-import com.tonic.ui.dialog.NewClassDialog;
-import com.tonic.ui.dialog.RenameClassDialog;
+import com.tonic.ui.file.ProjectLifecycle;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ClassSelectedEvent;
-import com.tonic.event.events.ProjectLoadedEvent;
-import com.tonic.event.events.ProjectUpdatedEvent;
 import com.tonic.event.events.ResourceSelectedEvent;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.model.ResourceEntryModel;
+import com.tonic.model.Snapshot;
 import com.tonic.service.ClassCreationService;
 import com.tonic.service.ClassCreationService.ClassCreationParams;
+import com.tonic.service.OpenedProject;
 import com.tonic.service.ProjectService;
+import com.tonic.ui.MainFrame;
+import com.tonic.ui.core.task.BackgroundEdit;
+import com.tonic.ui.dialog.NewClassDialog;
+import com.tonic.ui.file.FileDialogs;
 import com.tonic.ui.vm.testgen.FuzzTestGeneratorDialog;
 
 import javax.swing.JComponent;
-import javax.swing.JFileChooser;
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
+import java.util.Set;
 import java.io.File;
 import java.nio.file.Files;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.function.Consumer;
 
 final class NavigatorActions
@@ -35,14 +35,12 @@ final class NavigatorActions
     private final JComponent parent;
     private final MainFrame mainFrame;
     private final Consumer<String> selectClass;
-    private final Consumer<Boolean> setLoading;
 
-    NavigatorActions(JComponent parent, MainFrame mainFrame, Consumer<String> selectClass, Consumer<Boolean> setLoading)
+    NavigatorActions(JComponent parent, MainFrame mainFrame, Consumer<String> selectClass)
     {
         this.parent = parent;
         this.mainFrame = mainFrame;
         this.selectClass = selectClass;
-        this.setLoading = setLoading;
     }
 
     void showNewClassDialog(String packageName)
@@ -60,37 +58,24 @@ final class NavigatorActions
 
         ClassCreationParams params = dialog.getCreationParams();
 
-        try
+        if (existingProject == null)
         {
-            ClassFile classFile = ClassCreationService.getInstance().createClass(params);
-
-            boolean newProject = existingProject == null;
-            ProjectModel project = newProject
-                    ? ProjectService.getInstance().createProject("Untitled")
-                    : existingProject;
-
-            ClassEntryModel entry = project.addClass(classFile);
-
-            if (newProject)
-            {
-                EventBus.getInstance().post(new ProjectLoadedEvent(this, project));
-            }
-            else
-            {
-                EventBus.getInstance().post(new ProjectUpdatedEvent(this, project, 1));
-            }
-
-            SwingUtilities.invokeLater(() ->
-            {
-                selectClass.accept(entry.getClassName());
-                EventBus.getInstance().post(new ClassSelectedEvent(this, entry));
-            });
-
+            mainFrame.getProjectLifecycle().show(OpenedProject.of(ProjectService.getInstance().newProject("Untitled")), () -> addClass(params));
         }
-        catch (Exception e)
+        else
         {
-            JOptionPane.showMessageDialog(parent, "Failed to create class: " + e.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+            addClass(params);
         }
+    }
+
+    private void addClass(ClassCreationParams params)
+    {
+        ProjectModel project = ProjectService.getInstance().getCurrentProject();
+        BackgroundEdit.start(parent, project, "Add new class", Snapshot.Trigger.ADD, edited -> edited.addClass(ClassCreationService.getInstance().createClass(params)), entry ->
+        {
+            selectClass.accept(entry.getClassName());
+            EventBus.getInstance().post(new ClassSelectedEvent(this, entry));
+        });
     }
 
     void showNewResourceFileDialog(String folderPath)
@@ -125,11 +110,11 @@ final class NavigatorActions
         }
 
         ResourceEntryModel resource = new ResourceEntryModel(path, new byte[0]);
-        project.addResource(resource);
-
-        EventBus.getInstance().post(new ProjectUpdatedEvent(this, project, 0));
-
-        SwingUtilities.invokeLater(() -> EventBus.getInstance().post(new ResourceSelectedEvent(this, resource)));
+        BackgroundEdit.start(parent, project, "Add " + filename, Snapshot.Trigger.ADD, edited ->
+        {
+            edited.addResource(resource);
+            return resource;
+        }, added -> EventBus.getInstance().post(new ResourceSelectedEvent(this, added)));
     }
 
     void showImportResourceDialog(String folderPath)
@@ -141,52 +126,28 @@ final class NavigatorActions
             return;
         }
 
-        JFileChooser fileChooser = new JFileChooser();
-        fileChooser.setDialogTitle("Import Resource File");
-        fileChooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
-        fileChooser.setMultiSelectionEnabled(true);
-
-        int result = fileChooser.showOpenDialog(parent);
-        if (result != JFileChooser.APPROVE_OPTION)
+        Map<String, File> imports = new LinkedHashMap<>();
+        for (File file : FileDialogs.openSeveral(parent, "Import Resource Files", false, null))
+        {
+            String path = folderPath.isEmpty() ? file.getName() : folderPath + "/" + file.getName();
+            if (project.getResource(path) == null || JOptionPane.showConfirmDialog(parent, "Resource '" + path + "' already exists. Overwrite?", "Confirm Overwrite", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION)
+            {
+                imports.put(path, file);
+            }
+        }
+        if (imports.isEmpty())
         {
             return;
         }
 
-        File[] selectedFiles = fileChooser.getSelectedFiles();
-        int importedCount = 0;
-
-        for (File file : selectedFiles)
+        BackgroundEdit.start(parent, project, "Import resources", Snapshot.Trigger.ADD, edited ->
         {
-            try
+            for (Map.Entry<String, File> entry : imports.entrySet())
             {
-                byte[] data = Files.readAllBytes(file.toPath());
-                String path = folderPath.isEmpty() ? file.getName() : folderPath + "/" + file.getName();
-
-                if (project.getResource(path) != null)
-                {
-                    int overwrite = JOptionPane.showConfirmDialog(parent, "Resource '" + path + "' already exists. Overwrite?", "Confirm Overwrite", JOptionPane.YES_NO_OPTION);
-                    if (overwrite != JOptionPane.YES_OPTION)
-                    {
-                        continue;
-                    }
-                }
-
-                ResourceEntryModel resource = new ResourceEntryModel(path, data);
-                project.addResource(resource);
-                importedCount++;
-
+                edited.addResource(new ResourceEntryModel(entry.getKey(), Files.readAllBytes(entry.getValue().toPath())));
             }
-            catch (Exception e)
-            {
-                JOptionPane.showMessageDialog(parent, "Failed to import " + file.getName() + ": " + e.getMessage(), "Import Error", JOptionPane.ERROR_MESSAGE);
-            }
-        }
-
-        if (importedCount > 0)
-        {
-            EventBus.getInstance().post(new ProjectUpdatedEvent(this, project, 0));
-            JOptionPane.showMessageDialog(parent, "Imported " + importedCount + " file(s)", "Import Complete", JOptionPane.INFORMATION_MESSAGE);
-        }
+            return imports.size();
+        }, count -> mainFrame.getStatusBar().setMessage("Imported " + count + (count == 1 ? " file" : " files")));
     }
 
     boolean isValidFilename(String filename)
@@ -206,114 +167,28 @@ final class NavigatorActions
         return !filename.equals(".") && !filename.equals("..");
     }
 
-    void renameClass(ClassEntryModel classEntry)
-    {
-        String oldName = classEntry.getClassName();
-
-        RenameClassDialog dialog = new RenameClassDialog(SwingUtilities.getWindowAncestor(parent), oldName);
-        dialog.setVisible(true);
-
-        if (!dialog.isConfirmed())
-        {
-            return;
-        }
-
-        String newName = dialog.getNewClassName();
-        if (newName.equals(oldName))
-        {
-            return;
-        }
-
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project == null || project.getClassPool() == null)
-        {
-            JOptionPane.showMessageDialog(parent, "No project loaded", "Rename Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        ClassPool classPool = project.getClassPool();
-
-        setLoading.accept(true);
-
-        try
-        {
-            com.tonic.service.history.LocalHistoryService.getInstance()
-                    .snapshot("Rename class", com.tonic.model.Snapshot.Trigger.RENAME);
-            Renamer renamer = new Renamer(classPool);
-            renamer.mapClass(oldName, newName).apply();
-
-            project.notifyClassRenamed(oldName, newName);
-
-            mainFrame.refreshAfterRename(oldName, newName);
-
-            SwingUtilities.invokeLater(() ->
-            {
-                selectClass.accept(newName);
-                JOptionPane.showMessageDialog(parent, "Class renamed successfully:\n" + oldName.replace('/', '.') + " -> " + newName.replace('/', '.'), "Rename Complete", JOptionPane.INFORMATION_MESSAGE);
-            });
-
-        }
-        catch (RenameException e)
-        {
-            setLoading.accept(false);
-            JOptionPane.showMessageDialog(parent, "Rename failed: " + e.getMessage(), "Rename Error", JOptionPane.ERROR_MESSAGE);
-        }
-        catch (Exception e)
-        {
-            setLoading.accept(false);
-            JOptionPane.showMessageDialog(parent, "Unexpected error during rename: " + e.getMessage(), "Rename Error", JOptionPane.ERROR_MESSAGE);
-        }
-    }
-
     void deleteClass(ClassEntryModel classEntry)
     {
         String className = classEntry.getClassName();
         String displayName = className.replace('/', '.');
-
-        int confirm = JOptionPane.showConfirmDialog(parent, "Delete class '" + displayName + "'?\n\nThis cannot be undone.", "Confirm Delete", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-
-        if (confirm != JOptionPane.YES_OPTION)
+        if (confirmsDeleting("class '" + displayName + "'") && ProjectLifecycle.confirmsRemoving(mainFrame, Set.of(className)))
         {
-            return;
-        }
-
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project == null)
-        {
-            return;
-        }
-
-        com.tonic.service.history.LocalHistoryService.getInstance()
-                .snapshot("Delete class " + displayName, com.tonic.model.Snapshot.Trigger.DELETE);
-        if (project.removeClass(className))
-        {
-            mainFrame.closeEditorForClass(className);
-            EventBus.getInstance().post(new ProjectUpdatedEvent(this, project, -1));
+            BackgroundEdit.start(parent, ProjectService.getInstance().getCurrentProject(), "Delete class " + displayName, Snapshot.Trigger.DELETE, edited -> edited.removeClass(className), removed -> mainFrame.getStatusBar().setMessage("Deleted " + displayName));
         }
     }
 
     void deleteResource(ResourceEntryModel resource)
     {
         String path = resource.getPath();
-
-        int confirm = JOptionPane.showConfirmDialog(parent, "Delete resource '" + path + "'?\n\nThis cannot be undone.", "Confirm Delete", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-
-        if (confirm != JOptionPane.YES_OPTION)
+        if (confirmsDeleting("resource '" + path + "'"))
         {
-            return;
+            BackgroundEdit.start(parent, ProjectService.getInstance().getCurrentProject(), "Delete resource " + path, Snapshot.Trigger.DELETE, edited -> edited.removeResource(path), removed -> mainFrame.getStatusBar().setMessage("Deleted " + path));
         }
+    }
 
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project == null)
-        {
-            return;
-        }
-
-        if (project.removeResource(path))
-        {
-            mainFrame.closeEditorForResource(path);
-            EventBus.getInstance().post(new ProjectUpdatedEvent(this, project, 0));
-        }
+    private boolean confirmsDeleting(String what)
+    {
+        return JOptionPane.showConfirmDialog(parent, "Delete " + what + "?\n\nLocal History keeps it as it is now.", "Confirm Delete", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION;
     }
 
     void openFuzzTestDialog(MethodEntryModel method)

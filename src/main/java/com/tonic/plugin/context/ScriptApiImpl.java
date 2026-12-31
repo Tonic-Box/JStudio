@@ -3,36 +3,57 @@ package com.tonic.plugin.context;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ScriptConsoleEvent;
 import com.tonic.event.events.ScriptWrittenEvent;
-import com.tonic.live.LiveSession;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
 import com.tonic.plugin.api.ScriptApi;
-import com.tonic.script.engine.Script;
-import com.tonic.script.engine.ScriptRunner;
+import com.tonic.script.reference.ScriptReference;
+import com.tonic.script.run.ScriptLanguage;
+import com.tonic.script.run.ScriptLaunch;
+import com.tonic.script.run.ScriptOutcome;
+import com.tonic.script.run.ScriptTarget;
+import com.tonic.script.store.Script;
 import com.tonic.script.store.ScriptStore;
-import com.tonic.service.ProjectService;
-import com.tonic.ui.live.LiveAttachService;
-
+import com.tonic.service.LogLevel;
+import com.tonic.service.live.LiveAttachService;
+import com.tonic.ui.script.ScriptApproval;
+import com.tonic.util.Failures;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
 
-/** The ScriptApi over ScriptStore and ScriptRunner, driving the editor and Script Console through EventBus events so it needs no window handle. */
-public class ScriptApiImpl implements ScriptApi
+/** The ScriptApi over the user's scripts. The editor and the Script Console follow it through events, so it also works without a window. */
+@RequiredArgsConstructor
+final class ScriptApiImpl implements ScriptApi
 {
 
+    private static final int MOST_OUTPUT = 1_000_000;
+
+    private final String pluginId;
+    private final Supplier<ProjectModel> project;
+
     @Override
-    public String write(String name, String mode, String content)
+    public String getReference()
     {
-        Script script = new Script(safeName(name), parseMode(mode, content), content == null ? "" : content);
+        return ScriptReference.getText();
+    }
+
+    @Override
+    public String write(String name, String language, String content)
+    {
+        String source = content == null ? "" : content;
+        Script script = new Script(isBlank(name) ? "Plugin Script" : name.trim(), languageOf(language, source), source);
         try
         {
-            ScriptStore.saveToUserDirectory(script);
+            ScriptStore.saveUserScript(script);
         }
         catch (IOException e)
         {
-            throw new IllegalStateException("Failed to save script: " + e.getMessage(), e);
+            throw new IllegalStateException("The script could not be saved: " + Failures.describe(e), e);
         }
         EventBus.getInstance().post(new ScriptWrittenEvent(this, script.getName()));
         return script.getName();
@@ -41,154 +62,114 @@ public class ScriptApiImpl implements ScriptApi
     @Override
     public List<ScriptInfo> list()
     {
-        List<ScriptInfo> out = new ArrayList<>();
-        for (Script s : ScriptStore.loadUserScripts())
-        {
-            out.add(new ScriptInfo(s.getName(), s.getMode().name().toLowerCase(), s.getDescription()));
-        }
-        return out;
+        return ScriptStore.loadUserScripts().stream().map(script -> new ScriptInfo(script.getName(), script.getLanguage().name().toLowerCase(Locale.ROOT), script.getDescription())).collect(Collectors.toList());
     }
 
     @Override
     public String read(String name)
     {
-        Script s = findByName(name);
-        return s == null ? null : s.getContent();
+        Script script = find(name);
+        return script == null ? null : script.getContent();
     }
 
     @Override
-    public RunResult run(String name, String content, String mode, String scope, String className, String methodName, String methodDescriptor)
+    public RunResult run(String name, String content, String language, String scope, String className, String methodName, String methodDescriptor)
     {
-        String source;
-        Script.Mode runMode;
-        if (name != null && !name.isBlank())
+        try
         {
-            Script saved = findByName(name);
-            if (saved == null)
-            {
-                return new RunResult(0, "No saved script named \"" + name + "\".", true);
-            }
-            source = saved.getContent();
-            runMode = saved.getMode();
+            ProjectModel current = project.get();
+            require(current != null, "No project is loaded.");
+            Script script = scriptFor(name, content, language);
+            ScriptTarget target = targetOf(current, scope, className, methodName, methodDescriptor);
+            require(script.getLanguage() != ScriptLanguage.GROOVY || ScriptApproval.isGiven(pluginId, script), "The user did not allow this Groovy script to run.");
+            return run(script, target, current);
         }
-        else if (content != null && !content.isBlank())
+        catch (IllegalArgumentException e)
         {
-            source = content;
-            runMode = parseMode(mode, content);
+            return new RunResult(0, e.getMessage(), true);
         }
-        else
-        {
-            return new RunResult(0, "Provide a saved script name or inline content to run.", true);
-        }
+    }
 
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        if (project == null)
+    private RunResult run(Script script, ScriptTarget target, ProjectModel current)
+    {
+        StringBuffer output = new StringBuffer();
+        AtomicBoolean failed = new AtomicBoolean();
+        ScriptLaunch launch = new ScriptLaunch(script, target, true, this, event ->
         {
-            return new RunResult(0, "No project is loaded.", true);
-        }
-        LiveSession live = LiveAttachService.getInstance().getSession();
-
-        String scopeNorm = scope == null || scope.isBlank() ? "all" : scope.trim().toLowerCase();
-        ScriptRunner.Scope runScope = ScriptRunner.Scope.ALL;
-        ClassEntryModel targetClass = null;
-        MethodEntryModel targetMethod = null;
-        if ("class".equals(scopeNorm) || "method".equals(scopeNorm))
-        {
-            targetClass = project.getClass(className == null ? null : className.replace('.', '/'));
-            if (targetClass == null)
+            if (event.getKind() == ScriptConsoleEvent.Kind.MESSAGE && output.length() < MOST_OUTPUT)
             {
-                return new RunResult(0, "Class not found: " + className + " (use the internal name, e.g. com/foo/Bar).", true);
+                output.append(event.getText()).append('\n');
             }
-            if ("method".equals(scopeNorm))
+            if (event.getLevel() == LogLevel.ERROR)
             {
-                runScope = ScriptRunner.Scope.METHOD;
-                targetMethod = findMethod(targetClass, methodName, methodDescriptor);
-                if (targetMethod == null)
-                {
-                    return new RunResult(0, "Method not found: " + methodName + (methodDescriptor == null ? "" : methodDescriptor) + " in " + className, true);
-                }
+                failed.set(true);
             }
-            else
-            {
-                runScope = ScriptRunner.Scope.CLASS;
-            }
-        }
-
-        String label = name != null && !name.isBlank() ? name : "inline script";
-        EventBus bus = EventBus.getInstance();
-        bus.post(new ScriptConsoleEvent(this, ScriptConsoleEvent.Kind.START, "Running " + label + " (" + runMode.name() + ", scope=" + scopeNorm + ")", 0));
-
-        StringBuilder buf = new StringBuilder();
-        boolean[] sawError = {false};
-        int mods = ScriptRunner.run(source, runMode, project, live, runScope, targetClass, targetMethod, line ->
-        {
-            buf.append(line);
-            if (line.startsWith("ERROR") || line.contains("error:"))
-            {
-                sawError[0] = true;
-            }
-            bus.post(new ScriptConsoleEvent(this, ScriptConsoleEvent.Kind.LINE, line, 0));
+            EventBus.getInstance().post(event);
         });
+        ScriptOutcome outcome = launch.run(current, LiveAttachService.getInstance().getLive());
 
-        bus.post(new ScriptConsoleEvent(this, ScriptConsoleEvent.Kind.DONE, label, mods));
-        return new RunResult(mods, buf.toString(), sawError[0]);
+        output.setLength(Math.min(output.length(), MOST_OUTPUT));
+        return new RunResult(outcome.getChanges(), output + outcome.toString(), failed.get() || outcome.getEnding() != ScriptOutcome.Ending.FINISHED);
     }
 
-    private static Script findByName(String name)
+    private static Script scriptFor(String name, String content, String language)
     {
-        if (name == null)
+        if (!isBlank(name))
         {
-            return null;
+            Script saved = find(name);
+            require(saved != null, "No saved script named \"" + name + "\".");
+            return saved;
         }
-        for (Script s : ScriptStore.loadUserScripts())
-        {
-            if (name.equals(s.getName()))
-            {
-                return s;
-            }
-        }
-        return null;
+        require(!isBlank(content), "Provide a saved script name or inline content to run.");
+        return new Script("inline script", languageOf(language, content), content);
     }
 
-    private static MethodEntryModel findMethod(ClassEntryModel cls, String methodName, String descriptor)
+    private static ScriptLanguage languageOf(String name, String content)
     {
-        if (methodName == null)
+        if (isBlank(name))
         {
-            return null;
+            ScriptLanguage named = Script.languageOf(content);
+            return named != null ? named : ScriptLanguage.JSTUDIO;
         }
-        for (MethodEntryModel m : cls.getMethods())
-        {
-            if (methodName.equals(m.getMethodEntry().getName())
-                    && (descriptor == null || descriptor.isBlank()
-                    || descriptor.equals(m.getMethodEntry().getDesc())))
-            {
-                return m;
-            }
-        }
-        return null;
+        ScriptLanguage language = ScriptLanguage.named(name);
+        require(language != null, "There is no script language \"" + name + "\"; use jstudio or groovy.");
+        return language;
     }
 
-    private static String safeName(String name)
+    private static ScriptTarget targetOf(ProjectModel project, String scope, String className, String methodName, String descriptor)
     {
-        return name == null || name.isBlank() ? "AI Script" : name.trim();
+        String wanted = isBlank(scope) ? "all" : scope.trim().toLowerCase(Locale.ROOT);
+        require(List.of("all", "class", "method").contains(wanted), "There is no scope \"" + scope + "\"; use all, class or method.");
+        if ("all".equals(wanted))
+        {
+            return ScriptTarget.everything();
+        }
+        ClassEntryModel type = className == null ? null : project.getClass(className.trim().replace('.', '/'));
+        require(type != null, "Class not found: " + className + " (use its full name, such as com/foo/Bar).");
+        if ("class".equals(wanted))
+        {
+            return ScriptTarget.of(type);
+        }
+        MethodEntryModel method = type.getMethods().stream().filter(each -> each.getName().equals(methodName) && (isBlank(descriptor) || each.getDescriptor().equals(descriptor))).findFirst().orElse(null);
+        require(method != null, "Method not found: " + methodName + (descriptor == null ? "" : descriptor) + " in " + className);
+        return ScriptTarget.of(method);
     }
 
-    private static Script.Mode parseMode(String mode, String content)
+    private static Script find(String name)
     {
-        if (mode != null && !mode.isBlank())
+        return ScriptStore.loadUserScripts().stream().filter(script -> script.getName().equals(name)).findFirst().orElse(null);
+    }
+
+    private static void require(boolean condition, String problem)
+    {
+        if (!condition)
         {
-            switch (mode.trim().toLowerCase())
-            {
-                case "ir":
-                    return Script.Mode.IR;
-                case "both":
-                    return Script.Mode.BOTH;
-                case "ast":
-                    return Script.Mode.AST;
-                default:
-                    break;
-            }
+            throw new IllegalArgumentException(problem);
         }
-        return Script.parseModeFromContent(content);
+    }
+
+    private static boolean isBlank(String text)
+    {
+        return text == null || text.isBlank();
     }
 }

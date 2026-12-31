@@ -44,9 +44,9 @@ public final class DeadItem
         return new DeadItem(Kind.METHOD, owner, name, desc, false, Collections.emptyList());
     }
 
-    static DeadItem ofField(String owner, String name, String desc, boolean writeOnly, List<MethodReference> writers)
+    static DeadItem ofField(String owner, String name, String desc, List<MethodReference> writers)
     {
-        return new DeadItem(Kind.FIELD, owner, name, desc, writeOnly, writers);
+        return new DeadItem(Kind.FIELD, owner, name, desc, !writers.isEmpty(), writers);
     }
 
     /**

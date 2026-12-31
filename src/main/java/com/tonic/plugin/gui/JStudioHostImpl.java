@@ -31,7 +31,7 @@ final class JStudioHostImpl implements JStudioHost
         this.info = info;
         this.context = context;
         this.contributions = contributions;
-        this.ui = new UiApiImpl(frame, contributions);
+        this.ui = new UiApiImpl(frame, info.getName(), contributions);
     }
 
     @Override

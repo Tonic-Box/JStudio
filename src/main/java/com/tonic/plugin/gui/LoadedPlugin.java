@@ -16,16 +16,24 @@ public final class LoadedPlugin
 {
 
     /** Where a plugin is in its lifecycle. */
+    @Getter
     public enum State
     {
         /** Started; its contributions are live. */
-        ENABLED,
+        ENABLED("running"),
         /** Loaded but not started, because the user disabled it. */
-        DISABLED,
+        DISABLED("disabled"),
         /** Loading, init or start threw; the error holds why. */
-        ERROR,
+        ERROR("failed"),
         /** A plugin that does not implement UiPlugin; the GUI never runs it. */
-        NOT_UI
+        NOT_UI("command line only");
+
+        private final String label;
+
+        State(String label)
+        {
+            this.label = label;
+        }
     }
 
     @Getter
@@ -35,7 +43,6 @@ public final class LoadedPlugin
     final URLClassLoader loader;
     final Plugin plugin;
     final List<Registration> contributions = new ArrayList<>();
-    JStudioHostImpl host;
     @Getter
     volatile State state;
     @Getter

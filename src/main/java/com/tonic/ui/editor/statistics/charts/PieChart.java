@@ -1,9 +1,6 @@
 package com.tonic.ui.editor.statistics.charts;
 
 import com.tonic.ui.theme.JStudioTheme;
-import com.tonic.ui.theme.Theme;
-import com.tonic.ui.theme.ThemeChangeListener;
-import com.tonic.ui.theme.ThemeManager;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 
@@ -14,12 +11,11 @@ import java.awt.geom.Ellipse2D;
 import java.util.ArrayList;
 import java.util.List;
 
-/** A titled donut chart with a legend and an optional label in the centre. */
-public class PieChart extends JPanel implements ThemeChangeListener
+/** A titled donut chart with a legend. */
+public class PieChart extends JPanel
 {
 
-    private final String title;
-    private String centerLabel;
+    private String title;
     private List<PieSlice> slices = new ArrayList<>();
 
     private static final int PADDING = 12;
@@ -40,6 +36,17 @@ public class PieChart extends JPanel implements ThemeChangeListener
     }
 
     /**
+     * Changes the heading.
+     *
+     * @param title the heading
+     */
+    public void setTitle(String title)
+    {
+        this.title = title;
+        repaint();
+    }
+
+    /**
      * Replaces the slices.
      *
      * @param slices the slices in drawing order, or null for none
@@ -47,17 +54,6 @@ public class PieChart extends JPanel implements ThemeChangeListener
     public void setData(List<PieSlice> slices)
     {
         this.slices = slices != null ? new ArrayList<>(slices) : new ArrayList<>();
-        repaint();
-    }
-
-    /**
-     * Sets the text drawn in the middle of the donut.
-     *
-     * @param centerLabel the text, or null or empty for none
-     */
-    public void setCenterLabel(String centerLabel)
-    {
-        this.centerLabel = centerLabel;
         repaint();
     }
 
@@ -130,17 +126,6 @@ public class PieChart extends JPanel implements ThemeChangeListener
         g2.setColor(JStudioTheme.getBgSecondary());
         g2.fill(new Ellipse2D.Double(innerX, innerY, innerDiameter, innerDiameter));
 
-        if (centerLabel != null && !centerLabel.isEmpty())
-        {
-            g2.setColor(JStudioTheme.getTextPrimary());
-            g2.setFont(JStudioTheme.getCodeFont(14).deriveFont(Font.BOLD));
-            FontMetrics fm = g2.getFontMetrics();
-            int labelWidth = fm.stringWidth(centerLabel);
-            int labelX = pieX + (diameter - labelWidth) / 2;
-            int labelY = pieY + diameter / 2 + fm.getAscent() / 3;
-            g2.drawString(centerLabel, labelX, labelY);
-        }
-
         int legendY = pieY + diameter + PADDING;
         int itemsPerRow = 3;
         int itemWidth = (w - PADDING * 2) / itemsPerRow;
@@ -187,27 +172,6 @@ public class PieChart extends JPanel implements ThemeChangeListener
             sb.append(c);
         }
         return sb + ellipsis;
-    }
-
-    @Override
-    public void addNotify()
-    {
-        super.addNotify();
-        ThemeManager.getInstance().addThemeChangeListener(this);
-        onThemeChanged(ThemeManager.getInstance().getCurrentTheme());
-    }
-
-    @Override
-    public void removeNotify()
-    {
-        super.removeNotify();
-        ThemeManager.getInstance().removeThemeChangeListener(this);
-    }
-
-    @Override
-    public void onThemeChanged(Theme newTheme)
-    {
-        repaint();
     }
 
     /** One slice: its label, value and colour. */

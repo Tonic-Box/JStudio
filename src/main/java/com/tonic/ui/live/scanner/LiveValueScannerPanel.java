@@ -6,21 +6,25 @@ import com.tonic.live.LiveSession;
 import com.tonic.live.protocol.LiveProtocol;
 import com.tonic.live.protocol.ScanLocation;
 import com.tonic.live.protocol.ScanPage;
+import com.tonic.live.protocol.ScanQuery;
+import com.tonic.live.value.TypeNames;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.FieldEntryModel;
-import com.tonic.model.ProjectModel;
-import com.tonic.service.ProjectService;
+import com.tonic.model.MemberName;
+import com.tonic.model.Renames;
+import com.tonic.service.live.LiveNames;
+import com.tonic.service.live.LiveProject;
 import com.tonic.ui.MainFrame;
 import com.tonic.ui.core.SwingWorkers;
 import com.tonic.ui.core.component.ThemedJPanel;
 import com.tonic.ui.core.component.ThemedJScrollPane;
 import com.tonic.ui.core.component.ThemedJTable;
+import com.tonic.ui.core.component.WrapLayout;
 import com.tonic.ui.editor.ViewMode;
-import com.tonic.ui.debug.JdiReachService;
-import com.tonic.ui.live.LiveAttachService;
+import com.tonic.service.debug.ObjectReach;
 import com.tonic.ui.theme.JStudioTheme;
+import com.tonic.util.Failures;
 
-import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
@@ -32,6 +36,7 @@ import javax.swing.ListSelectionModel;
 import javax.swing.Timer;
 import javax.swing.table.DefaultTableModel;
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
@@ -81,6 +86,8 @@ public final class LiveValueScannerPanel extends ThemedJPanel
             };
 
     private final MainFrame mainFrame;
+    private final LiveProject live;
+    private final LiveSession session;
 
     private final JComboBox<String> valueTypeCombo = new JComboBox<>(VALUE_TYPE_NAMES);
     private final JComboBox<String> scanKindCombo = new JComboBox<>(SCAN_KIND_NAMES);
@@ -93,7 +100,7 @@ public final class LiveValueScannerPanel extends ThemedJPanel
     private final JButton firstScanButton = new JButton("First Scan");
     private final JButton nextScanButton = new JButton("Next Scan");
     private final JButton newScanButton = new JButton("New Scan");
-    private final JLabel statusLabel = new JLabel("Not attached.");
+    private final JLabel statusLabel = new JLabel("Ready.");
 
     private final List<ScanLocation> resultRows = new ArrayList<>();
     private final DefaultTableModel resultModel = new DefaultTableModel(new Object[]{"Location", "Value", "Type"}, 0)
@@ -129,17 +136,19 @@ public final class LiveValueScannerPanel extends ThemedJPanel
      * Builds the scanner; results refresh on a timer while the panel is in a window.
      *
      * @param mainFrame the main window, used to link a match's field into the static tools
+     * @param live the JVM to scan and its project
      */
-    public LiveValueScannerPanel(MainFrame mainFrame)
+    public LiveValueScannerPanel(MainFrame mainFrame, LiveProject live)
     {
         super(BackgroundStyle.SECONDARY, new BorderLayout());
         this.mainFrame = mainFrame;
+        this.live = live;
+        this.session = live.getSession();
 
         add(buildScanBar(), BorderLayout.NORTH);
         add(buildResults(), BorderLayout.CENTER);
         add(buildWatch(), BorderLayout.SOUTH);
 
-        updateScanKindState();
         updateButtons();
     }
 
@@ -149,14 +158,14 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         valueTypeCombo.setToolTipText("The kind of field to search for. \"(number)\" matches any numeric field type.");
         scanKindCombo.setFocusable(false);
         scanKindCombo.setToolTipText("How to match: an exact value, a range, or Unknown (record everything, then narrow).");
-        scanKindCombo.addActionListener(e -> updateScanKindState());
+        scanKindCombo.addActionListener(e -> updateValueFields());
+        comparatorCombo.addActionListener(e -> updateValueFields());
         comparatorCombo.setFocusable(false);
         comparatorCombo.setToolTipText("How the next scan compares each kept field to its previous value.");
         valueField.setToolTipText("The value to search for.");
-        value2Field.setToolTipText("Upper bound - used only by the Between scan.");
-        value2Field.setEnabled(false);
+        value2Field.setToolTipText("The largest value to accept.");
         pkgFilterField.setToolTipText("Limit the search to a package (internal form, e.g. com/foo); blank searches all app classes.");
-        scopeClassField.setToolTipText("Requires the JDI debugger. When set, scans ONLY this class's complete " + "instance set (e.g. com.foo.Bar); blank uses the normal heap walk, augmented with stack roots under JDI.");
+        scopeClassField.setToolTipText("Looks only into the objects of this class, such as com.foo.Bar. Needs the debugger to be connected.");
         firstScanButton.setFocusable(false);
         firstScanButton.addActionListener(e -> firstScan());
         firstScanButton.setToolTipText("Walk the live heap and keep every field matching the value.");
@@ -169,95 +178,45 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         statusLabel.setForeground(JStudioTheme.getTextSecondary());
         statusLabel.setFont(JStudioTheme.getUIFont(11));
 
-        ThemedJPanel bar = new ThemedJPanel(BackgroundStyle.PRIMARY, new GridBagLayout());
-        GridBagConstraints c = new GridBagConstraints();
-        c.insets = new Insets(3, 5, 3, 4);
+        ThemedJPanel values = new ThemedJPanel(BackgroundStyle.PRIMARY, new BorderLayout(4, 0));
+        value2Field.setVisible(false);
+        values.add(valueField, BorderLayout.CENTER);
+        values.add(value2Field, BorderLayout.EAST);
 
-        c.gridy = 0;
-        c.gridx = 0;
-        c.anchor = GridBagConstraints.EAST;
-        bar.add(label("Value type:"), c);
-        c.gridx = 1;
-        c.anchor = GridBagConstraints.WEST;
-        bar.add(valueTypeCombo, c);
-        c.gridx = 2;
-        c.anchor = GridBagConstraints.EAST;
-        bar.add(label("Scan:"), c);
-        c.gridx = 3;
-        c.anchor = GridBagConstraints.WEST;
-        bar.add(scanKindCombo, c);
-
-        c.gridy = 1;
-        c.gridx = 0;
-        c.anchor = GridBagConstraints.EAST;
-        bar.add(label("Value:"), c);
-        c.gridx = 1;
-        c.anchor = GridBagConstraints.WEST;
-        bar.add(valueField, c);
-        c.gridx = 2;
-        c.anchor = GridBagConstraints.EAST;
-        bar.add(label("to"), c);
-        c.gridx = 3;
-        c.anchor = GridBagConstraints.WEST;
-        bar.add(value2Field, c);
-
-        c.gridy = 2;
-        c.gridx = 0;
-        c.gridwidth = 1;
-        c.weightx = 0;
-        c.fill = GridBagConstraints.NONE;
-        c.anchor = GridBagConstraints.EAST;
-        bar.add(label("Package:"), c);
-        c.gridx = 1;
-        c.gridwidth = 3;
-        c.weightx = 1;
-        c.fill = GridBagConstraints.HORIZONTAL;
-        c.anchor = GridBagConstraints.WEST;
-        bar.add(pkgFilterField, c);
-        c.gridwidth = 1;
-        c.weightx = 0;
-        c.fill = GridBagConstraints.NONE;
-
-        c.gridy = 3;
-        c.gridx = 0;
-        c.gridwidth = 1;
-        c.weightx = 0;
-        c.fill = GridBagConstraints.NONE;
-        c.anchor = GridBagConstraints.EAST;
-        bar.add(label("Class scope:"), c);
-        c.gridx = 1;
-        c.gridwidth = 3;
-        c.weightx = 1;
-        c.fill = GridBagConstraints.HORIZONTAL;
-        c.anchor = GridBagConstraints.WEST;
-        bar.add(scopeClassField, c);
-        c.gridwidth = 1;
-        c.weightx = 0;
-        c.fill = GridBagConstraints.NONE;
-
-        ThemedJPanel buttons = new ThemedJPanel(BackgroundStyle.PRIMARY, new FlowLayout(FlowLayout.LEFT, 6, 0));
-        buttons.add(firstScanButton);
-        buttons.add(newScanButton);
-        buttons.add(Box.createHorizontalStrut(10));
-        buttons.add(label("Next:"));
-        buttons.add(comparatorCombo);
-        buttons.add(nextScanButton);
-        buttons.add(Box.createHorizontalStrut(10));
+        ThemedJPanel first = new ThemedJPanel(BackgroundStyle.PRIMARY, new WrapLayout(FlowLayout.LEFT, 4, 0));
+        first.add(firstScanButton);
+        first.add(newScanButton);
         includeJdkCheckbox.setFocusable(false);
-        includeJdkCheckbox.setToolTipText("Off: only values reachable through your app's classes. " + "On: also report values held directly in JDK/library internals (slower, noisier).");
-        buttons.add(includeJdkCheckbox);
-        c.gridy = 4;
-        c.gridx = 0;
-        c.gridwidth = 4;
-        c.anchor = GridBagConstraints.WEST;
-        bar.add(buttons, c);
+        includeJdkCheckbox.setToolTipText("Off: only values reachable through your app's classes. On: also report values held directly in JDK/library internals (slower, noisier).");
+        first.add(includeJdkCheckbox);
 
-        c.gridy = 5;
-        c.gridx = 0;
-        c.gridwidth = 4;
-        c.anchor = GridBagConstraints.WEST;
-        bar.add(statusLabel, c);
+        ThemedJPanel next = new ThemedJPanel(BackgroundStyle.PRIMARY, new WrapLayout(FlowLayout.LEFT, 4, 0));
+        next.add(comparatorCombo);
+        next.add(nextScanButton);
+
+        ThemedJPanel bar = new ThemedJPanel(BackgroundStyle.PRIMARY, new GridBagLayout());
+        addRow(bar, 0, "Value type:", valueTypeCombo);
+        addRow(bar, 1, "Scan:", scanKindCombo);
+        addRow(bar, 2, "Value:", values);
+        addRow(bar, 3, "Package:", pkgFilterField);
+        addRow(bar, 4, "Class scope:", scopeClassField);
+        addRow(bar, 5, "", first);
+        addRow(bar, 6, "Narrow by:", next);
+        addRow(bar, 7, "", statusLabel);
         return bar;
+    }
+
+    private void addRow(ThemedJPanel bar, int row, String name, Component content)
+    {
+        GridBagConstraints at = new GridBagConstraints();
+        at.insets = new Insets(2, 5, 2, 4);
+        at.gridy = row;
+        at.anchor = GridBagConstraints.EAST;
+        bar.add(label(name), at);
+        at.gridx = 1;
+        at.weightx = 1;
+        at.fill = GridBagConstraints.HORIZONTAL;
+        bar.add(content, at);
     }
 
     private JLabel label(String text)
@@ -368,29 +327,20 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         scanKindCombo.setSelectedIndex(0);
         valueField.setText(value != null ? value : "");
         pkgFilterField.setText(pkgFilter != null ? pkgFilter : "");
-        updateScanKindState();
+        updateValueFields();
     }
 
     private void firstScan()
     {
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        if (session == null)
-        {
-            statusLabel.setText("Not attached.");
-            return;
-        }
-        int valueType = VALUE_TYPES[valueTypeCombo.getSelectedIndex()];
-        int scanKind = SCAN_KINDS[scanKindCombo.getSelectedIndex()];
-        String value = valueField.getText();
-        String value2 = value2Field.getText();
-        String pkgFilter = pkgFilterField.getText().trim();
-        String scopeClass = scopeClassField.getText().trim();
-        boolean userClassesOnly = !includeJdkCheckbox.isSelected();
+        Renames toJvm = live.getNames().toJvm();
+        String scopeClass = toJvm.classAfter(scopeClassField.getText().trim().replace('.', '/'));
+        ScanQuery.ScanQueryBuilder query = ScanQuery.builder().valueType(VALUE_TYPES[valueTypeCombo.getSelectedIndex()]).scanKind(SCAN_KINDS[scanKindCombo.getSelectedIndex()]).value(valueField.getText()).upperValue(value2Field.getText());
+        query.packagePrefix(pkgFilterField.getText().trim().replace('.', '/')).userClassesOnly(!includeJdkCheckbox.isSelected()).maxVisited(MAX_VISITED).maxMatches(MAX_MATCHES).pageSize(PAGE_LIMIT);
 
         scanInFlight = true;
         statusLabel.setText("Scanning...");
         updateButtons();
-        SwingWorkers.run(() -> JdiReachService.getInstance().scanFirst(session, valueType, scanKind, value, value2, pkgFilter, userClassesOnly, MAX_VISITED, MAX_MATCHES, PAGE_LIMIT, scopeClass), page ->
+        SwingWorkers.run(() -> ObjectReach.scanFirst(session, query, scopeClass), page ->
         {
             scanInFlight = false;
             scanned = true;
@@ -399,19 +349,13 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         }, err ->
         {
             scanInFlight = false;
-            statusLabel.setText("Scan failed: " + err.getMessage());
+            statusLabel.setText("Scan failed: " + Failures.describe(err));
             updateButtons();
         });
     }
 
     private void nextScan()
     {
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        if (session == null)
-        {
-            statusLabel.setText("Not attached.");
-            return;
-        }
         int comparator = COMPARATORS[comparatorCombo.getSelectedIndex()];
         String value = valueField.getText();
         String value2 = value2Field.getText();
@@ -419,7 +363,7 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         scanInFlight = true;
         statusLabel.setText("Scanning...");
         updateButtons();
-        SwingWorkers.run(() -> session.scanNext(comparator, value, value2, 0, PAGE_LIMIT), page ->
+        SwingWorkers.run(() -> session.scanNext(comparator, value, value2, PAGE_LIMIT), page ->
         {
             scanInFlight = false;
             applyResults(page);
@@ -427,19 +371,13 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         }, err ->
         {
             scanInFlight = false;
-            statusLabel.setText("Scan failed: " + err.getMessage());
+            statusLabel.setText("Scan failed: " + Failures.describe(err));
             updateButtons();
         });
     }
 
     private void newScan()
     {
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        if (session == null)
-        {
-            statusLabel.setText("Not attached.");
-            return;
-        }
         scanInFlight = true;
         updateButtons();
         SwingWorkers.run(() ->
@@ -459,7 +397,7 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         }, err ->
         {
             scanInFlight = false;
-            statusLabel.setText("Clear failed: " + err.getMessage());
+            statusLabel.setText("Clear failed: " + Failures.describe(err));
             updateButtons();
         });
     }
@@ -471,7 +409,7 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         for (ScanLocation loc : page.getLocations())
         {
             resultRows.add(loc);
-            resultModel.addRow(new Object[]{loc.getDisplayPath(), loc.getValue(), loc.getType()});
+            resultModel.addRow(new Object[]{pathOf(loc), loc.getValue(), TypeNames.simple(loc.getFieldDesc())});
         }
         StringBuilder text = new StringBuilder();
         text.append(page.getTotal()).append(" match").append(page.getTotal() == 1 ? "" : "es");
@@ -479,9 +417,9 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         {
             text.append(" (showing ").append(page.getLocations().size()).append(")");
         }
-        if (page.isTruncated())
+        if (!page.getEnd().getNote().isEmpty())
         {
-            text.append(" (partial - capped)");
+            text.append(" (").append(page.getEnd().getNote()).append(")");
         }
         statusLabel.setText(text.toString());
     }
@@ -492,14 +430,8 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         {
             return;
         }
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        if (session == null)
-        {
-            statusLabel.setText("Not attached.");
-            return;
-        }
         refreshInFlight = true;
-        SwingWorkers.run(() -> new RefreshData(scanned ? session.scanRead(false, 0, PAGE_LIMIT) : null, session.scanRead(true, 0, PAGE_LIMIT)), data ->
+        SwingWorkers.run(() -> new RefreshData(scanned ? session.scanRead(false, PAGE_LIMIT) : null, session.scanRead(true, PAGE_LIMIT)), data ->
         {
             refreshInFlight = false;
             if (data.active != null)
@@ -543,7 +475,7 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         for (ScanLocation loc : locations)
         {
             watchRows.add(loc);
-            watchModel.addRow(new Object[]{loc.getDisplayPath(), loc.getValue(), loc.isFrozen() ? "yes" : ""});
+            watchModel.addRow(new Object[]{pathOf(loc), loc.getValue(), loc.isFrozen() ? "yes" : ""});
         }
         if (selectedRow >= 0 && selectedRow < watchRows.size())
         {
@@ -565,49 +497,39 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         ScanLocation loc = selectedWatch();
         if (loc != null)
         {
-            freezeLocation(loc, !loc.isFrozen(), watchValueField.getText());
+            String typed = watchValueField.getText();
+            freezeLocation(loc, !loc.isFrozen(), typed.isBlank() ? loc.getValue() : typed);
         }
     }
 
     private void writeValue(ScanLocation loc, String text)
     {
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        if (session == null)
-        {
-            statusLabel.setText("Not attached.");
-            return;
-        }
-        SwingWorkers.run(() -> session.scanWrite(loc.getId(), false, text), newValue -> statusLabel.setText("Set " + loc.getDisplayPath() + " = " + newValue), err -> statusLabel.setText("Write failed: " + err.getMessage()));
+        SwingWorkers.run(() -> session.scanWrite(loc.getId(), text), newValue -> statusLabel.setText("Set " + pathOf(loc) + " = " + newValue), err -> statusLabel.setText("Write failed: " + Failures.describe(err)));
     }
 
     private void freezeLocation(ScanLocation loc, boolean on, String text)
     {
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        if (session == null)
-        {
-            statusLabel.setText("Not attached.");
-            return;
-        }
         SwingWorkers.run(() ->
         {
-            session.scanFreeze(loc.getId(), on, text);
+            if (on)
+            {
+                session.scanFreeze(loc.getId(), text);
+            }
+            else
+            {
+                session.scanUnfreeze(loc.getId());
+            }
             return null;
-        }, ignored -> statusLabel.setText((on ? "Froze " : "Unfroze ") + loc.getDisplayPath()), err -> statusLabel.setText("Freeze failed: " + err.getMessage()));
+        }, ignored -> statusLabel.setText((on ? "Froze " : "Unfroze ") + pathOf(loc)), err -> statusLabel.setText("Freeze failed: " + Failures.describe(err)));
     }
 
     private void pinLocation(ScanLocation loc)
     {
-        LiveSession session = LiveAttachService.getInstance().getSession();
-        if (session == null)
-        {
-            statusLabel.setText("Not attached.");
-            return;
-        }
         SwingWorkers.run(() ->
         {
             session.scanPin(loc.getId(), true);
             return null;
-        }, ignored -> statusLabel.setText("Added " + loc.getDisplayPath() + " to watch"), err -> statusLabel.setText("Pin failed: " + err.getMessage()));
+        }, ignored -> statusLabel.setText("Added " + pathOf(loc) + " to watch"), err -> statusLabel.setText("Pin failed: " + Failures.describe(err)));
     }
 
     private void maybePopup(MouseEvent e)
@@ -631,10 +553,11 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         JPopupMenu menu = new JPopupMenu();
 
         ClassEntryModel owner = ownerOf(loc);
+        FieldEntryModel field = fieldOf(loc);
 
         JMenuItem findUsages = new JMenuItem("Find usages");
-        findUsages.setEnabled(owner != null);
-        findUsages.addActionListener(e -> EventBus.getInstance().post(FindUsagesEvent.forField(this, loc.getDeclaringClass(), loc.getFieldName(), loc.getFieldDesc())));
+        findUsages.setEnabled(field != null);
+        findUsages.addActionListener(e -> EventBus.getInstance().post(FindUsagesEvent.forField(this, owner.getClassName(), field.getName(), field.getDescriptor())));
         menu.add(findUsages);
 
         JMenuItem decompile = new JMenuItem("Decompile owner");
@@ -643,31 +566,13 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         menu.add(decompile);
 
         JMenuItem rename = new JMenuItem("Rename field...");
-        rename.setEnabled(owner != null && owner.getField(loc.getFieldName(), loc.getFieldDesc()) != null);
-        rename.addActionListener(e ->
-        {
-            ClassEntryModel cls = ownerOf(loc);
-            if (cls != null)
-            {
-                FieldEntryModel field = cls.getField(loc.getFieldName(), loc.getFieldDesc());
-                if (field != null)
-                {
-                    mainFrame.showRenameFieldDialog(cls, field);
-                }
-            }
-        });
+        rename.setEnabled(field != null);
+        rename.addActionListener(e -> mainFrame.getRenameActions().renameField(field));
         menu.add(rename);
 
         JMenuItem callGraph = new JMenuItem("Call graph");
         callGraph.setEnabled(owner != null);
-        callGraph.addActionListener(e ->
-        {
-            ClassEntryModel cls = ownerOf(loc);
-            if (cls != null)
-            {
-                mainFrame.getEditorPanel().openClass(cls, ViewMode.CALLGRAPH);
-            }
-        });
+        callGraph.addActionListener(e -> mainFrame.getEditorPanel().openClass(owner, ViewMode.CALLGRAPH));
         menu.add(callGraph);
 
         menu.addSeparator();
@@ -675,7 +580,7 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         JMenuItem setValue = new JMenuItem("Set value...");
         setValue.addActionListener(e ->
         {
-            String text = javax.swing.JOptionPane.showInputDialog(this, "New value for " + loc.getDisplayPath() + ":", loc.getValue());
+            String text = javax.swing.JOptionPane.showInputDialog(this, "New value for " + pathOf(loc) + ":", loc.getValue());
             if (text != null)
             {
                 writeValue(loc, text);
@@ -703,21 +608,31 @@ public final class LiveValueScannerPanel extends ThemedJPanel
             return;
         }
         mainFrame.getEditorPanel().openClass(owner, ViewMode.SOURCE);
-        FieldEntryModel field = owner.getField(loc.getFieldName(), loc.getFieldDesc());
+        FieldEntryModel field = fieldOf(loc);
         if (field != null)
         {
             mainFrame.getEditorPanel().scrollToField(field);
         }
     }
 
+    private String pathOf(ScanLocation loc)
+    {
+        LiveNames names = live.getNames();
+        String place = loc.hasField() ? "." + names.toProject().memberAfter(new MemberName(loc.getDeclaringClass(), loc.getFieldName(), loc.getFieldDesc())).getName() : loc.getFieldName();
+        String owner = loc.getObject().isEmpty() ? names.toProject().classAfter(loc.getDeclaringClass()).replace('/', '.') : names.valueInProject(loc.getObject());
+        return owner.substring(owner.lastIndexOf('.') + 1) + place;
+    }
+
     private ClassEntryModel ownerOf(ScanLocation loc)
     {
-        if (!loc.hasField())
-        {
-            return null;
-        }
-        ProjectModel project = ProjectService.getInstance().getCurrentProject();
-        return project != null ? project.getClass(loc.getDeclaringClass()) : null;
+        return loc.hasField() ? live.getProject().getClass(live.getNames().toProject().classAfter(loc.getDeclaringClass())) : null;
+    }
+
+    private FieldEntryModel fieldOf(ScanLocation loc)
+    {
+        ClassEntryModel owner = ownerOf(loc);
+        MemberName field = live.getNames().toProject().memberAfter(new MemberName(loc.getDeclaringClass(), loc.getFieldName(), loc.getFieldDesc()));
+        return owner == null ? null : owner.getField(field.getName(), field.getDescriptor());
     }
 
     private ScanLocation selectedResult()
@@ -732,12 +647,13 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         return row >= 0 && row < watchRows.size() ? watchRows.get(row) : null;
     }
 
-    private void updateScanKindState()
+    private void updateValueFields()
     {
-        boolean between = SCAN_KINDS[scanKindCombo.getSelectedIndex()] == LiveProtocol.SCANKIND_BETWEEN;
-        boolean unknown = SCAN_KINDS[scanKindCombo.getSelectedIndex()] == LiveProtocol.SCANKIND_UNKNOWN;
-        value2Field.setEnabled(between);
-        valueField.setEnabled(!unknown);
+        int scanKind = SCAN_KINDS[scanKindCombo.getSelectedIndex()];
+        int comparator = COMPARATORS[comparatorCombo.getSelectedIndex()];
+        value2Field.setVisible(scanKind == LiveProtocol.SCANKIND_BETWEEN || scanned && comparator == LiveProtocol.CMP_BETWEEN);
+        valueField.setEnabled(scanned || scanKind != LiveProtocol.SCANKIND_UNKNOWN);
+        valueField.getParent().revalidate();
     }
 
     private void updateButtons()
@@ -746,6 +662,7 @@ public final class LiveValueScannerPanel extends ThemedJPanel
         newScanButton.setEnabled(!scanInFlight);
         nextScanButton.setEnabled(scanned && !scanInFlight);
         comparatorCombo.setEnabled(scanned && !scanInFlight);
+        updateValueFields();
     }
 
     private static final class RefreshData

@@ -23,14 +23,4 @@ public final class DeadCodeReport
     {
         return deadClasses.isEmpty() && deadMethods.isEmpty() && deadFields.isEmpty();
     }
-
-    /**
-     * Counts every dead item.
-     *
-     * @return the number of dead classes, methods and fields together
-     */
-    public int total()
-    {
-        return deadClasses.size() + deadMethods.size() + deadFields.size();
-    }
 }

@@ -1,86 +1,80 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.yabr.analysis.source.decompile.DecompileResult;
+import javax.swing.text.BadLocationException;
+import java.util.function.Consumer;
+import com.tonic.util.Failures;
+import com.tonic.ui.core.SwingWorkers;
+import com.tonic.service.ConsoleLogService;
+import com.tonic.model.MemberName;
+import com.tonic.model.Symbol;
 import com.tonic.event.EventBus;
-import com.tonic.event.events.ClassSelectedEvent;
 import com.tonic.event.events.FindUsagesEvent;
 import com.tonic.model.ClassEntryModel;
 import com.tonic.model.FieldEntryModel;
+import com.tonic.model.LineSpan;
+import com.tonic.model.MemberLines;
 import com.tonic.model.MethodEntryModel;
 import com.tonic.model.ProjectModel;
-import com.tonic.yabr.parser.ClassFile;
-import com.tonic.yabr.parser.FieldEntry;
-import com.tonic.yabr.parser.MethodEntry;
-import com.tonic.ui.MainFrame;
+import com.tonic.ui.editor.SourceActions;
+import lombok.AllArgsConstructor;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 
-import javax.swing.SwingUtilities;
-import javax.swing.text.BadLocationException;
 import java.awt.Component;
 import java.awt.Cursor;
-import java.awt.Window;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
-import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 
 final class SourceNavigator
 {
 
-    enum DeclarationType
+    /** A class, or one of its methods or fields, that is declared on a line. */
+    @AllArgsConstructor
+    static final class Declaration
     {
-        CLASS("Class"),
-        METHOD("Method"),
-        FIELD("Field");
+        final ClassEntryModel owner;
+        final MethodEntryModel method;
+        final FieldEntryModel field;
 
-        final String displayName;
-
-        DeclarationType(String displayName)
+        String describe()
         {
-            this.displayName = displayName;
-        }
-    }
-
-    static class DeclarationInfo
-    {
-        final DeclarationType type;
-        final String name;
-        final String descriptor;
-
-        DeclarationInfo(DeclarationType type, String name)
-        {
-            this(type, name, null);
+            if (method != null)
+            {
+                return "Method '" + method.getName() + "'";
+            }
+            return field != null ? "Field '" + field.getName() + "'" : "Class '" + owner.getSimpleName() + "'";
         }
 
-        DeclarationInfo(DeclarationType type, String name, String descriptor)
+        Symbol toSymbol()
         {
-            this.type = type;
-            this.name = name;
-            this.descriptor = descriptor;
+            if (method != null)
+            {
+                return Symbol.of(new MemberName(owner.getClassName(), method.getName(), method.getDescriptor()));
+            }
+            return field != null ? Symbol.of(new MemberName(owner.getClassName(), field.getName(), field.getDescriptor())) : Symbol.of(owner.getClassName());
         }
     }
 
     private final Component host;
+    private final SourceActions actions;
     private final RSyntaxTextArea textArea;
     private final ClassEntryModel classEntry;
     private final SourceLineHighlighter highlighter;
-    private final BooleanSupplier omitAnnotations;
+    private final Supplier<MemberLines> lines;
     private final Supplier<ProjectModel> projectModel;
 
-    SourceNavigator(Component host, RSyntaxTextArea textArea, ClassEntryModel classEntry, SourceLineHighlighter highlighter, BooleanSupplier omitAnnotations, Supplier<ProjectModel> projectModel)
+    SourceNavigator(Component host, SourceActions actions, RSyntaxTextArea textArea, ClassEntryModel classEntry, SourceLineHighlighter highlighter, Supplier<MemberLines> lines, Supplier<ProjectModel> projectModel)
     {
         this.host = host;
+        this.actions = actions;
         this.textArea = textArea;
         this.classEntry = classEntry;
         this.highlighter = highlighter;
-        this.omitAnnotations = omitAnnotations;
+        this.lines = lines;
         this.projectModel = projectModel;
         installMouseHandling();
     }
@@ -115,531 +109,186 @@ final class SourceNavigator
             {
                 if ((e.getModifiersEx() & InputEvent.CTRL_DOWN_MASK) != 0)
                 {
-                    navigateToDefinition(e);
+                    goToDefinition(textArea.viewToModel2D(e.getPoint()));
                 }
             }
         });
     }
 
-    private void navigateToDefinition(MouseEvent e)
+    void goToDefinition(int offset)
     {
-        if (projectModel.get() == null)
+        findName(offset, symbol ->
         {
-            return;
-        }
-        try
-        {
-            int offset = textArea.viewToModel2D(e.getPoint());
-            if (offset < 0)
+            if (symbol != null)
             {
-                return;
+                actions.open(symbol);
             }
-            String text = textArea.getText();
-            String identifier = SourceDeclarationParser.extractIdentifierAt(text, offset);
-            if (identifier != null && !identifier.isEmpty())
-            {
-                navigateToIdentifier(identifier);
-            }
-        }
-        catch (Exception ignored)
-        {
-        }
+        });
     }
 
-    void navigateToIdentifier(String identifier)
+    /**
+     * Finds what is at a place in the text.
+     *
+     * @param offset the place
+     * @param found receives the class, method or field that the name there stands for, or else the one the place is in, on the event thread
+     */
+    void find(int offset, Consumer<Symbol> found)
+    {
+        findName(offset, symbol -> found.accept(symbol != null ? symbol : around(offset)));
+    }
+
+    private void findName(int offset, Consumer<Symbol> found)
     {
         ProjectModel project = projectModel.get();
-        if (project == null || identifier == null || identifier.isEmpty())
-        {
-            return;
-        }
-        try
-        {
-            ClassFile currentClassFile = classEntry.getClassFile();
-            for (MethodEntry method : currentClassFile.getMethods())
-            {
-                if (method.getName().equals(identifier))
-                {
-                    scrollToMethodDefinition(method.getName(), method.getDesc());
-                    return;
-                }
-            }
-
-            for (FieldEntry field : currentClassFile.getFields())
-            {
-                if (field.getName().equals(identifier))
-                {
-                    scrollToFieldDefinition(field.getName());
-                    return;
-                }
-            }
-
-            ClassEntryModel targetClass = findClassBySimpleName(identifier);
-            if (targetClass != null)
-            {
-                EventBus.getInstance().post(new ClassSelectedEvent(host, targetClass));
-                return;
-            }
-
-            targetClass = project.getClass(identifier.replace('.', '/'));
-            if (targetClass != null)
-            {
-                EventBus.getInstance().post(new ClassSelectedEvent(host, targetClass));
-                return;
-            }
-
-            for (ClassEntryModel cls : project.getAllClasses())
-            {
-                for (MethodEntry method : cls.getClassFile().getMethods())
-                {
-                    if (method.getName().equals(identifier))
-                    {
-                        EventBus.getInstance().post(new ClassSelectedEvent(host, cls));
-                        return;
-                    }
-                }
-            }
-        }
-        catch (Exception ignored)
-        {
-        }
-    }
-
-    void scrollToMethodDefinition(String methodName, String methodDesc)
-    {
-        if (!omitAnnotations.getAsBoolean() && methodDesc != null && classEntry.getMethodSpans() != null)
-        {
-            DecompileResult.MethodSpan span = classEntry.getMethodSpans().get(methodName + methodDesc);
-            if (span != null)
-            {
-                highlighter.highlightAndScrollToLine(span.getStartLine() - 1);
-                return;
-            }
-        }
-
         String text = textArea.getText();
-        String[] lines = text.split("\n");
-
-        String methodWithParen = methodName + "(";
-        String dotMethod = "." + methodName;
-        String thisMethod = "this." + methodName;
-
-        String quotedName = Pattern.quote(methodName);
-        Pattern declarationPattern = Pattern.compile("^\\s*(public|private|protected|static|final|abstract|synchronized|native|strictfp|\\s)+.*\\s+" + quotedName + "\\s*\\(");
-        Pattern simplePattern = Pattern.compile("^\\s+\\w+.*\\s+" + quotedName + "\\s*\\(");
-
-        List<Integer> matchingLines = new ArrayList<>();
-        for (int lineNum = 0; lineNum < lines.length; lineNum++)
+        SourceName name = project == null ? null : SourceName.at(text, offset);
+        if (name == null)
         {
-            String line = lines[lineNum];
-
-            if (!line.contains(methodWithParen))
-            {
-                continue;
-            }
-
-            if (line.contains(dotMethod) || line.contains(thisMethod))
-            {
-                continue;
-            }
-
-            String trimmed = line.trim();
-            if (trimmed.startsWith("return") || trimmed.startsWith("if") || trimmed.startsWith("while"))
-            {
-                continue;
-            }
-
-            boolean isDeclaration = declarationPattern.matcher(line).find() ||
-                    simplePattern.matcher(line).find();
-
-            if (isDeclaration)
-            {
-                matchingLines.add(lineNum);
-            }
-        }
-
-        if (matchingLines.isEmpty())
-        {
+            found.accept(null);
             return;
         }
-
-        if (matchingLines.size() == 1 || methodDesc == null)
-        {
-            highlighter.highlightAndScrollToLine(matchingLines.get(0));
-            return;
-        }
-
-        int descParamCount = MethodSignatureMatcher.countDescriptorParams(methodDesc);
-        String descReturnType = MethodSignatureMatcher.extractReturnTypeFromDesc(methodDesc);
-
-        for (int lineNum : matchingLines)
-        {
-            String line = lines[lineNum];
-            String sourceParams = SourceDeclarationParser.extractMethodParams(line);
-            int sourceParamCount = MethodSignatureMatcher.countParams(sourceParams);
-            String sourceReturnType = MethodSignatureMatcher.extractReturnTypeFromSource(line);
-            if (sourceParamCount == descParamCount &&
-                    MethodSignatureMatcher.paramsMatch(sourceParams, methodDesc) &&
-                    MethodSignatureMatcher.returnTypeMatches(sourceReturnType, descReturnType))
-            {
-                highlighter.highlightAndScrollToLine(lineNum);
-                return;
-            }
-        }
-
-        for (int lineNum : matchingLines)
-        {
-            String line = lines[lineNum];
-            String sourceParams = SourceDeclarationParser.extractMethodParams(line);
-            int sourceParamCount = MethodSignatureMatcher.countParams(sourceParams);
-            String sourceReturnType = MethodSignatureMatcher.extractReturnTypeFromSource(line);
-            if (sourceParamCount == descParamCount &&
-                    MethodSignatureMatcher.returnTypeMatches(sourceReturnType, descReturnType))
-            {
-                highlighter.highlightAndScrollToLine(lineNum);
-                return;
-            }
-        }
-
-        highlighter.highlightAndScrollToLine(matchingLines.get(0));
+        MemberLines shown = lines.get();
+        SwingWorkers.run(() -> new SourceReferences(project, classEntry, shown, text).find(name), found, failure -> ConsoleLogService.getInstance().error(name.getText() + " could not be looked up: " + Failures.describe(failure)));
     }
 
-    void scrollToFieldDefinition(String fieldName)
+    private Symbol around(int offset)
     {
-        if (!omitAnnotations.getAsBoolean() && classEntry.getFieldSpans() != null)
-        {
-            DecompileResult.MemberSpan span = fieldSpanByName(fieldName);
-            if (span != null)
-            {
-                highlighter.highlightAndScrollToLine(span.getStartLine() - 1);
-                return;
-            }
-        }
-
-        String text = textArea.getText();
-        String[] lines = text.split("\n");
-
-        String dotField = "." + fieldName;
-
-        String quotedName = Pattern.quote(fieldName);
-        Pattern declarationPattern = Pattern.compile("^\\s*(public|private|protected|static|final|volatile|transient|\\s)+.*\\s+" + quotedName + "\\s*[;=]");
-        Pattern simplePattern = Pattern.compile("^\\s+\\w+.*\\s+" + quotedName + "\\s*[;=]");
-
-        for (int lineNum = 0; lineNum < lines.length; lineNum++)
-        {
-            String line = lines[lineNum];
-
-            if (!line.contains(fieldName))
-            {
-                continue;
-            }
-
-            if (line.contains(dotField))
-            {
-                continue;
-            }
-
-            boolean isDeclaration = declarationPattern.matcher(line).find() ||
-                    simplePattern.matcher(line).find();
-
-            if (isDeclaration)
-            {
-                highlighter.highlightAndScrollToLine(lineNum);
-                return;
-            }
-        }
-    }
-
-    String getWordAtCaret()
-    {
+        Declaration declaration = null;
         try
         {
-            int caretPos = textArea.getCaretPosition();
-            String text = textArea.getText();
-            if (caretPos < 0 || caretPos > text.length())
-            {
-                return null;
-            }
-
-            int start = caretPos;
-            int end = caretPos;
-
-            while (start > 0 && Character.isJavaIdentifierPart(text.charAt(start - 1)))
-            {
-                start--;
-            }
-            while (end < text.length() && Character.isJavaIdentifierPart(text.charAt(end)))
-            {
-                end++;
-            }
-
-            if (start < end)
-            {
-                return text.substring(start, end);
-            }
-        }
-        catch (Exception ignored)
-        {
-        }
-        return null;
-    }
-
-    private ClassEntryModel findClassBySimpleName(String simpleName)
-    {
-        ProjectModel project = projectModel.get();
-        if (project == null)
-        {
-            return null;
-        }
-        for (ClassEntryModel entry : project.getAllClasses())
-        {
-            if (entry.getSimpleName().equals(simpleName))
-            {
-                return entry;
-            }
-        }
-        return null;
-    }
-
-    DeclarationInfo getDeclarationAtLine(int lineNumber)
-    {
-        DeclarationInfo fromSpans = declarationFromSpans(lineNumber);
-        if (fromSpans != null)
-        {
-            return fromSpans;
-        }
-        try
-        {
-            int startOffset = textArea.getLineStartOffset(lineNumber - 1);
-            int endOffset = textArea.getLineEndOffset(lineNumber - 1);
-            String lineText = textArea.getText(startOffset, endOffset - startOffset);
-
-            String className = SourceDeclarationParser.extractClassDeclaration(lineText);
-            if (className != null)
-            {
-                return new DeclarationInfo(DeclarationType.CLASS, className);
-            }
-
-            String methodName = SourceDeclarationParser.extractMethodDeclaration(lineText);
-            if (methodName != null)
-            {
-                String paramTypes = SourceDeclarationParser.extractMethodParams(lineText);
-                MethodEntryModel method = findMethodByNameAndParams(methodName, paramTypes);
-                if (method != null)
-                {
-                    return new DeclarationInfo(DeclarationType.METHOD, methodName, method.getDescriptor());
-                }
-                return new DeclarationInfo(DeclarationType.METHOD, methodName);
-            }
-
-            String fieldName = SourceDeclarationParser.extractFieldDeclaration(lineText);
-            if (fieldName != null)
-            {
-                return new DeclarationInfo(DeclarationType.FIELD, fieldName);
-            }
+            declaration = declarationAt(textArea.getLineOfOffset(offset) + 1);
         }
         catch (BadLocationException ignored)
         {
         }
-        return null;
+        return declaration == null ? Symbol.of(classEntry.getClassName()) : declaration.toSymbol();
     }
 
-    private DeclarationInfo declarationFromSpans(int lineNumber)
+    boolean scrollTo(Symbol symbol)
     {
-        if (omitAnnotations.getAsBoolean())
+        MemberLines members = lines.get().of(classEntry.getClassName(), symbol.getClassName());
+        MemberName member = symbol.getMember();
+        if (members == null)
+        {
+            return false;
+        }
+        LineSpan span = member == null ? members.getDeclaration() : (member.isMethod() ? members.getMethods() : members.getFields()).get(member.getName() + member.getDescriptor());
+        scrollTo(span);
+        return span != null;
+    }
+
+    void scrollToMethodDefinition(String methodName, String methodDesc)
+    {
+        Map<String, LineSpan> methods = lines.get().getMethods();
+        LineSpan exact = methods.get(methodName + methodDesc);
+        scrollTo(exact != null ? exact : firstNamed(methods, methodName + "("));
+    }
+
+    private static LineSpan firstNamed(Map<String, LineSpan> methods, String start)
+    {
+        return methods.entrySet().stream().filter(method -> method.getKey().startsWith(start)).map(Map.Entry::getValue).findFirst().orElse(null);
+    }
+
+    private void scrollTo(LineSpan span)
+    {
+        if (span != null)
+        {
+            highlighter.highlightAndScrollToLine(span.getStartLine() - 1);
+        }
+    }
+
+    String identifierAt(int offset)
+    {
+        String text = textArea.getText();
+        if (offset < 0 || offset > text.length())
         {
             return null;
         }
-        DecompileResult.MemberSpan classSpan = classEntry.getClassSpan();
-        if (classSpan != null && classSpan.contains(lineNumber))
+        int start = offset;
+        int end = offset;
+        while (start > 0 && Character.isJavaIdentifierPart(text.charAt(start - 1)))
         {
-            return new DeclarationInfo(DeclarationType.CLASS, classEntry.getSimpleName());
+            start--;
         }
-        Map<String, DecompileResult.MethodSpan> methodSpans = classEntry.getMethodSpans();
-        if (methodSpans != null)
+        while (end < text.length() && Character.isJavaIdentifierPart(text.charAt(end)))
         {
-            for (MethodEntryModel method : classEntry.getMethods())
+            end++;
+        }
+        return start < end ? text.substring(start, end) : null;
+    }
+
+    Declaration declarationAt(int line)
+    {
+        return declarationAt(classEntry, lines.get(), line);
+    }
+
+    private Declaration declarationAt(ClassEntryModel owner, MemberLines members, int line)
+    {
+        for (Map.Entry<String, MemberLines> nested : members.getNested().entrySet())
+        {
+            ClassEntryModel nestedClass = projectModel.get() == null ? null : projectModel.get().getClass(nested.getKey());
+            Declaration declaration = nestedClass == null ? null : declarationAt(nestedClass, nested.getValue(), line);
+            if (declaration != null)
             {
-                DecompileResult.MethodSpan span = methodSpans.get(method.getName() + method.getDescriptor());
-                if (span != null && span.contains(lineNumber))
-                {
-                    return new DeclarationInfo(DeclarationType.METHOD, method.getName(), method.getDescriptor());
-                }
+                return declaration;
             }
         }
-        Map<String, DecompileResult.MemberSpan> fieldSpans = classEntry.getFieldSpans();
-        if (fieldSpans != null)
+        if (isOn(members.getDeclaration(), line))
         {
-            for (FieldEntryModel field : classEntry.getFields())
+            return new Declaration(owner, null, null);
+        }
+        for (MethodEntryModel method : owner.getMethods())
+        {
+            if (isOn(members.getMethods().get(method.getName() + method.getDescriptor()), line))
             {
-                DecompileResult.MemberSpan span = fieldSpans.get(field.getName() + field.getDescriptor());
-                if (span != null && span.contains(lineNumber))
-                {
-                    return new DeclarationInfo(DeclarationType.FIELD, field.getName(), field.getDescriptor());
-                }
+                return new Declaration(owner, method, null);
+            }
+        }
+        for (FieldEntryModel field : owner.getFields())
+        {
+            if (isOn(members.getFields().get(field.getName() + field.getDescriptor()), line))
+            {
+                return new Declaration(owner, null, field);
             }
         }
         return null;
     }
 
-    private DecompileResult.MemberSpan fieldSpanByName(String fieldName)
+    private static boolean isOn(LineSpan span, int line)
     {
-        Map<String, DecompileResult.MemberSpan> fieldSpans = classEntry.getFieldSpans();
-        if (fieldSpans == null)
-        {
-            return null;
-        }
-        for (FieldEntryModel field : classEntry.getFields())
-        {
-            if (field.getName().equals(fieldName))
-            {
-                return fieldSpans.get(field.getName() + field.getDescriptor());
-            }
-        }
-        return null;
+        return span != null && span.contains(line);
     }
 
-    private MethodEntryModel findMethodByNameAndParams(String name, String sourceParams)
+    void showRenameDialog(Declaration declaration)
     {
-        List<MethodEntryModel> candidates = new ArrayList<>();
-        for (MethodEntryModel method : classEntry.getMethods())
+        if (declaration.method != null)
         {
-            if (method.getName().equals(name))
-            {
-                candidates.add(method);
-            }
+            actions.rename(declaration.method);
         }
-
-        if (candidates.isEmpty())
+        else if (declaration.field != null)
         {
-            return null;
+            actions.rename(declaration.field);
         }
-        if (candidates.size() == 1)
+        else
         {
-            return candidates.get(0);
-        }
-
-        int sourceParamCount = MethodSignatureMatcher.countParams(sourceParams);
-        for (MethodEntryModel method : candidates)
-        {
-            String desc = method.getDescriptor();
-            int descParamCount = MethodSignatureMatcher.countDescriptorParams(desc);
-            if (descParamCount == sourceParamCount)
-            {
-                if (MethodSignatureMatcher.paramsMatch(sourceParams, desc))
-                {
-                    return method;
-                }
-            }
-        }
-
-        for (MethodEntryModel method : candidates)
-        {
-            String desc = method.getDescriptor();
-            int descParamCount = MethodSignatureMatcher.countDescriptorParams(desc);
-            if (descParamCount == sourceParamCount)
-            {
-                return method;
-            }
-        }
-
-        return candidates.get(0);
-    }
-
-    void showRenameDialog(DeclarationInfo decl)
-    {
-        if (decl == null)
-        {
-            return;
-        }
-
-        Window window = SwingUtilities.getWindowAncestor(host);
-        if (!(window instanceof MainFrame))
-        {
-            return;
-        }
-        MainFrame mainFrame = (MainFrame) window;
-
-        switch (decl.type)
-        {
-            case CLASS:
-                mainFrame.showRenameClassDialog(classEntry);
-                break;
-            case METHOD:
-                MethodEntryModel methodModel = findMethodByName(decl.name);
-                if (methodModel != null)
-                {
-                    mainFrame.showRenameMethodDialog(classEntry, methodModel);
-                }
-                break;
-            case FIELD:
-                FieldEntryModel fieldModel = findFieldByName(decl.name);
-                if (fieldModel != null)
-                {
-                    mainFrame.showRenameFieldDialog(classEntry, fieldModel);
-                }
-                break;
+            actions.rename(declaration.owner);
         }
     }
 
-    void findUsagesOfDeclaration(DeclarationInfo decl)
+    void findUsagesOf(Declaration declaration)
     {
-        if (decl == null)
+        String className = declaration.owner.getClassName();
+        if (declaration.method != null)
         {
-            return;
+            EventBus.getInstance().post(FindUsagesEvent.forMethod(host, className, declaration.method.getName(), declaration.method.getDescriptor()));
         }
-
-        String className = classEntry.getClassName();
-        switch (decl.type)
+        else if (declaration.field != null)
         {
-            case CLASS:
-                EventBus.getInstance().post(FindUsagesEvent.forClass(host, className));
-                break;
-            case METHOD:
-                if (decl.descriptor != null)
-                {
-                    EventBus.getInstance().post(FindUsagesEvent.forMethod(host, className, decl.name, decl.descriptor));
-                }
-                else
-                {
-                    MethodEntryModel method = findMethodByName(decl.name);
-                    if (method != null)
-                    {
-                        EventBus.getInstance().post(FindUsagesEvent.forMethod(host, className, method.getName(), method.getDescriptor()));
-                    }
-                }
-                break;
-            case FIELD:
-                FieldEntryModel field = findFieldByName(decl.name);
-                if (field != null)
-                {
-                    EventBus.getInstance().post(FindUsagesEvent.forField(host, className, field.getName(), field.getFieldEntry().getDesc()));
-                }
-                break;
+            EventBus.getInstance().post(FindUsagesEvent.forField(host, className, declaration.field.getName(), declaration.field.getDescriptor()));
         }
-    }
-
-    private MethodEntryModel findMethodByName(String name)
-    {
-        for (MethodEntryModel method : classEntry.getMethods())
+        else
         {
-            if (method.getName().equals(name))
-            {
-                return method;
-            }
+            EventBus.getInstance().post(FindUsagesEvent.forClass(host, className));
         }
-        return null;
-    }
-
-    private FieldEntryModel findFieldByName(String name)
-    {
-        for (FieldEntryModel field : classEntry.getFields())
-        {
-            if (field.getName().equals(name))
-            {
-                return field;
-            }
-        }
-        return null;
     }
 }

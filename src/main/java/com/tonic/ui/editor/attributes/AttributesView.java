@@ -16,7 +16,6 @@ import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
 import java.awt.*;
 import java.awt.datatransfer.StringSelection;
-import java.util.Enumeration;
 import java.util.List;
 
 /** The attributes view of a class: its class, field and method attributes as a tree. */
@@ -25,8 +24,6 @@ public class AttributesView extends AbstractEditorView
 
     private final ClassEntryModel classEntry;
     private final JTree tree;
-    private final DefaultMutableTreeNode root;
-    private final DefaultTreeModel treeModel;
     private final JScrollPane scrollPane;
 
     private String lastSearch;
@@ -40,12 +37,9 @@ public class AttributesView extends AbstractEditorView
     {
         this.classEntry = classEntry;
 
-        root = new DefaultMutableTreeNode("Attributes");
-        treeModel = new DefaultTreeModel(root);
-        tree = new JTree(treeModel);
+        tree = new JTree(new DefaultMutableTreeNode("Attributes"));
 
         tree.setBackground(JStudioTheme.getBgTertiary());
-        tree.setForeground(JStudioTheme.getTextPrimary());
         tree.setFont(JStudioTheme.getCodeFont(12));
         tree.setRowHeight(22);
         tree.setRootVisible(false);
@@ -53,64 +47,22 @@ public class AttributesView extends AbstractEditorView
         tree.setCellRenderer(new AttributeTreeCellRenderer());
 
         scrollPane = new JScrollPane(tree);
-        scrollPane.setBorder(null);
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgTertiary());
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
         scrollPane.getVerticalScrollBar().setUnitIncrement(16);
 
-        add(overlayWrap(scrollPane), BorderLayout.CENTER);
+        add(loadingOverlay.over(scrollPane), BorderLayout.CENTER);
     }
 
     @Override
-    public void refresh()
+    protected void startLoading()
     {
-        if (loaded)
-        {
-            return;
-        }
-        cancelCurrentWorker();
-        loadingOverlay.showLoading("Loading attributes...");
-
-        SwingWorker<Void, Void> worker = new SwingWorker<>()
-        {
-            @Override
-            protected Void doInBackground()
-            {
-                return null;
-            }
-
-            @Override
-            protected void done()
-            {
-                loadingOverlay.hideLoading();
-                if (isCancelled()) return;
-                try
-                {
-                    get();
-                    loadAttributes();
-                    loaded = true;
-                }
-                catch (Exception e)
-                {
-                    root.removeAllChildren();
-                    root.add(new DefaultMutableTreeNode("Error loading attributes: " + e.getMessage()));
-                    treeModel.reload();
-                }
-            }
-        };
-        currentWorker = worker;
-        worker.execute();
+        load("Loading attributes...", load -> readAttributes(), root -> tree.setModel(new DefaultTreeModel(root)));
     }
 
-    private void loadAttributes()
+    private DefaultMutableTreeNode readAttributes()
     {
-        root.removeAllChildren();
-
+        DefaultMutableTreeNode root = new DefaultMutableTreeNode("Attributes");
         ClassFile cf = classEntry.getClassFile();
-        if (cf == null)
-        {
-            treeModel.reload();
-            return;
-        }
 
         List<Attribute> classAttrs = cf.getClassAttributes();
         if (classAttrs != null && !classAttrs.isEmpty())
@@ -163,13 +115,13 @@ public class AttributesView extends AbstractEditorView
             }
         }
 
-        treeModel.reload();
+        return root;
     }
 
     private void addAttributeNode(DefaultMutableTreeNode parent, Attribute attr, ClassFile cf)
     {
         String displayName = formatAttributeName(attr, cf);
-        AttributeNode attrNode = new AttributeNode(attr, displayName, getAttributeType(attr));
+        AttributeNode attrNode = new AttributeNode(displayName, getAttributeType(attr));
         DefaultMutableTreeNode node = new DefaultMutableTreeNode(attrNode);
 
         if (attr instanceof CodeAttribute)
@@ -400,49 +352,6 @@ public class AttributesView extends AbstractEditorView
     }
 
     @Override
-    protected void applyChildThemes()
-    {
-        tree.setBackground(JStudioTheme.getBgTertiary());
-        tree.setForeground(JStudioTheme.getTextPrimary());
-        scrollPane.getViewport().setBackground(JStudioTheme.getBgTertiary());
-        repaint();
-    }
-
-    @Override
-    public String getText()
-    {
-        StringBuilder sb = new StringBuilder();
-        sb.append("// Attributes for: ").append(classEntry.getClassName()).append("\n\n");
-        appendNodeText(root, sb, 0);
-        return sb.toString();
-    }
-
-    private void appendNodeText(DefaultMutableTreeNode node, StringBuilder sb, int indent)
-    {
-        String prefix = "  ".repeat(indent);
-        Object userObj = node.getUserObject();
-
-        if (userObj instanceof CategoryNode)
-        {
-            sb.append(prefix).append(((CategoryNode) userObj).name).append("\n");
-        }
-        else if (userObj instanceof AttributeNode)
-        {
-            sb.append(prefix).append("- ").append(((AttributeNode) userObj).displayName).append("\n");
-        }
-        else if (userObj instanceof String && !userObj.equals("Attributes"))
-        {
-            sb.append(prefix).append(userObj).append("\n");
-        }
-
-        Enumeration<?> children = node.children();
-        while (children.hasMoreElements())
-        {
-            appendNodeText((DefaultMutableTreeNode) children.nextElement(), sb, indent + 1);
-        }
-    }
-
-    @Override
     public void copySelection()
     {
         TreePath[] paths = tree.getSelectionPaths();
@@ -503,8 +412,14 @@ public class AttributesView extends AbstractEditorView
     @Override
     public void scrollToText(String text)
     {
-        if (text == null || text.isEmpty()) return;
+        if (text != null && !text.isEmpty())
+        {
+            whenLoaded(() -> selectFirst(text));
+        }
+    }
 
+    private void selectFirst(String text)
+    {
         String lowerText = text.toLowerCase();
         for (int i = 0; i < tree.getRowCount(); i++)
         {
@@ -565,13 +480,11 @@ public class AttributesView extends AbstractEditorView
 
     static class AttributeNode
     {
-        final Attribute attribute;
         final String displayName;
         final AttributeType type;
 
-        AttributeNode(Attribute attribute, String displayName, AttributeType type)
+        AttributeNode(String displayName, AttributeType type)
         {
-            this.attribute = attribute;
             this.displayName = displayName;
             this.type = type;
         }

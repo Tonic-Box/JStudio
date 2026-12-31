@@ -1,10 +1,10 @@
 package com.tonic.ui.dialog;
 
-import com.tonic.ui.core.component.ThemedJDialog;
 import com.tonic.ui.theme.JStudioTheme;
 import com.tonic.ui.theme.ThemeStyles;
 import lombok.Getter;
 
+import javax.swing.JDialog;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -20,7 +20,7 @@ import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 
 /** Base for the modal single-field rename dialogs: a current-value label, a name field, Cancel and Rename, with Enter and Escape bound; Rename closes only on a valid Java identifier. */
-public abstract class AbstractRenameDialog extends ThemedJDialog
+public abstract class AbstractRenameDialog extends JDialog
 {
 
     private final JTextField nameField;
@@ -33,7 +33,6 @@ public abstract class AbstractRenameDialog extends ThemedJDialog
 
         JPanel content = new JPanel(new GridBagLayout());
         content.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
-        content.setBackground(JStudioTheme.getBgPrimary());
 
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(5, 5, 5, 5);
@@ -50,7 +49,6 @@ public abstract class AbstractRenameDialog extends ThemedJDialog
         gbc.gridwidth = 1;
         gbc.gridy = 1;
         JLabel nameLabel = new JLabel("New Name:");
-        nameLabel.setForeground(JStudioTheme.getTextPrimary());
         content.add(nameLabel, gbc);
 
         gbc.gridx = 1;
@@ -61,7 +59,6 @@ public abstract class AbstractRenameDialog extends ThemedJDialog
         content.add(nameField, gbc);
 
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        buttonPanel.setBackground(JStudioTheme.getBgPrimary());
 
         JButton cancelButton = new JButton("Cancel");
         ThemeStyles.styleButton(cancelButton, false);

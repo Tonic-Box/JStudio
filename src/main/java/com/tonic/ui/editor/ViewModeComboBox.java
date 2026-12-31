@@ -4,8 +4,7 @@ import com.tonic.ui.theme.JStudioTheme;
 
 import javax.swing.*;
 import java.awt.*;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.function.Function;
 
 /** The view mode picker for class tabs, grouping modes under unselectable headers, with optional Live modes while attached. */
 public class ViewModeComboBox extends JComboBox<Object>
@@ -13,19 +12,12 @@ public class ViewModeComboBox extends JComboBox<Object>
 
     public static final String HEADER_PREFIX = "# ";
 
-    private static final Map<ViewMode, String> SHORTCUTS = new LinkedHashMap<>();
-
-    static
-    {
-        SHORTCUTS.put(ViewMode.SOURCE, "F5");
-        SHORTCUTS.put(ViewMode.BYTECODE, "F6");
-        SHORTCUTS.put(ViewMode.IR, "F7");
-        SHORTCUTS.put(ViewMode.AST, "F8");
-        SHORTCUTS.put(ViewMode.HEX, "");
-    }
-
-    /** Creates the picker with every static view mode, Source selected. */
-    public ViewModeComboBox()
+    /**
+     * Creates the picker with every static view mode, Source selected.
+     *
+     * @param keyNames names the key of a mode, or gives null when it has none
+     */
+    public ViewModeComboBox(Function<ViewMode, String> keyNames)
     {
         setFont(JStudioTheme.getCodeFont(11));
         setMaximumSize(new Dimension(180, 25));
@@ -54,7 +46,7 @@ public class ViewModeComboBox extends JComboBox<Object>
         addItem(ViewMode.STATISTICS);
         addItem(ViewMode.HEX);
 
-        setRenderer(new ViewModeListCellRenderer());
+        setRenderer(new ViewModeListCellRenderer(keyNames));
         setSelectedItem(ViewMode.SOURCE);
     }
 
@@ -84,8 +76,7 @@ public class ViewModeComboBox extends JComboBox<Object>
         }
         else if (!available && present)
         {
-            Object selected = getSelectedItem();
-            if (selected == ViewMode.LIVE_INSTANCES || selected == ViewMode.LIVE_STATICS)
+            if (getSelectedViewMode().isLive())
             {
                 setSelectedItem(ViewMode.SOURCE);
             }
@@ -129,13 +120,18 @@ public class ViewModeComboBox extends JComboBox<Object>
         }
     }
 
-    private static class ViewModeListCellRenderer extends DefaultListCellRenderer
+    private static final class ViewModeListCellRenderer extends DefaultListCellRenderer
     {
+        private final Function<ViewMode, String> keyNames;
+
+        private ViewModeListCellRenderer(Function<ViewMode, String> keyNames)
+        {
+            this.keyNames = keyNames;
+        }
 
         @Override
         public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus)
         {
-
             JLabel label = (JLabel) super.getListCellRendererComponent(list, value, index, false, false);
 
             if (value instanceof String && ((String) value).startsWith(HEADER_PREFIX))
@@ -153,11 +149,11 @@ public class ViewModeComboBox extends JComboBox<Object>
             if (value instanceof ViewMode)
             {
                 ViewMode mode = (ViewMode) value;
-                String shortcut = SHORTCUTS.get(mode);
+                String key = keyNames.apply(mode);
 
-                if (shortcut != null && !shortcut.isEmpty())
+                if (key != null && index >= 0)
                 {
-                    label.setText(String.format("<html><b>%s</b> <span style='color:gray'>(%s)</span></html>", mode.getDisplayName(), shortcut));
+                    label.setText(String.format("<html><b>%s</b> <span style='color:gray'>(%s)</span></html>", mode.getDisplayName(), key));
                 }
                 else
                 {

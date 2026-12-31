@@ -11,13 +11,16 @@ public abstract class SimulationFinding
 {
 
     /** The kind of a finding. */
+    @Getter
+    @RequiredArgsConstructor
     public enum FindingType
     {
-        OPAQUE_PREDICATE,
-        DEAD_CODE,
-        CONSTANT_VALUE,
-        TAINTED_VALUE,
-        DECRYPTED_STRING
+        OPAQUE_PREDICATE("Opaque Predicates"),
+        DEAD_CODE("Dead Code"),
+        DECRYPTED_STRING("Decrypted Strings"),
+        TAINTED_VALUE("Taint Flows");
+
+        private final String displayName;
     }
 
     /** How serious a finding is, from INFO up to CRITICAL. */
@@ -36,6 +39,7 @@ public abstract class SimulationFinding
     protected final FindingType type;
     protected final Severity severity;
     protected final int bytecodeOffset;
+    protected final int blockId;
 
     /**
      * Finds the bytecode offset of an IR instruction.
@@ -54,6 +58,17 @@ public abstract class SimulationFinding
             return instruction.getBytecodeOffset();
         }
         return instruction.getBlock() != null ? instruction.getBlock().getBytecodeOffset() : -1;
+    }
+
+    /**
+     * Finds the block an IR instruction is in.
+     *
+     * @param instruction the instruction, or null
+     * @return the block's id, or -1 if it has none
+     */
+    public static int blockIdOf(IRInstruction instruction)
+    {
+        return instruction == null || instruction.getBlock() == null ? -1 : instruction.getBlock().getId();
     }
 
     /**

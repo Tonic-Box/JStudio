@@ -34,7 +34,6 @@ class DotParserTest
                         + "}\n";
         DotGraph g = DotParser.parse(dot);
 
-        assertTrue(g.isDirected());
         assertEquals(DotGraph.Rankdir.LR, g.getRankdir());
         assertEquals(3, g.getNodes().size());
         assertEquals("Start", node(g, "A").getLabel());
@@ -61,7 +60,6 @@ class DotParserTest
                         + "}\n";
         DotGraph g = DotParser.parse(dot);
 
-        assertFalse(g.isDirected());
         assertTrue(node(g, "X").isRounded());
         assertTrue(node(g, "X").isDashed());
         assertEquals(1, g.getEdges().size());

@@ -134,16 +134,6 @@ public class RecentFilesManager
         }
     }
 
-    /**
-     * Unregisters a listener.
-     *
-     * @param listener the listener to remove
-     */
-    public void removeListener(RecentFilesListener listener)
-    {
-        listeners.remove(listener);
-    }
-
     private void loadFromPreferences()
     {
         recentFiles.clear();

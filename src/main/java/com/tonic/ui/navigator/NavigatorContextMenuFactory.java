@@ -1,9 +1,13 @@
 package com.tonic.ui.navigator;
 
+import com.tonic.model.MemberName;
+import com.tonic.model.Symbol;
+import com.tonic.util.Failures;
+import com.tonic.service.ConsoleLogService;
 import com.tonic.ui.MainFrame;
 import com.tonic.ui.core.util.JvmDescriptorFormatter;
 import com.tonic.ui.editor.ViewMode;
-import com.tonic.ui.live.LiveAttachService;
+import com.tonic.service.live.LiveAttachService;
 import com.tonic.event.EventBus;
 import com.tonic.event.events.ClassSelectedEvent;
 import com.tonic.event.events.FindUsagesEvent;
@@ -15,6 +19,7 @@ import com.tonic.model.ResourceEntryModel;
 import com.tonic.plugin.api.ui.NavigatorAction;
 import com.tonic.plugin.api.ui.NavigatorActionProvider;
 import com.tonic.plugin.api.ui.NavigatorContext;
+import com.tonic.ui.live.trace.TraceActions;
 import com.tonic.ui.theme.JStudioTheme;
 
 import javax.swing.BorderFactory;
@@ -105,8 +110,9 @@ final class NavigatorContextMenuFactory
                     actions.addAll(contributed);
                 }
             }
-            catch (Exception ex)
+            catch (RuntimeException e)
             {
+                ConsoleLogService.getInstance().error("A plugin's navigator actions failed: " + Failures.describe(e));
             }
         }
         if (actions.isEmpty())
@@ -165,17 +171,25 @@ final class NavigatorContextMenuFactory
     {
         MethodEntryModel method = node.getMethodEntry();
 
+        Symbol symbol = Symbol.of(new MemberName(method.getOwner().getClassName(), method.getName(), method.getDescriptor()));
         addMenuItem(menu, "Find Usages", () -> EventBus.getInstance().post(FindUsagesEvent.forMethod(eventSource, method.getOwner().getClassName(), method.getName(), method.getDescriptor())));
+        addMenuItem(menu, "Go to Implementation", () -> mainFrame.getHierarchyActions().goToImplementation(symbol));
+        addMenuItem(menu, "Go to Super Method", () -> mainFrame.getHierarchyActions().goToSuper(symbol));
 
         menu.addSeparator();
 
-        addMenuItem(menu, "Execute Method...", () -> mainFrame.openExecuteMethodDialog(method));
+        addMenuItem(menu, "Execute Method...", () -> mainFrame.getVmCommands().execute(method, false));
+        addMenuItem(menu, "Debug Method...", () -> mainFrame.getVmCommands().execute(method, true));
 
         addMenuItem(menu, "Fuzz & Generate Tests...", () -> actions.openFuzzTestDialog(method));
+        if (method.hasCode() || method.isAbstract())
+        {
+            addTraceItem(menu, symbol, method.isAbstract() ? "Trace Implementations" : "Trace Method");
+        }
 
         menu.addSeparator();
 
-        addMenuItem(menu, "Rename Method...", () -> mainFrame.showRenameMethodDialog(method.getOwner(), method));
+        addMenuItem(menu, "Rename Method...", () -> mainFrame.getRenameActions().renameMethod(method));
 
         menu.addSeparator();
 
@@ -196,6 +210,15 @@ final class NavigatorContextMenuFactory
         });
     }
 
+    private void addTraceItem(JPopupMenu menu, Symbol symbol, String name)
+    {
+        if (LiveAttachService.getInstance().isAttached())
+        {
+            TraceActions traces = mainFrame.getLiveTools().getTraceActions();
+            addMenuItem(menu, traces.isTraced(symbol) ? "Stop Tracing" : name, () -> traces.toggle(symbol));
+        }
+    }
+
     private void buildFieldMenu(JPopupMenu menu, NavigatorNode.FieldNode node)
     {
         FieldEntryModel field = node.getFieldEntry();
@@ -214,7 +237,7 @@ final class NavigatorContextMenuFactory
 
         menu.addSeparator();
 
-        addMenuItem(menu, "Rename Field...", () -> mainFrame.showRenameFieldDialog(field.getOwner(), field));
+        addMenuItem(menu, "Rename Field...", () -> mainFrame.getRenameActions().renameField(field));
 
         menu.addSeparator();
 
@@ -237,20 +260,22 @@ final class NavigatorContextMenuFactory
 
         if (classEntry.hasMainMethod() && !LiveAttachService.getInstance().isAttached())
         {
-            addMenuItem(menu, "Run " + classEntry.getSimpleName() + ".main()", () -> mainFrame.runMainClass(classEntry));
+            addMenuItem(menu, "Run " + classEntry.getSimpleName() + ".main()", () -> mainFrame.getProgramRuns().run(classEntry));
         }
 
         addMenuItem(menu, "Find Usages", () -> EventBus.getInstance().post(FindUsagesEvent.forClass(eventSource, classEntry.getClassName())));
+        addMenuItem(menu, "Type Hierarchy", () -> mainFrame.getHierarchyActions().showTypes(classEntry.getClassName()));
+        addTraceItem(menu, Symbol.of(classEntry.getClassName()), "Trace All Methods");
 
         menu.addSeparator();
 
-        addMenuItem(menu, "Rename Class...", () -> actions.renameClass(classEntry));
+        addMenuItem(menu, "Rename Class...", () -> mainFrame.getRenameActions().renameClass(classEntry));
 
         addMenuItem(menu, "Delete", () -> actions.deleteClass(classEntry));
 
         menu.addSeparator();
 
-        addMenuItem(menu, "Export Class...", () -> mainFrame.exportClass(classEntry));
+        addMenuItem(menu, "Export Class...", () -> mainFrame.getClassExports().exportClass(classEntry));
 
         menu.addSeparator();
 
@@ -300,8 +325,6 @@ final class NavigatorContextMenuFactory
     private void addMenuItem(JPopupMenu menu, String text, Runnable action)
     {
         JMenuItem item = new JMenuItem(text);
-        item.setBackground(JStudioTheme.getBgSecondary());
-        item.setForeground(JStudioTheme.getTextPrimary());
         item.addActionListener(e -> action.run());
         menu.add(item);
     }

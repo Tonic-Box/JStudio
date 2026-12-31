@@ -1,10 +1,11 @@
 package com.tonic.ui.vm.dialog.result;
 
 import com.tonic.ui.core.component.ThemedJPanel;
+import com.tonic.ui.core.component.ThemedJTable;
 import com.tonic.ui.core.constants.UIConstants;
 import com.tonic.ui.theme.JStudioTheme;
-import com.tonic.ui.vm.model.ExecutionResult;
-import com.tonic.ui.vm.model.MethodCall;
+import com.tonic.service.vm.model.ExecutionResult;
+import com.tonic.service.vm.model.MethodCall;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
@@ -33,7 +34,6 @@ public class StatisticsPanel extends ThemedJPanel
 
         JPanel metricsPanel = new JPanel();
         metricsPanel.setLayout(new BoxLayout(metricsPanel, BoxLayout.Y_AXIS));
-        metricsPanel.setBackground(JStudioTheme.getBgPrimary());
 
         metricsPanel.add(createSection("Timing"));
         totalTimeLabel = createMetricLabel("Total time:", "0ms");
@@ -69,23 +69,13 @@ public class StatisticsPanel extends ThemedJPanel
                 return false;
             }
         };
-        JTable hotMethodsTable = new JTable(hotMethodsModel);
-        hotMethodsTable.setBackground(JStudioTheme.getBgPrimary());
-        hotMethodsTable.setForeground(JStudioTheme.getTextPrimary());
-        hotMethodsTable.setSelectionBackground(JStudioTheme.getSelection());
-        hotMethodsTable.setGridColor(JStudioTheme.getBorder());
-        hotMethodsTable.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_CODE));
-        hotMethodsTable.getTableHeader().setBackground(JStudioTheme.getBgSecondary());
-        hotMethodsTable.getTableHeader().setForeground(JStudioTheme.getTextPrimary());
-        hotMethodsTable.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
-
+        JTable hotMethodsTable = new ThemedJTable(hotMethodsModel);
         hotMethodsTable.getColumnModel().getColumn(0).setPreferredWidth(300);
         hotMethodsTable.getColumnModel().getColumn(1).setPreferredWidth(60);
         hotMethodsTable.getColumnModel().getColumn(2).setPreferredWidth(80);
 
         JScrollPane tableScroll = new JScrollPane(hotMethodsTable);
         tableScroll.setBorder(BorderFactory.createLineBorder(JStudioTheme.getBorder()));
-        tableScroll.getViewport().setBackground(JStudioTheme.getBgPrimary());
         tableScroll.setPreferredSize(new Dimension(0, 150));
 
         add(tableScroll, BorderLayout.CENTER);
@@ -97,7 +87,6 @@ public class StatisticsPanel extends ThemedJPanel
     {
         JLabel label = new JLabel(title);
         label.setFont(JStudioTheme.getUIFont(UIConstants.FONT_SIZE_NORMAL).deriveFont(Font.BOLD));
-        label.setForeground(JStudioTheme.getTextPrimary());
         label.setAlignmentX(LEFT_ALIGNMENT);
         label.setBorder(BorderFactory.createEmptyBorder(0, 0, UIConstants.SPACING_SMALL + 1, 0));
         return label;
@@ -107,7 +96,6 @@ public class StatisticsPanel extends ThemedJPanel
     {
         JLabel label = new JLabel("  " + name + "  " + value);
         label.setFont(JStudioTheme.getCodeFont(UIConstants.FONT_SIZE_NORMAL));
-        label.setForeground(JStudioTheme.getTextPrimary());
         label.setAlignmentX(LEFT_ALIGNMENT);
         return label;
     }
@@ -141,7 +129,7 @@ public class StatisticsPanel extends ThemedJPanel
 
         List<MethodCall> calls = result.getMethodCalls();
         int totalCalls = calls.size();
-        updateMetricLabel(totalCallsLabel, "Total calls:", String.valueOf(totalCalls));
+        updateMetricLabel(totalCallsLabel, "Total calls:", totalCalls + (result.isTraceCut() ? " recorded, the rest is left out" : ""));
 
         Set<String> uniqueMethods = new HashSet<>();
         int maxDepth = 0;

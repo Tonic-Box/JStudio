@@ -106,6 +106,18 @@ public class CommentStore
         return commentsById.size();
     }
 
+    /**
+     * Moves the comments along with what they are on.
+     *
+     * @param renames what was renamed
+     */
+    public void follow(Renames renames)
+    {
+        List<Comment> comments = getAllComments();
+        comments.forEach(comment -> comment.follow(renames));
+        setComments(comments);
+    }
+
     /** Removes every comment. */
     public void clear()
     {

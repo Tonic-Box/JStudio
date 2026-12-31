@@ -1,191 +1,73 @@
 package com.tonic.ui.editor.graph;
 
+import com.tonic.model.ClassEntryModel;
 import com.tonic.model.ClassPools;
+import com.tonic.model.MethodEntryModel;
+import com.tonic.ui.editor.graph.render.SDGVertexRenderer;
+import com.tonic.ui.graph.diagram.Diagram;
+import com.tonic.ui.graph.diagram.EdgeStyle;
 import com.tonic.yabr.analysis.callgraph.CallGraph;
 import com.tonic.yabr.analysis.common.MethodReference;
 import com.tonic.yabr.analysis.graph.export.SDGDOTExporter;
+import com.tonic.yabr.analysis.pdg.edge.PDGDependenceType;
 import com.tonic.yabr.analysis.pdg.edge.PDGEdge;
-import com.tonic.yabr.analysis.pdg.node.PDGNode;
 import com.tonic.yabr.analysis.pdg.sdg.SDG;
 import com.tonic.yabr.analysis.pdg.sdg.SDGBuilder;
-import com.tonic.yabr.analysis.ssa.SSA;
+import com.tonic.yabr.analysis.ssa.ProgramModel;
 import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
-import com.tonic.yabr.parser.ClassFile;
-import com.tonic.yabr.parser.MethodEntry;
-import com.tonic.ui.editor.graph.render.GraphVertex;
-import com.tonic.ui.editor.graph.render.SDGVertexRenderer;
-import com.tonic.model.ClassEntryModel;
-import com.tonic.model.MethodEntryModel;
+import com.tonic.yabr.parser.ClassPool;
 
-import java.util.HashMap;
-import java.util.LinkedHashMap;
+import java.io.IOException;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
-/** The system dependence graph view of a class: its methods' dependence graphs joined by call and parameter edges. */
-public class SDGView extends BaseGraphView
+/** The system dependence graph view: the calls and parameters that join the methods of a class, all of them or one with its callers and callees. */
+public class SDGView extends AbstractGraphView
 {
 
-    private SDG sdg;
-    private String prepareError = null;
-    private final SDGVertexRenderer renderer = new SDGVertexRenderer();
-
     /**
-     * Creates the view and fills the method filter from the class.
+     * Creates the view.
      *
      * @param classEntry the class to graph
      */
     public SDGView(ClassEntryModel classEntry)
     {
-        super(classEntry);
-        populateMethodFilter();
+        super(classEntry, true);
     }
 
     @Override
-    protected void prepareGraphData()
+    protected Drawing prepare(MethodEntryModel chosen)
     {
-        sdg = null;
-        prepareError = null;
-        Map<MethodReference, IRMethod> irMethods = new LinkedHashMap<>();
-
-        ClassFile classFile = classEntry.getClassFile();
-
-        for (MethodEntryModel method : classEntry.getMethods())
-        {
-            MethodEntry entry = method.getMethodEntry();
-            if (entry.getCodeAttribute() == null) continue;
-
-            try
-            {
-                SSA ssa = new SSA(classFile.getConstPool());
-                IRMethod irMethod = ssa.lift(entry);
-                if (irMethod != null)
-                {
-                    MethodReference ref = new MethodReference(classFile.getClassName(), method.getName(), entry.getDesc());
-                    irMethods.put(ref, irMethod);
-                }
-            }
-            catch (Exception ignored)
-            {
-            }
-        }
-
-        if (irMethods.isEmpty())
-        {
-            return;
-        }
-
-        try
-        {
-            CallGraph callGraph = CallGraph.build(ClassPools.withCopyOf(classFile));
-            sdg = SDGBuilder.build(callGraph, irMethods);
-        }
-        catch (Exception e)
-        {
-            prepareError = "Failed to build SDG: " + e.getMessage();
-        }
+        MethodReference method = chosen == null ? null : new MethodReference(classEntry.getClassName(), chosen.getName(), chosen.getMethodEntry().getDesc());
+        return diagram -> draw(method, diagram);
     }
 
-    @Override
-    protected void rebuildGraph()
+    private String draw(MethodReference chosen, Diagram diagram) throws IOException
     {
-        clearGraph();
-
-        if (prepareError != null)
+        ClassPool pool = ClassPools.withCopyOf(classEntry.getClassFile());
+        CallGraph calls = CallGraph.build(pool);
+        Map<MethodReference, IRMethod> bodies = ProgramModel.of(pool).bodies();
+        if (chosen != null)
         {
-            showError(prepareError);
-            return;
+            Set<MethodReference> shown = new HashSet<>(calls.getCallers(chosen));
+            shown.addAll(calls.getCallees(chosen));
+            shown.add(chosen);
+            bodies.keySet().retainAll(shown);
         }
+        diagram.stopIfCancelled();
 
-        if (sdg == null)
+        SDG graph = SDGBuilder.build(calls, bodies);
+        diagram.addVertices(graph.getAllNodes(), new SDGVertexRenderer());
+        for (PDGEdge edge : graph.getParameterEdges())
         {
-            return;
+            EdgeStyle style = edge.getType() == PDGDependenceType.CALL ? EdgeStyle.FLOW : EdgeStyle.DATA;
+            diagram.addEdge(edge.getSource(), edge.getTarget(), "", style.getStyle());
         }
-
-        graph.getModel().beginUpdate();
-        try
+        for (PDGEdge edge : graph.getSummaryEdges())
         {
-            renderSDG();
-            applyHierarchicalLayout();
+            diagram.addEdge(edge.getSource(), edge.getTarget(), "summary", EdgeStyle.CONTROL.getStyle());
         }
-        finally
-        {
-            graph.getModel().endUpdate();
-        }
-    }
-
-    private void renderSDG()
-    {
-        if (sdg == null) return;
-
-        Object parent = graph.getDefaultParent();
-        Map<PDGNode, Object> nodeMap = new HashMap<>();
-
-        for (PDGNode node : sdg.getAllNodes())
-        {
-            GraphVertex<PDGNode> vertex = new GraphVertex<>(node, renderer);
-            String style = vertex.getStyle();
-
-            Object cell = graph.insertVertex(parent, null, vertex, 0, 0, 150, 60, style);
-            graph.updateCellSize(cell);
-            nodeMap.put(node, cell);
-        }
-
-        for (PDGEdge edge : sdg.getParameterEdges())
-        {
-            Object source = nodeMap.get(edge.getSource());
-            Object target = nodeMap.get(edge.getTarget());
-
-            if (source != null && target != null)
-            {
-                String edgeStyle = getEdgeStyle(edge);
-                graph.insertEdge(parent, null, "", source, target, edgeStyle);
-            }
-        }
-
-        for (PDGEdge edge : sdg.getSummaryEdges())
-        {
-            Object source = nodeMap.get(edge.getSource());
-            Object target = nodeMap.get(edge.getTarget());
-
-            if (source != null && target != null)
-            {
-                graph.insertEdge(parent, null, "summary", source, target, "DATA");
-            }
-        }
-    }
-
-    private String getEdgeStyle(PDGEdge edge)
-    {
-        switch (edge.getType())
-        {
-            case CALL:
-                return "CFG";
-            case PARAMETER_IN:
-            case PARAMETER_OUT:
-                return "DATA";
-            case SUMMARY:
-                return "CONTROL";
-            default:
-                return "DATA";
-        }
-    }
-
-    @Override
-    protected String generateDOT()
-    {
-        if (sdg == null)
-        {
-            return "// No SDG data available\n// Build the graph first by switching to this view";
-        }
-
-        try
-        {
-            SDGDOTExporter exporter = new SDGDOTExporter();
-            return exporter.export(sdg);
-        }
-        catch (Exception e)
-        {
-            return "// Error generating DOT: " + e.getMessage();
-        }
+        return new SDGDOTExporter().export(graph);
     }
 }

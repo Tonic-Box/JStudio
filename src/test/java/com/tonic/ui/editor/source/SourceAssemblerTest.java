@@ -1,48 +1,30 @@
 package com.tonic.ui.editor.source;
 
-import com.tonic.yabr.analysis.source.decompile.DecompileResult;
-import com.tonic.model.ClassEntryModel;
+import com.tonic.model.ClassSource;
+import com.tonic.model.LineSpan;
+import com.tonic.model.MemberLines;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 class SourceAssemblerTest
 {
 
     private static final String SOURCE = String.join("\n", "package x;", "public class C {", "  void foo() {", "    a();", "  }", "", "  int bar() {", "    return b;", "  }", "}");
 
-    private static DecompileResult.MethodSpan span(int start, int end)
-    {
-        DecompileResult.MethodSpan s = mock(DecompileResult.MethodSpan.class);
-        when(s.getStartLine()).thenReturn(start);
-        when(s.getEndLine()).thenReturn(end);
-        return s;
-    }
-
-    private static ClassEntryModel classWithSpans()
-    {
-        Map<String, DecompileResult.MethodSpan> spans = new HashMap<>();
-        spans.put("foo()V", span(3, 5));
-        spans.put("bar()I", span(7, 9));
-        ClassEntryModel cls = mock(ClassEntryModel.class);
-        when(cls.getMethodSpans()).thenReturn(spans);
-        return cls;
-    }
+    private static final ClassSource WRITTEN = new ClassSource(SOURCE, new MemberLines(Map.of(), Map.of("foo()V", new LineSpan(3, 5), "bar()I", new LineSpan(7, 9)), Map.of(), null, Map.of()));
 
     @Test
     void splicesShellAndBodiesKeepingGapsAndFooter()
     {
-        ClassEntryModel cls = classWithSpans();
         Map<String, String> bodies = new HashMap<>();
         bodies.put("foo()V", "  void foo() {\n    doThing();\n  }");
         bodies.put("bar()I", "  int bar() {\n    return cachedSize;\n  }");
 
-        String out = SourceAssembler.assemble(cls, SOURCE, "package x;\npublic class C {", bodies);
+        String out = SourceAssembler.assemble(WRITTEN, "package x;\npublic class C {", bodies);
 
         assertTrue(out.contains("doThing();"), out);
         assertTrue(out.contains("return cachedSize;"), out);
@@ -56,11 +38,10 @@ class SourceAssemblerTest
     @Test
     void missingBodyKeepsOriginalSlice()
     {
-        ClassEntryModel cls = classWithSpans();
         Map<String, String> bodies = new HashMap<>();
         bodies.put("foo()V", "  void foo() {\n    doThing();\n  }");
 
-        String out = SourceAssembler.assemble(cls, SOURCE, "package x;\npublic class C {", bodies);
+        String out = SourceAssembler.assemble(WRITTEN, "package x;\npublic class C {", bodies);
 
         assertTrue(out.contains("doThing();"));
         assertTrue(out.contains("return b;"), out);
@@ -69,9 +50,8 @@ class SourceAssemblerTest
     @Test
     void headerAndMethodSlices()
     {
-        ClassEntryModel cls = classWithSpans();
-        assertEquals("package x;\npublic class C {", SourceAssembler.headerSource(cls, SOURCE));
-        assertEquals("  void foo() {\n    a();\n  }", SourceAssembler.methodSource(cls, SOURCE, "foo", "()V"));
-        assertNull(SourceAssembler.methodSource(cls, SOURCE, "nope", "()V"));
+        assertEquals("package x;\npublic class C {", SourceAssembler.headerSource(WRITTEN));
+        assertEquals("  void foo() {\n    a();\n  }", SourceAssembler.methodSource(WRITTEN, "foo", "()V"));
+        assertNull(SourceAssembler.methodSource(WRITTEN, "nope", "()V"));
     }
 }

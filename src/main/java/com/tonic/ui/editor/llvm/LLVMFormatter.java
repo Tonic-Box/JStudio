@@ -5,6 +5,7 @@ import com.tonic.yabr.analysis.ssa.cfg.IRMethod;
 import com.tonic.yabr.analysis.ssa.llvm.LlvmLowering;
 import com.tonic.yabr.analysis.ssa.llvm.LlvmLoweringConfig;
 import com.tonic.yabr.parser.MethodEntry;
+import com.tonic.yabr.util.VisibleText;
 import lombok.Getter;
 
 /** Lowers one method's SSA IR to textual LLVM IR for display; a method the lowerer cannot handle becomes a comment instead of failing the view. */
@@ -52,11 +53,11 @@ public class LLVMFormatter
         }
         catch (UnsupportedOperationException e)
         {
-            return "; [not lowerable to LLVM: " + e.getMessage() + "]\n";
+            return "; [not lowerable to LLVM: " + VisibleText.of(e.getMessage()) + "]\n";
         }
         catch (Exception e)
         {
-            return "; Error lowering to LLVM: " + e.getMessage() + "\n";
+            return "; Error lowering to LLVM: " + VisibleText.of(e.getMessage()) + "\n";
         }
     }
 }
