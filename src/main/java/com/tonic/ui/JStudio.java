@@ -16,7 +16,7 @@ public class JStudio
 {
 
     public static final String APP_NAME = "JStudio";
-    public static final String APP_VERSION = "25.0.0";
+    public static final String APP_VERSION = "26.0.0";
 
     private static final int LONGEST_TRACE = 60;
 

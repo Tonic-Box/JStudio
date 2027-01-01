@@ -7,7 +7,25 @@ plugins {
     id("maven-publish")
 }
 group = "com.tonic.ui"
-version = "25.0-SNAPSHOT"
+version = "26.0-SNAPSHOT"
+
+val releaseNotes = """
+# New Features
+- One debugger for JStudio's own VM and for other running programs
+- Live: trace method calls, scan and edit values, record with Flight Recorder, capture classes as they load
+- Rename while connected to a running program
+- Type hierarchy, implementations and super methods
+- Export the source of all classes, import and export ProGuard, Tiny v2 and SRG mappings
+- Command line can decompile and query
+- Scripts in JavaScript or Groovy share the same helpers
+- Panels dock anywhere or move to their own window, all commands in one searchable list
+
+# Cleanup & Bug Fixes
+- Slow work runs in the background, slow decompiles show a spinner
+- Hidden characters are escaped in the bytecode, SSA, AST and LLVM views
+- Updated to YABR 2.0.0 with many decompiler fixes
+- Shorter README, command line guide
+""".trim()
 
 // Publish the regular (thin) jar to Maven Local so external plugins (e.g. JSAIPlugin) can compile against the
 // JStudio API. NOT the shadow fat jar - plugins get com.tonic.* classes only; the host supplies deps at runtime.
@@ -82,6 +100,7 @@ java {
 allprojects {
     tasks.withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
+        mustRunAfter(":checkRelease")
     }
 }
 
@@ -166,6 +185,55 @@ tasks.shadowJar {
 
 tasks.build {
     dependsOn(tasks.shadowJar)
+}
+
+fun outputOf(vararg command: String): String = providers.exec { commandLine(*command) }.standardOutput.asText.get().trim()
+
+val releaseTag = version.toString().removeSuffix("-SNAPSHOT")
+
+val checkRelease by tasks.registering {
+    group = "release-pipeline"
+    description = "Checks that the version is new and that everything is committed and pushed"
+    doLast {
+        val appVersion = Regex("APP_VERSION = \"(.*)\"").find(file("src/main/java/com/tonic/ui/JStudio.java").readText())?.groupValues?.get(1)
+        if (appVersion != "$releaseTag.0") {
+            throw GradleException("build.gradle.kts has version $version, but APP_VERSION in JStudio.java is $appVersion")
+        }
+
+        val released = outputOf("git", "ls-remote", "--tags", "--refs", "origin").lines().mapNotNull { Regex("refs/tags/(\\d+)").find(it)?.groupValues?.get(1)?.toInt() }.maxOrNull() ?: 0
+        if (releaseTag.substringBefore('.').toInt() <= released) {
+            throw GradleException("Version $released is already released. The updater compares only the first number, so the next version is ${released + 1}.0")
+        }
+
+        if (outputOf("git", "status", "--porcelain").isNotEmpty()) {
+            throw GradleException("There are changes that are not committed")
+        }
+        if (outputOf("git", "ls-remote", "origin", "refs/heads/main").substringBefore('\t') != outputOf("git", "rev-parse", "HEAD")) {
+            throw GradleException("The current commit is not the one on GitHub's main branch, push or pull first")
+        }
+
+        if (providers.exec { commandLine("gh", "auth", "status"); isIgnoreExitValue = true }.result.get().exitValue != 0) {
+            throw GradleException("The GitHub CLI is not logged in, run: gh auth login")
+        }
+    }
+}
+
+tasks.register("buildRelease") {
+    group = "release-pipeline"
+    description = "Runs the tests and builds JStudio.jar with its checksum"
+    dependsOn(allprojects.map { it.absoluteProjectPath("check") }, shadowJarChecksum)
+}
+
+tasks.register("publishRelease") {
+    group = "release-pipeline"
+    description = "Creates a GitHub release with JStudio.jar, its checksum and the release notes of this file"
+    dependsOn(checkRelease, "buildRelease")
+    doLast {
+        exec {
+            commandLine("gh", "release", "create", releaseTag, "build/libs/JStudio.jar", "build/libs/JStudio.jar.sha256", "--target", outputOf("git", "rev-parse", "HEAD"), "--title", "v$releaseTag", "--notes-file", "-", "--latest")
+            standardInput = releaseNotes.byteInputStream()
+        }
+    }
 }
 
 tasks.register<JavaExec>("runCli") {
