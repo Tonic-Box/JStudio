@@ -70,6 +70,7 @@ A tabbed editor renders each class through multiple views (selectable from the v
 
 Debugs methods in JStudio's own VM and programs in another JVM in the same window. See [Debugger](debugger.md).
 
+- **Run** - start a class with a `main` method in a JVM of its own, with arguments, VM options, working directory and JDK to choose, its output and an input line. The debugger and the live tools are connected to it.
 - **Breakpoints** - on a source line or an instruction, set from either view; can be turned off or ignored, are saved with the project, and follow renames and edits.
 - **Stepping** - into, over and out by source line or by instruction, run to a line, pause; every instruction of a JVM can be stepped, not only lines.
 - **Variables** - locals, fields and array elements, shown and edited, with the names of the decompiled source even if the class records none; the operand stack in JStudio's VM.
@@ -110,6 +111,7 @@ Connect to a running program (Java 11 or later) on the same machine, or start on
 ## Transforms
 
 - **SSA optimizations** - constant folding, copy propagation, dead-code elimination, strength reduction.
+- **Remove dead members** - find the classes, methods and fields nothing reaches from the entry points, check them in a tree, and remove them. Keep and skip lists leave out what is used in ways the code does not show.
 - **Script Editor** - scripts in a JavaScript-like language or Groovy that search the project or change its code, for a method, a class or everything, with a console, a Stop button and a reference.
 - **Recompute stack frames** - rebuild stack map frames; classes that cannot be done are left as they were and named with the reason.
 
@@ -121,7 +123,7 @@ Connect to a running program (Java 11 or later) on the same machine, or start on
 
 - **Script helpers** - the project, call graph, data flow, source and instructions, annotations, patterns, types, simulation and results, the same in both languages.
 - **Plugin API** - plugins that add to the window, and analyzer and transformer plugins for the command line, over the same project, analysis, and YABR access.
-- **CLI** - `info`, `decompile`, `query`, `run`, `repl` and `batch` subcommands for target inspection, decompiling, searching and plugin/script execution (`--cli`), with exit codes and clean JSON or CSV output for use in scripts.
+- **[Command line](cli.md)** - `info`, `decompile`, `query`, `run`, `repl` and `batch` subcommands for target inspection, decompiling, searching and plugin/script execution (`--cli`), with exit codes and clean JSON or CSV output for use in scripts.
 
 ## UI & Configuration
 

@@ -55,5 +55,5 @@ its less obvious choices are recorded here.
 - `--dry-run`, `-c` and `-m` are handed to transformer plugins, which decide what they mean for them. Other plugins
   refuse them, since ignoring them would change classes the user wanted left alone.
 - `-p` takes scripts of both languages, by their endings, as well as jars. What a script writes with `log` or `print` goes to standard
-  output, warnings and errors to standard error. Groovy scripts get `project`, `analysis`, `yabr`, `results`, `log`, `config`,
+  error too. Groovy scripts get `project`, `analysis`, `yabr`, `results`, `log`, `config`,
   `exportDir` and `context` besides the script helpers, see [Scripting](scripting.md).

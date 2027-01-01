@@ -11,7 +11,7 @@ repositories {
 dependencies {
     // The app (and YABR) are provided by JStudio's class loader at runtime; never bundle them.
     compileOnly(rootProject)
-    compileOnly("com.github.Tonic-Box:YABR:83ad805e15")
+    compileOnly("com.github.Tonic-Box:YABR:0de0cade16")
     //compileOnly("com.github.Tonic-Box:YABR:main-SNAPSHOT")
 }
 
